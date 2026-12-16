@@ -44,6 +44,24 @@ HiProx 是一款开源的 Windows x64 代理管理工具。**延迟偶尔升高�
 
 [关于与许可](docs/images/about.png) · [许可阅读器](docs/images/license.png) · [分享图片与文案](docs/promotion.md)
 
+## 🚀 未来计划
+
+HiProx 目前专注于 Windows。以后，我也想把它带到更多设备上。
+
+- 🪟 **Windows** — 持续更新和优化
+- 🤖 **Android** — 下一步优先考虑
+- 🍎 **macOS** — 评估可行性
+- 🐧 **Linux** — 评估可行性
+- 📱 **iOS** — 留待未来探索
+
+一个人的精力有限，但想做的事情还有很多。其他平台暂时没有确定的发布时间。
+
+如果你也期待在更多设备上用到 HiProx，欢迎点个 **⭐ Star**、分享给朋友，或者到 [Issues](https://github.com/LeemonWorks/HiProx/issues) 聊聊你最期待哪个平台、想用它做什么。
+
+**你们的每一颗 Star、每一条反馈、每一次支持，都是我继续折腾下去的动力。❤️**
+
+> Android 版什么时候有？说不定就差你这一颗 Star 了。👀
+
 ## 构建与参与
 
 [内核、数据库和安装包构建](docs/SOURCES.md) · [输入文件校验值](INPUTS.sha256) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [隐私说明](PRIVACY.md)

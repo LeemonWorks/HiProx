@@ -44,6 +44,24 @@ These screenshots show the actual interface with example routes, port settings, 
 
 [About and licenses](docs/images/about.png) · [License viewer](docs/images/license.png) · [Share images and copy](docs/promotion.md)
 
+## 🚀 What's next
+
+I'm focused on Windows for now, but I'd love to bring HiProx to more devices.
+
+- 🪟 **Windows** — Ongoing updates and improvements
+- 🤖 **Android** — First on my list to explore
+- 🍎 **macOS** — Assessing feasibility
+- 🐧 **Linux** — Assessing feasibility
+- 📱 **iOS** — Something to explore down the road
+
+I'm building HiProx solo, and I have more ideas than hours in the day. I haven't set release dates for other platforms yet.
+
+Want HiProx on another device? Give the project a **⭐ Star**, share it with a friend, or tell me in [Issues](https://github.com/LeemonWorks/HiProx/issues) which platform you'd like to see next and how you'd use it.
+
+**Every Star, every bit of feedback, and every show of support keeps me going. ❤️**
+
+> When's the Android version coming? Maybe your Star is the one that'll get me started. 👀
+
 ## Build and contribute
 
 [Core, database and installer build](docs/SOURCES.md) · [Build input checksums](INPUTS.sha256) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md) · [Privacy](PRIVACY.md)
