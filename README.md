@@ -7,6 +7,8 @@
 
 **[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
 
+⭐ 如果 HiProx 让你的网络少折腾了一点，别忘了给项目点个 **Star**，这是对作者最大的鼓励！
+
 [English](README_EN.md) · [安装与更新](docs/installation.md) · [配置](docs/configuration.md) · [常见问题](docs/faq.md) · [更新日志](CHANGELOG.md)
 
 HiProx 是一款开源的 Windows x64 代理管理工具。**延迟偶尔升高，线路保持不变。** 默认连续三次探测失败后，HiProx 才会验证备用线路，验证通过再切换。使用前请自备订阅或线路。

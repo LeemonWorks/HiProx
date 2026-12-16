@@ -7,6 +7,8 @@
 
 **[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
 
+⭐ Less hassle, more stability. If HiProx helps you, give us a **Star**!
+
 [简体中文](README.md) · [Installation and updates](docs/installation.md) · [Configuration](docs/configuration.md) · [FAQ](docs/faq.md) · [Changelog](CHANGELOG.md)
 
 HiProx is an open-source proxy manager for Windows x64. **A latency spike alone won’t switch your route.** By default, HiProx waits for three consecutive failed checks, then tests a backup before switching. Bring your own subscription or proxy configuration.
