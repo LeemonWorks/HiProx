@@ -62,6 +62,18 @@ Want HiProx on another device? Give the project a **⭐ Star**, share it with a 
 
 > When's the Android version coming? Maybe your Star is the one that'll get me started. 👀
 
+## 💬 Feedback and suggestions
+
+HiProx is still growing, and I'm sure there are things I've overlooked or could do better.
+
+If you run into a bug, find a feature awkward to use, or have an idea you'd love to see in HiProx, please let me know in [Issues](https://github.com/LeemonWorks/HiProx/issues).
+
+I'll read every comment with an open mind and do my best to act on your feedback as time and my skills allow.
+
+**I can only think of so much on my own. I'm looking forward to making HiProx better together. ❤️**
+
+> Don't hold back! Your little suggestion might just become a feature in the next release. 👀
+
 ## Build and contribute
 
 [Core, database and installer build](docs/SOURCES.md) · [Build input checksums](INPUTS.sha256) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md) · [Privacy](PRIVACY.md)
