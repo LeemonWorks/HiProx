@@ -1,15 +1,55 @@
-# HiProx
+![HiProx promotional banner](docs/images/hero.jpg)
 
-[简体中文](README.md) · Windows x64 · [GPL-3.0-only](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/releases/latest)
+[![Installer downloads (all releases, HiProx-Setup.exe only)](https://img.shields.io/github/downloads/LeemonWorks/HiProx/HiProx-Setup.exe?label=installer%20downloads)](https://github.com/LeemonWorks/HiProx/releases)
+[![GitHub Stars](https://img.shields.io/github/stars/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/stargazers)
+[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
-HiProx manages user-supplied proxy profiles, rules and connection diagnostics on Windows. The default policy keeps the selected route through latency spikes and verifies a fallback after repeated failures.
+**[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-![Dashboard with synthetic data](docs/images/dashboard.png)
+[简体中文](README.md) · [Installation and updates](docs/installation.md) · [Configuration](docs/configuration.md) · [FAQ](docs/faq.md) · [Changelog](CHANGELOG.md)
 
-Exit any other client managing the system proxy or TUN. Run HiProx-Setup.exe, choose a writable directory and import a trusted profile. Missing WebView2 requires internet access. Use Settings → Proxy to copy the HTTP or SOCKS5 address. Both protocols share a loopback port. Choose automatic allocation or a fixed port from 1024 to 65535. Saving a change may interrupt connections.
+HiProx is an open-source proxy manager for Windows x64. **A latency spike alone won’t switch your route.** By default, HiProx waits for three consecutive failed checks, then tests a backup before switching. Bring your own subscription or proxy configuration.
 
-[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe). Legacy Windows support has not been tested on every target OS. See [installation](docs/installation.md), [configuration](docs/configuration.md), [build inputs](docs/SOURCES.md), [privacy](PRIVACY.md), [security](SECURITY.md) and [contributing](CONTRIBUTING.md).
+## What you can do
 
-Copyright © 2026 LeemonWorks. See [third-party notices](THIRD_PARTY_NOTICES.md) and [trademarks](TRADEMARK.md). Powered by [Mihomo](https://github.com/MetaCubeX/mihomo). IP Geolocation by [DB-IP](https://db-ip.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+| Task | How HiProx helps |
+| --- | --- |
+| Stay on a route | Choose automatic failover or switch manually. The provider may still rotate your exit IP. |
+| Compare routes | Check latency in parallel (ms). Run a separate download test (MB/s) on one route when needed. This uses data. |
+| Route traffic | Choose system proxy or TUN, then apply custom rules or use global mode. |
+| Configure an app | Copy the local HTTP or SOCKS5 address. Both share one port, assigned automatically or fixed after a conflict check. |
+| Diagnose a connection | Inspect the route each connection took, check your exit IP and run UDP diagnostics. |
 
-[Voluntary support](https://afdian.com/a/LeemonWorks) does not unlock features or provide proxy services.
+## Getting started
+
+1. Quit any other client managing the system proxy or TUN. Run `HiProx-Setup.exe` and choose a writable folder. Internet access is required if WebView2 needs to be installed.
+2. Under **Subs**, add a trusted subscription or share link, or import a profile. Review the imported entries and select your main route.
+3. Under **Settings → Proxy**, copy the HTTP or SOCKS5 address for apps you want to configure individually. Enable the system proxy for apps that follow it.
+4. Use **Routes** to check latency and open a route’s details to test download speed separately. Use **Conns** to see where traffic went. When finished, use the tray option to exit and restore the proxy settings.
+
+Legacy Windows installation and TUN still need testing on physical machines. See the [installation guide](docs/installation.md) for compatibility details.
+
+## Screenshots
+
+These screenshots show the actual interface with example routes, port settings, and test results.
+
+![HiProx dashboard](docs/images/dashboard.png)
+
+| Routes and latency | Local proxy port |
+| --- | --- |
+| ![Routes](docs/images/lines.png) | ![Port settings](docs/images/port.png) |
+
+[About and licenses](docs/images/about.png) · [License viewer](docs/images/license.png) · [Share images and copy](docs/promotion.md)
+
+## Build and contribute
+
+[Core, database and installer build](docs/SOURCES.md) · [Build input checksums](INPUTS.sha256) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md) · [Privacy](PRIVACY.md)
+
+Copyright © 2026 LeemonWorks. HiProx’s own code is licensed under [GPL-3.0-only](LICENSE). When distributing a modified version, follow the GPL requirements for licensing, modification notices, and corresponding source. Third-party components retain their own licenses. See [third-party notices](THIRD_PARTY_NOTICES.md) and [trademarks](TRADEMARK.md).
+
+Powered by [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo) ([v1.19.33](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)). IP Geolocation by [DB-IP](https://db-ip.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+## Support the author
+
+You can optionally support the author on [Afdian](https://afdian.com/a/LeemonWorks) at ¥5, ¥15, or ¥30. Support does not unlock features or provide proxy servers or subscriptions. Check the confirmation page for the amount and billing interval.

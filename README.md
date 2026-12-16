@@ -1,23 +1,46 @@
-# HiProx
+![HiProx 宣传图](docs/images/hero.jpg)
 
-[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe) · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
+[![最新版本](https://img.shields.io/github/v/release/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/releases/latest)
+[![安装包下载量（所有版本，仅 HiProx-Setup.exe）](https://img.shields.io/github/downloads/LeemonWorks/HiProx/HiProx-Setup.exe?label=installer%20downloads)](https://github.com/LeemonWorks/HiProx/releases)
+[![GitHub Stars](https://img.shields.io/github/stars/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/stargazers)
+[![许可证：GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
+
+**[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
 
 [English](README_EN.md) · [安装与更新](docs/installation.md) · [配置](docs/configuration.md) · [常见问题](docs/faq.md) · [更新日志](CHANGELOG.md)
 
-HiProx 是一款 Windows x64 桌面代理管理工具。你提供订阅或线路，HiProx 负责本机代理、线路检测、分流和连接诊断。默认的稳定优先策略会保留当前线路，短时延迟升高不会触发切换。
+HiProx 是一款开源的 Windows x64 代理管理工具。**延迟偶尔升高，线路保持不变。** 默认连续三次探测失败后，HiProx 才会验证备用线路，验证通过再切换。使用前请自备订阅或线路。
 
-![首页，使用示例数据](docs/images/dashboard.png)
+## 日常怎么用
+
+| 想做什么 | 在 HiProx 里怎么做 |
+| --- | --- |
+| 保持当前线路 | 可选稳定优先或完全手动切换。同一线路的上游仍可能更换出口 IP。 |
+| 比较多条线路 | 并发测延迟（ms），再按需单独测下载速度（MB/s）。下载测试会消耗流量。 |
+| 按应用或网站分流 | 用系统代理或 TUN 接入流量，再选择自定义规则或全局模式。 |
+| 给开发工具固定端口 | HTTP 和 SOCKS5 共用本机端口，可自动分配，也可检查冲突后手动固定并复制地址。 |
+| 排查连接问题 | 查看连接实际走了哪条线路，检查出口 IP 和 UDP 检测结果。 |
 
 ## 第一次使用
 
 1. 从托盘退出之前接管系统代理或 TUN 的客户端。运行统一安装包 HiProx-Setup.exe，选择可写目录。缺少 WebView2 时需要联网。
 2. 在「订阅」粘贴可信订阅地址或分享链接，也可导入配置文件。先核对识别结果，再选择主线路。
 3. 只给指定应用使用时，在「设置 → 代理」复制 HTTP 或 SOCKS5 地址。希望跟随系统代理的应用使用这条线路时，开启系统代理。
-4. 在「线路」查看延迟与下载表现，在「连接」确认实际分流。退出时从托盘选择退出并恢复代理。
+4. 在「线路」查看延迟，打开节点详情可单独测下载速度。在「连接」确认实际分流。退出时从托盘选择退出并恢复代理。
 
-[线路和延迟](docs/images/lines.png) · [自定义端口](docs/images/port.png) · [关于与许可](docs/images/about.png) · [许可阅读器](docs/images/license.png)
+兼容版本和验证范围见[安装说明](docs/installation.md)。
 
-截图中的线路、端口和测试结果为示例。兼容版本及限制见[安装说明](docs/installation.md)。
+## 界面截图
+
+以下为实际界面截图，线路、端口和测试结果均为示例。
+
+![HiProx 首页](docs/images/dashboard.png)
+
+| 线路与延迟 | 本机代理端口 |
+| --- | --- |
+| ![线路](docs/images/lines.png) | ![端口设置](docs/images/port.png) |
+
+[关于与许可](docs/images/about.png) · [许可阅读器](docs/images/license.png) · [分享图片与文案](docs/promotion.md)
 
 ## 构建与参与
 
