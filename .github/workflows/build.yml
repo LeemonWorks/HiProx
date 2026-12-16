@@ -1,0 +1,40 @@
+name: Windows build
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.408'
+      - name: Prepare pinned inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest https://github.com/MetaCubeX/mihomo/releases/download/v1.19.33/mihomo-windows-amd64-v1-v1.19.33.zip -OutFile core.zip
+          if ((Get-FileHash core.zip).Hash -ne 'fb0b960eff568459502d4ebe53e9cca203053d86ec9024fe935f19615d74d9aa') { throw 'Core archive mismatch' }
+          Expand-Archive core.zip -DestinationPath core
+          Copy-Item core/mihomo-windows-amd64-v1.exe vendor/mihomo.exe
+          Invoke-WebRequest https://download.db-ip.com/free/dbip-country-lite-2026-12.mmdb.gz -OutFile country.gz
+          python -c "import gzip,shutil; shutil.copyfileobj(gzip.open('country.gz'),open('vendor/Country.mmdb','wb'))"
+          foreach ($entry in Get-Content INPUTS.sha256) {
+            $hash,$file = $entry -split '  ',2
+            if ((Get-FileHash $file).Hash -ne $hash) { throw "Mismatch $file" }
+          }
+      - name: Compile both profiles
+        shell: pwsh
+        run: |
+          node bundle.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($legacy in 'false','true') {
+            dotnet restore HiProx.csproj "-p:Legacy=$legacy" --locked-mode
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            dotnet build HiProx.csproj --no-restore "-p:Legacy=$legacy" -c Release
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }

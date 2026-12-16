@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup>
+  <OutputType>WinExe</OutputType>
+  <UseWPF>true</UseWPF>
+  <UseWindowsForms>true</UseWindowsForms>
+  <TargetFramework>net6.0-windows</TargetFramework>
+  <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  <SelfContained>true</SelfContained>
+  <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+  <AssemblyName>HiProxWizard</AssemblyName>
+  <Version>4.1.0</Version>
+  <ApplicationIcon>../brand/app.ico</ApplicationIcon>
+  <DebugType>none</DebugType>
+  <NuGetAudit>false</NuGetAudit>
+  <DefineConstants Condition="'$(EnableChecks)'=='true'">$(DefineConstants);SETUP_CHECKS</DefineConstants>
+</PropertyGroup>
+<ItemGroup>
+ <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0"/>
+ <PackageReference Include="System.Text.Json" Version="8.0.6"/>
+ <Compile Remove="SetupChecks.cs" Condition="'$(EnableChecks)'!='true'"/>
+ <Resource Include="../brand/128.png" Link="brand/128.png" />
+ <EmbeddedResource Include="../vendor/Velopack-LICENSE.txt" LogicalName="Velopack.LICENSE"/>
+ <EmbeddedResource Include="$(ReleaseDir)/HiProx-win-Setup.exe" LogicalName="payload" Condition="'$(ReleaseDir)'!=''" />
+ <EmbeddedResource Include="$(ReleaseDir)/releases.win.json" LogicalName="feed" Condition="'$(ReleaseDir)'!=''" />
+ <EmbeddedResource Include="$(ReleaseDir)/legacy.txt" LogicalName="legacy" Condition="'$(ReleaseDir)'!=''" />
+ <AssemblyMetadata Include="PayloadHash" Value="$(PayloadHash)" />
+ <AssemblyMetadata Include="WebHash" Value="$(WebHash)" />
+</ItemGroup>
+<Target Name="RequirePayload" BeforeTargets="Publish" Condition="'$(PayloadHash)'=='' or '$(ReleaseDir)'=='' or '$(WebHash)'==''">
+ <Error Text="Use build.ps1 to package HiProx first."/>
+</Target>
+</Project>

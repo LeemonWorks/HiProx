@@ -1,0 +1,14 @@
+name: Frontend checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node bundle.cjs
+      - run: node --test view-test.cjs rules-test.cjs udp-risk-test.cjs

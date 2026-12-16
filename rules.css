@@ -1,0 +1,43 @@
+.rulespage .between,.rulespage .row{flex-wrap:wrap;gap:8px 12px}
+.rulehead>.row,.rulelisthead>.row{justify-content:flex-end}
+.rulebadge{display:inline-block;border-radius:20px;padding:4px 10px;background:#e1f3ed;color:#12675e;font-size:13px}
+.rulebadge.rulepending{background:#fff2e5;color:#91482b}
+.rulecheck,.rulelist{margin-top:15px}
+.rulecheck .rulehost{margin-top:12px;flex-wrap:nowrap}
+.rulehost input{flex:1 1 0;min-width:0;padding:10px 14px;border:1px solid #cfddda;border-radius:10px}
+.rulehost button{flex:none}
+.rulecompare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.rulecompare>div{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#f6fbfa}
+.rulecompare b{font-size:13px}
+.rulecompare p{margin:4px 0 0;color:#12675e;overflow-wrap:anywhere}
+.rulelist h2 small{font-weight:400}
+.ruletemplates{margin-top:12px}
+.ruletemplates .row{margin-top:5px}
+.ruletemplates button{padding:6px 11px}
+.rulebatch{margin-top:12px;padding:7px 0;border-block:1px solid var(--line)}
+.rulebatch label,.ruleselect,.ruleactions label{display:flex;align-items:center;gap:5px;white-space:nowrap}
+.rulebatch input,.customrow input{accent-color:#08786b;width:17px;height:17px;margin:0;flex:none}
+.rulebatch .link,.customrow .link{padding:6px}
+.customrow{position:relative;display:grid;grid-template-columns:minmax(65px,auto) minmax(0,1fr) 64px auto;align-items:center;gap:8px 10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.customrow small{display:block}
+.rulevalue{overflow-wrap:anywhere}
+.rulehandle{flex:none;cursor:grab;padding:4px 3px;color:#08786b;font-size:19px;line-height:1;user-select:none}
+.rulehandle:active{cursor:grabbing}
+.customrow .ruleactions{justify-content:flex-end;gap:6px}
+.ruleactions label{margin-right:4px;font-size:13px}
+.rule-drop-before:before,.rule-drop-after:after{content:"";position:absolute;left:0;right:0;height:2px;background:#08786b;pointer-events:none}
+.rule-drop-before:before{top:-1px}
+.rule-drop-after:after{bottom:-1px}
+.ruleoff{color:#778488}
+.actMAIN{color:#096956}
+.actREJECT,.rulewarning{color:#a33d2b}
+.actDIRECT{color:#245fa5}
+.rulewarning:empty{display:none}
+.rulewarning:not(:empty){background:#fff2e5;padding:10px 12px;border-radius:9px;margin:10px 0}
+.rulelist .blank .link{margin-left:12px}
+.rule-template-domains{padding-left:22px;overflow-wrap:anywhere}
+#ruleValue{width:100%}
+@media(max-width:950px){
+ .customrow{grid-template-columns:minmax(65px,auto) minmax(0,1fr) auto}
+ .customrow .ruleactions{grid-column:2/-1;justify-content:flex-start}
+}

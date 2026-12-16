@@ -1,0 +1,60 @@
+#vault {
+ display: grid;
+ gap: 16px;
+}
+#vault .vault-heading,
+#vault .vault-actions {
+ display: flex;
+ align-items: center;
+ flex-wrap: wrap;
+ gap: 10px;
+}
+#vault .vault-heading { justify-content: space-between; }
+#vault .vault-heading p { margin-bottom: 0; }
+#vault .vault-grid {
+ display: grid;
+ grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+ gap: 16px;
+}
+#vault .vault-section { padding: 18px 22px; }
+#vault .vault-section h2 { margin-top: 0; }
+#vault [hidden], #vaultPreview:empty, #vaultStatus:empty { display: none; }
+#vaultCancel { justify-self: start; }
+#vaultStatus {
+ border: 1px solid var(--line);
+ border-radius: 10px;
+ padding: 10px 14px;
+}
+#vaultStatus[data-status="error"] { border-color: #b66a54; }
+#vault .vault-fields {
+ display: grid;
+ gap: 8px;
+ max-width: 560px;
+}
+#vault .vault-fields > input { width: 100%; box-sizing: border-box; }
+#vault .vault-fields .vault-actions { margin-top: 8px; }
+#vault .vault-options {
+ display: flex;
+ flex-wrap: wrap;
+ align-items: center;
+ gap: 12px 18px;
+}
+#vault .vault-options input[type="number"] { width: 5em; }
+#vault .vault-snapshots { padding: 0; margin: 0; list-style: none; }
+#vault .vault-snapshots li {
+ display: flex;
+ justify-content: space-between;
+ align-items: center;
+ flex-wrap: wrap;
+ gap: 8px 16px;
+ border-top: 1px solid var(--line);
+ padding: 10px 0;
+}
+#vault .vault-snapshots time { margin-inline-start: 12px; font-variant-numeric: tabular-nums; }
+#vault .vault-diff { overflow: auto; max-height: 320px; }
+#vault .vault-diff table { width: 100%; border-collapse: collapse; }
+#vault .vault-diff th, #vault .vault-diff td {
+ text-align: left;
+ padding: 8px 12px;
+ border-bottom: 1px solid var(--line);
+}

@@ -1,0 +1,47 @@
+body{font-family:"Segoe UI","Microsoft YaHei UI",sans-serif}
+body[data-dark=yes]{color-scheme:dark;--surface:#19202d;--canvas:#10151f;--subtle:#222d3d;--text:#f3f5fa;--muted:#bbc5d4;--line:#364052;--control-line:#617189;--accent-soft:#223457;--accent-line:#5276cd;--success:#52d5bf;--danger:#ff8b94;--warning:#f9be67;--warning-soft:#433526;--accent:#95b7ff!important;color:var(--text)}
+body[data-dark=yes] :is(.panel,.hero,.modebar,.sitebox,.group,.modes,aside,.sheet,.track,.site,.sitecard,.ipbox,.sourcecard,.hint,select,input,textarea,.outline,.white,.smallbtn,.prefnav,table,th,td,pre,.monitor-card,.vault-card){background:var(--surface);color:var(--text);border-color:var(--line)}
+body[data-dark=yes] :is(h1,h2,h3,strong:not(.delay),b,label){color:var(--text)}
+body[data-dark=yes] :is(.solid,.hero .solid){color:#fff;background:#305cce}
+body[data-density=compact] #app :is(.panel,.sitebox,.hero){padding:12px}
+body[data-density=room] #app :is(.panel,.sitebox,.hero){padding:26px}
+body .wrap{min-width:0;width:100%;max-width:1440px}
+body #app{padding-top:20px;display:flex;flex-direction:column;gap:14px}
+#app>section,#app>.panel{margin:0}
+#app .hero{position:relative;min-height:154px;background:var(--surface);border-left:4px solid var(--accent);padding:20px 24px}
+#app .hero h1{color:var(--text)}#app .hero p{color:var(--muted)}
+#app .hero .row{flex-wrap:wrap}
+.deskForm{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.deskForm input:not([type=checkbox]),.deskForm select{width:100%}
+#layoutList .between{cursor:move;border-bottom:1px solid var(--line)}
+#layoutList label{margin:3px}#commands{display:grid;gap:6px;margin:12px 0}
+#app .event{border-bottom:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere}
+#app .row{flex-wrap:wrap}
+#app pre{white-space:pre-wrap;overflow-wrap:anywhere}
+#app>*{min-width:0}
+#app .sitebox .sitegrid{grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}
+@media(max-width:1050px){#app .prefgrid{grid-template-columns:120px minmax(0,1fr)}}
+@media(max-height:700px){body header#hdr{gap:15px;padding-block:12px}#hdr nav button,#hdr .actions button{height:34px}}
+#app .heroNode{position:absolute;left:55%;top:50px;display:grid;gap:5px;right:24px}
+#app .heroNode b{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#app .heroNode small{font-size:12px;color:var(--muted)}
+#app .hero p{max-width:51%}
+#app .sitebox .sitegrid{grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}
+#app .site-name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#app .site{padding:10px 11px;min-height:66px}
+#app .site-logo{flex:none}
+#app :is(.hero,.panel,.sitebox,.group,.modes){border-radius:12px}
+#app .traffic svg{overflow:visible}
+#app .traffic p{font-weight:600;font-size:17px;margin-block:5px}
+#app .site-name i{flex:none}
+#app .traffic{padding-inline:20px}
+body[data-dark=yes] .site-logo{background:#fff;border-radius:4px;padding:1px}
+body[data-dark=yes] .site .site-reading span,body[data-dark=yes] .site-reading b{color:#cbd7ec}
+body[data-dark=yes] .site.good .site-reading span{color:#65dfc1}
+body[data-dark=yes] .site.warn .site-reading span{color:#ffcc85}
+body[data-dark=yes] .site.bad .site-reading span{color:#ff9bae}
+body[data-dark=yes] .delay.rank4{color:#65dfc1}
+body[data-dark=yes] .delay.rank3{color:#a3bbff}
+body[data-dark=yes] #app .site-name{color:#f5f8ff}
+body[data-dark=yes] .modes button.on{background:#2855bf}
+@media(max-width:1000px){#app .heroNode{left:52%}#app .site{padding:8px}#app .heroNode small{font-size:11px}}

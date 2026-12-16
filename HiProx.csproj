@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup>
+<CorePath Condition="'$(CorePath)'==''">vendor/mihomo.exe</CorePath><GeoPath Condition="'$(GeoPath)'==''">vendor/Country.mmdb</GeoPath><TargetFramework Condition="'$(Legacy)'!='true'">net8.0-windows</TargetFramework>
+<TargetFramework Condition="'$(Legacy)'=='true'">net6.0-windows</TargetFramework>
+<LangVersion>12.0</LangVersion>
+<NuGetLockFilePath Condition="'$(Legacy)'=='true'">packages.legacy.lock.json</NuGetLockFilePath>
+<SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+<DefineConstants Condition="'$(EnableChecks)'=='true'">$(DefineConstants);QA_BUILD</DefineConstants>
+<ApplicationIcon>brand/app.ico</ApplicationIcon>
+<OutputType>WinExe</OutputType>
+<UseWPF>true</UseWPF>
+<UseWindowsForms>true</UseWindowsForms>
+<RuntimeIdentifier>win-x64</RuntimeIdentifier>
+<SelfContained>true</SelfContained>
+<PublishSingleFile Condition="'$(Legacy)'!='true'">true</PublishSingleFile>
+<IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+<EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+ <AssemblyName>HiProx</AssemblyName><Version>4.1.0</Version><DebugType>none</DebugType>
+<NuGetAudit>false</NuGetAudit>
+</PropertyGroup>
+<ItemGroup>
+<Compile Remove="installer/**/*.cs" />
+<Compile Condition="'$(EnableChecks)'!='true'" Remove="engine/Smoke.cs;engine/SiteChecks.cs;engine/RuleChecks.cs;UiTest.cs;PreviewChecks.cs;ImportCases.cs" />
+<PackageReference Condition="'$(Legacy)'=='true'" Include="System.Text.Json" Version="8.0.6" />
+<EmbeddedResource Remove="installer/**/*" />
+<None Remove="installer/**/*" />
+<PackageReference Include="Velopack" Version="1.2.161" />
+<PackageReference Condition="'$(Legacy)'!='true'" Include="Microsoft.Web.WebView2" Version="1.0.2903.40"/>
+<PackageReference Condition="'$(Legacy)'=='true'" Include="Microsoft.Web.WebView2" Version="[1.0.1518.46]"/><EmbeddedResource Include="app.html" LogicalName="view"/>
+<Reference Include="QRCoder"><HintPath>vendor/QRCoder/QRCoder.dll</HintPath></Reference>
+<EmbeddedResource Include="LICENSE;PRIVACY.md;TRADEMARK.md;CHANGELOG.md;THIRD_PARTY_NOTICES.md;licenses/*.txt" LogicalName="notice.%(Filename)%(Extension)"/>
+<EmbeddedResource Include="vendor/jsQR-LICENSE.txt" LogicalName="jsQR.LICENSE"/>
+<EmbeddedResource Include="vendor/Velopack-LICENSE.txt" LogicalName="Velopack.LICENSE"/>
+<EmbeddedResource Include="vendor/QRCoder/LICENSE.txt" LogicalName="QRCoder.LICENSE"/>
+<PackageReference Include="MaxMind.Db" Version="5.3.0"/>
+<PackageReference Include="YamlDotNet" Version="16.3.0"/>
+<PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0"/>
+<Content Include="$(CorePath)" Link="mihomo.exe" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true"/>
+<Content Include="$(GeoPath)" Link="Country.mmdb" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true"/>
+</ItemGroup>
+<Target Name="PinInputs" BeforeTargets="GetAssemblyAttributes">
+ <GetFileHash Files="$(CorePath);$(GeoPath)" Algorithm="SHA256">
+  <Output TaskParameter="Items" ItemName="PinnedInput"/>
+ </GetFileHash>
+ <ItemGroup>
+  <AssemblyMetadata Include="InputHash" Value="%(PinnedInput.FileHash)"/>
+ </ItemGroup>
+</Target>
+</Project>

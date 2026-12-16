@@ -1,0 +1,401 @@
+/* Business views. Load after desktop.css. */
+#app:has(> :is(.linehead, .subtop, .rulespage, .extras, .prefgrid, .monitor-page, #vault)) {
+  --interior-canvas: var(--canvas);
+  --interior-relief: 0 2px 0 #e6e5db, 0 6px 14px rgb(43 49 42 / 5%), inset 0 -1px 0 #fff;
+  --interior-pad: clamp(13px, 1.65vw, 21px);
+}
+
+body[data-dark=yes] #app:has(> :is(.linehead, .subtop, .rulespage, .extras, .prefgrid, .monitor-page, #vault)) {
+  --interior-canvas: #211a27;
+  --surface: #2b2232;
+  --accent: #ceb9ff;
+  --accent-hover: #dbcaff;
+  --accent-soft: #403054;
+  --text: #f7eef8;
+  --muted: #cbbdce;
+  --line: #514257;
+  --subtle: #352a3d;
+  --control-line: #8d7a95;
+  --warning: #ffca9f;
+  --warning-soft: #493024;
+  --warning-line: #82573f;
+  --interior-relief: 0 2px 0 #17121d, 0 6px 14px rgb(0 0 0 / 14%), inset 0 -1px 0 #514257;
+}
+
+/* Preferred widths: 828px at 890px viewport, 1050px at 1150px viewport.
+   Cap at the available space beside the app rail. */
+#app:has(> :is(.linehead, .subtop, .rulespage, .extras, .prefgrid, .monitor-page, #vault)) {
+  container-type: inline-size;
+  width: min(100%, clamp(828px, calc(85.3846vw + 68.077px), 1050px));
+  margin-inline: auto;
+  padding: var(--interior-pad);
+  gap: 14px;
+  border-radius: 24px;
+  background: var(--interior-canvas);
+  color: var(--text);
+}
+
+#app :is(.linehead, .subtop, .rulehead, .monitor-title, .vault-heading),
+#app > .between:has(+ .watchline, + .row + .prefgrid) {
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-bottom: 0;
+}
+
+#app :is(.routeband, .directory, .sourcepanel, .rulecheck, .rulelist, .prefgrid,
+  .watchline, .refcheck, .ipgrid .panel, .udpbox, .healthlog, .monitor-panel, .vault-section),
+#app > .panel:has(:is(#toolHost, #timeline)),
+#app > .subtop + .hero.compact,
+#app > .extras ~ .sitebox {
+  padding: var(--interior-pad);
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  background: var(--surface);
+  box-shadow: var(--interior-relief);
+}
+
+/* Controls scoped to the views that own them. */
+#app :is(.linehead, .routeband, .viewstrip, .directory, .subtop, .subtools, .sourcepanel,
+  .rulespage, .prefgrid, .extras, .ipgrid, .udpbox, .healthlog, .monitor-page, #vault)
+  :is(.outline, .solid, .link, input:not([type="checkbox"]), select),
+#app > .subtop + .hero.compact button,
+#app > .panel:has(:is(#toolHost, #timeline)) :is(button, input),
+#app:has(> .prefgrid) > .row button,
+#app:has(> .watchline) > .between button {
+  border-radius: 11px;
+}
+
+#app :is(.linehead, .subtop, .sourcepanel, .rulespage, .prefgrid, .udpbox, #vault) .solid,
+#app > .subtop + .hero.compact .solid,
+#app > .panel:has(#toolHost) .solid,
+#app:has(> .watchline) > .between .solid {
+  background: var(--accent);
+  color: var(--surface);
+}
+
+#app :is(.linehead, .subtop, .sourcepanel, .rulespage, .prefgrid, .udpbox, #vault) .solid:hover:not(:disabled),
+#app > .subtop + .hero.compact .solid:hover:not(:disabled),
+#app > .panel:has(#toolHost) .solid:hover:not(:disabled),
+#app:has(> .watchline) > .between .solid:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+#app :is(.linehead, .subtop, .sourcepanel, .rulespage, .prefgrid, .udpbox, #vault) .solid:focus-visible,
+#app > .subtop + .hero.compact .solid:focus-visible,
+#app > .panel:has(#toolHost) .solid:focus-visible,
+#app:has(> .watchline) > .between .solid:focus-visible {
+  outline-color: var(--surface);
+}
+
+#app :is(.viewstrip, .prefgrid, .monitor-page) .seg {
+  flex-wrap: wrap;
+  border-radius: 12px;
+}
+
+#app :is(.viewstrip, .prefgrid, .monitor-page) .seg .active {
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Lines: retain the independently scrollable directory and compact view. */
+#app .routeband { position: static; margin: 0; }
+#app .routeband .routecards { gap: 10px; }
+#app .routeband .routecard {
+  padding: 10px 12px;
+  border-radius: 15px;
+  background: var(--subtle);
+}
+#app .routeband .routecard:first-child,
+#app .routeband .routecard:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+#app .routeband .routecard > span,
+#app .routeband .between .link {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+#app .routeband .between { margin-top: 8px; }
+#app .routeband .between > small { flex: 1 1 18rem; }
+#app .viewstrip { margin: 0; }
+#app .viewstrip .delay {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--subtle);
+}
+#app .directory {
+  grid-template-columns: minmax(7rem, .22fr) minmax(0, 1fr);
+  gap: 12px;
+  height: max(350px, calc(100vh - 19rem));
+}
+#app .directory .regions {
+  padding: 4px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--subtle);
+}
+#app .directory .regions button { padding: 7px 9px; border-radius: 10px; }
+#app .directory .regions button:hover { background: var(--surface); }
+#app .directory .regions .picked { background: var(--accent-soft); color: var(--accent); }
+#app .directory .regions .picked small { color: inherit; }
+#app .directory .findrow {
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.55fr) minmax(0, .9fr);
+  gap: 8px;
+}
+#app .directory .findrow :is(input, select) { height: 37px; }
+#app .directory #list { gap: 8px; padding: 3px; }
+#app .directory #list:not(.dense) {
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+}
+#app .directory #list .station { border-radius: 15px; background: var(--surface); }
+#app .directory #list .station:is(.current, :hover) { background: var(--accent-soft); }
+#app .directory #list .station.current { border-color: var(--accent); }
+#app .directory #list .station .inspect {
+  min-height: 104px;
+  padding: 10px;
+  border-radius: inherit;
+}
+#app .directory #list .station .inspect > b,
+#app .directory .inspect > span > small {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+#app .directory .inspect > span { flex-wrap: wrap; }
+#app .directory #list .station .inspect > b { padding-right: 34px; }
+#app .directory #list .station .star { right: 5px; }
+#app .directory #list .station .star.fav { color: var(--warning); }
+#app .directory #list.dense .station .inspect {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, .8fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas: "name source timing quality";
+  min-height: 46px;
+  padding: 7px 42px 7px 10px;
+}
+#app .directory #list.dense .station .inspect > b { padding-right: 0; }
+#app :is(.directory, .sourcepanel) .origin.sourcechip,
+#modal aside:has(> button[onclick^="filters('"]) > p .origin.sourcechip {
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+#app :is(.directory, .sourcepanel) .sourcechip:is(.src1, .src3, .src5, .src7),
+#modal aside:has(> button[onclick^="filters('"]) > p .sourcechip:is(.src1, .src3, .src5, .src7) {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+/* Line details share the dialog shell; keep their chart and source labels. */
+#modal aside:has(> button[onclick^="filters('"]) > :is(.chart, .hint) {
+  margin-block: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--subtle);
+}
+#modal aside:has(> button[onclick^="filters('"]) > :is(p, .quality, .axis) { color: var(--muted); }
+
+body[data-dark=yes] #app :is(.routeband, .viewstrip, .directory) .delay.rank0,
+body[data-dark=yes] #modal aside:has(> button[onclick^="filters('"]) .delay.rank0 { color: var(--muted); }
+body[data-dark=yes] #app :is(.routeband, .viewstrip, .directory) .delay.rank1,
+body[data-dark=yes] #modal aside:has(> button[onclick^="filters('"]) .delay.rank1 { color: var(--danger); }
+body[data-dark=yes] #app :is(.routeband, .viewstrip, .directory) .delay.rank2,
+body[data-dark=yes] #modal aside:has(> button[onclick^="filters('"]) .delay.rank2 { color: var(--warning); }
+
+/* Subscriptions and rule editing. */
+#app .subtools { flex-wrap: wrap; margin: 0; }
+#app .sourcecards { grid-template-columns: repeat(auto-fit, minmax(min(295px, 100%), 1fr)); gap: 14px; }
+#app .sourcepanel > .between:first-child { flex-wrap: wrap; }
+#app .sourcepanel h2 { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+#app .sourcepanel .quota { border-radius: 15px; }
+#app .sourcepanel .quota.attention :is(b, span, small) { color: var(--warning); }
+#app .sourcepanel .subactions { margin-top: 8px; }
+#app > .subtop + .hero.compact p { max-width: none; }
+
+#app .rulecheck .rulehost { flex-wrap: wrap; }
+#app .rulehost input { flex: 1 1 14rem; }
+#app .rulecompare > div { border-radius: 14px; background: var(--subtle); }
+#app .rulecompare > div + div { background: var(--accent-soft); }
+#app .rulespage .rulebadge { border-radius: 999px; }
+#app .rulespage .rulebatch { padding-inline: 8px; background: var(--subtle); }
+#app .rulelist .customrow {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  padding: 9px 4px;
+}
+#app .rulelist .customrow .ruleactions { grid-column: auto; justify-content: flex-end; }
+#app .rulelist .customrow > :is(.actMAIN, .actDIRECT, .actREJECT) {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+#app .rulelist .customrow > .actREJECT { background: var(--warning-soft); color: var(--warning); }
+#app .rulevalue.ruleoff > b { color: var(--muted); }
+
+/* Settings: page-local tabs and their existing hidden panes. */
+#app .prefgrid {
+  grid-template-columns: clamp(112px, 18vw, 166px) minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+}
+#app .prefgrid .prefnav {
+  padding: 7px;
+  border: 0;
+  border-radius: 15px;
+  background: var(--subtle);
+}
+#app .prefnav button { padding: 7px 10px; border-radius: 10px; }
+#app .prefnav button:hover { background: var(--surface); }
+#app .prefnav button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+#app .prefpane :is(.hint, .modes) { border-radius: 15px; background: var(--subtle); }
+#app .prefpane select { min-width: 6rem; }
+#app .prefpane .choice { flex-wrap: wrap; gap: 5px 12px; padding-inline: 5px; }
+#app .prefpane .choice small { max-width: 100%; }
+#app .prefpane .choice svg { flex: none; }
+#app .preffoot { padding-top: 12px; }
+
+/* Diagnostics, events and toolbox. */
+#app .extras { padding-bottom: 9px; border-bottom: 1px solid var(--line); }
+#app .watchline { margin: 0; background: var(--accent-soft); }
+#app .watchline.unconfirmed {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-color: var(--warning-line);
+}
+#app .ipgrid { gap: 14px; }
+#app .ipgrid .ipbox { --status: var(--muted); --fog: var(--subtle); }
+#app .ipgrid .ipbox:is(.observed, .checking) { --status: var(--accent); --fog: var(--accent-soft); }
+#app .ipgrid .ipbox .exitbadge { color: var(--status); border-radius: 999px; }
+#app .ipgrid .ipbox.stable { --status: var(--success); --fog: var(--subtle); }
+#app .ipgrid .ipbox.failed { --status: var(--danger); --fog: var(--subtle); }
+#app .ipgrid .ipbox.uncertain { --status: var(--warning); --fog: var(--warning-soft); }
+#app .ipgrid .ipbox .attention { color: var(--warning); }
+#app .refcheck { margin: 0; }
+#app .udpbox + .ipgrid { margin-top: 0; }
+#app .udpbox .udpgroup { margin-top: 12px; }
+#app .udpbox .verdict { margin-block: 8px; border-radius: 13px; }
+#app .udpbox .verdict.warn { background: var(--warning-soft); color: var(--warning); }
+#app .udpbox .verdict.ok { background: var(--subtle); color: var(--success); }
+#app .udpbox .verdict b { color: inherit; }
+#app .udpbox .iprow span { width: auto; min-width: 5rem; }
+#app .udpbox .iprow small { margin-left: 0; }
+#app .healthlog .event {
+  grid-template-columns: minmax(0, 1fr) minmax(0, .85fr) minmax(0, 1.55fr) minmax(0, 1fr);
+}
+#app > .extras ~ .sitebox .sitegrid {
+  grid-template-columns: repeat(auto-fit, minmax(min(125px, 100%), 1fr));
+}
+#app > .extras ~ .sitebox .site { border-radius: 13px; background: var(--subtle); }
+#app > .extras ~ .sitebox .site:hover { background: var(--accent-soft); }
+#app > .extras ~ .sitebox .site-name { flex-wrap: wrap; white-space: normal; overflow: visible; }
+#app .panel:has(> #timeline) > .between { flex-wrap: wrap; }
+#app #timeline { margin-top: 10px; }
+#app #timeline .event { display: block; }
+#app .panel:has(#toolHost) > p { margin-block: 8px 12px; color: var(--muted); }
+#app #toolHost { flex: 1 1 13rem; min-width: 0; }
+#app .panel:has(#toolHost) > pre {
+  margin-block: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--subtle);
+}
+
+/* Live connections and historical statistics. */
+#app .monitor-page .monitor-title { margin-bottom: 0; }
+#app .monitor-page .monitor-metric {
+  border-radius: 16px;
+  box-shadow: var(--interior-relief);
+  overflow-wrap: anywhere;
+}
+#app .monitor-page .monitor-metric strong { color: var(--accent); }
+#app .monitor-page :is(.monitor-toolbar, .monitor-panel > .between) { flex-wrap: wrap; }
+#app .monitor-page .monitor-toolbar label { flex-wrap: wrap; }
+#app .monitor-page .monitor-scroll,
+#app #vault .vault-diff {
+  border: 1px solid var(--line);
+  border-radius: 13px;
+}
+#app .monitor-page .monitor-table,
+#app #vault .vault-diff table {
+  border-collapse: separate;
+  border-spacing: 0;
+  box-shadow: none;
+}
+#app .monitor-page .monitor-table th,
+#app #vault .vault-diff thead th {
+  background: var(--subtle);
+  color: var(--muted);
+}
+#app .monitor-page .monitor-table :is(th, td),
+#app #vault .vault-diff :is(th, td) { padding: 8px; overflow-wrap: anywhere; }
+#app .monitor-page .monitor-table td :is(b, small) { white-space: normal; overflow: visible; }
+#app .monitor-page .monitor-table tbody tr:hover > td { background: var(--accent-soft); }
+#app .monitor-page .monitor-row-actions { flex-wrap: wrap; }
+#app .monitor-page .monitor-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#app .monitor-page .monitor-heat {
+  grid-template-columns: repeat(var(--monitor-columns), minmax(0, 1fr));
+}
+#app .monitor-page .monitor-heat-cell { border-radius: 8px; overflow-wrap: anywhere; }
+#app .monitor-page .monitor-trend { min-height: 95px; }
+
+/* Vault: retain the inline editor, status and diff visibility rules. */
+#app #vault { gap: 14px; }
+#app #vault .vault-heading p,
+#app #vault .vault-section p { color: var(--muted); }
+#app #vault .vault-section p { margin-block: 6px 10px; }
+#app #vault .vault-grid { grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); }
+#app #vault .vault-status { border-radius: 13px; background: var(--accent-soft); }
+#app #vault .vault-status[data-status="error"] { background: var(--warning-soft); color: var(--warning); }
+#app #vault .vault-preview { border-color: var(--accent); }
+#app #vault .vault-snapshots time { display: inline-block; color: var(--muted); }
+#app #vault .vault-fields { padding: 4px; }
+
+@container (max-width: 760px) {
+  #app .directory #list.dense .station .inspect {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "name timing" "source quality";
+  }
+  #app .rulelist .customrow { grid-template-columns: auto minmax(0, 1fr) auto; }
+  #app .rulelist .customrow .ruleactions { grid-column: 1 / -1; justify-content: flex-start; }
+  #app .monitor-page .monitor-heat {
+    grid-template-columns: repeat(min(var(--monitor-columns), 6), minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 570px) {
+  #app .directory {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: max(390px, 62vh);
+  }
+  #app .directory .regions { flex-direction: row; }
+  #app .directory .regions button:nth-child(3) { margin-bottom: 0; }
+  #app .directory .findrow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #app .directory .findrow input { grid-column: 1 / -1; grid-row: 2; }
+  #app .routeband .routecard { grid-template-columns: minmax(0, 1fr); }
+  #app .routeband .routecard .delay { justify-self: start; }
+  #app .prefgrid,
+  #app .ipgrid,
+  #app .rulecompare { grid-template-columns: minmax(0, 1fr); }
+  #app .prefgrid .prefnav { flex-direction: row; flex-wrap: wrap; width: auto; order: 0; }
+  #app .prefnav button { width: auto; flex: 0 0 auto; }
+  #app .healthlog .event,
+  #app .monitor-page :is(.monitor-cards, .monitor-filters) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 340px) {
+  #app .routeband .routecards { grid-template-columns: minmax(0, 1fr); }
+  #app .directory #list.dense .station .inspect {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "name" "source" "timing" "quality";
+  }
+}

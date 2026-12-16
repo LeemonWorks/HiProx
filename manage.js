@@ -1,0 +1,70 @@
+function subKey(state){
+ return JSON.stringify([state?.active,state?.backups,state?.webLine,state?.apiLine,state?.dead,state?.lines?.filter(x=>x.ready&&!x.excluded).map(x=>x.id)])
+}
+function openSource(i){
+ sourcePick=i;area=-3;search='';go('lines')
+}
+function allowance(s){
+ const value=s.percent,has=value!=null&&Number.isFinite(value)
+ const remain=s.expires?Math.ceil((s.expires*1000-Date.now())/86400000):null
+ const alert=d.settings.WarnUsage!==false
+ const soon=remain!=null&&remain<=(d.ui?.Days??7),low=has&&value<=(d.ui?.Quota??15)
+ return `<div class="quota ${alert&&(soon||low)?'attention':''}">
+ <div class="between"><b>${has?'剩余 '+(value>0&&value<1?'<1':Math.floor(value))+'%':s.remote?'未提供总额度':'无订阅链接'}</b><span>${remain==null?'':remain<=0?'已到期':remain+' 天后到期'}</span></div>
+ ${has?`<meter min="0" max="100" value="${value}" aria-label="剩余流量百分比"></meter>`:''}
+ <small>${esc(s.usage||(s.remote?'服务商未提供流量或到期信息':'从本地文件导入'))}</small>
+ ${alert&&low?'<b>剩余流量较少</b>':''}</div>`
+}
+function subs(){
+ const empty=!d.sources.length
+ const add=btn('添加订阅或节点','addSource()','solid')
+ return `<div class="between subtop"><div><h1 class="bigtitle">订阅</h1><small>${d.sources.length} 份来源 · ${d.settings.Auto?'按计划更新':'手动更新'}</small></div><div class="row">${empty?'':add}</div></div>
+  ${empty?`<section class="hero compact subscription-empty"><span class="subscription-mark">${ico('feed',24)}</span><h2>添加线路来源</h2><p>粘贴链接、拖入配置或二维码，也可以手动添加。</p><div class="row">${add}</div></section>`:`<div class="between subtools"><small>最近响应按 90 秒内的最新检测统计</small>${btn('更新全部远程订阅',"send('update')",'link',d.sources.some(s=>s.remote)&&!d.busy?'':'disabled')}</div>`}
+ <div class="sourcecards">${d.sources.map((s,i)=>{
+ const pool=lines.filter(x=>x.sourceIndex===i&&!x.excluded)
+ const uses=id=>!d.dead&&node(id)?.sourceIndex===i
+ let roles=[uses(d.active)&&'主线路',(uses(d.webLine)||uses(d.apiLine))&&'服务分流',(d.backups||[]).some(uses)&&'备用'].filter(Boolean)
+ return `<section class="panel sourcepanel"><div class="between">${sourceChip(i)}<b>${roles.join(' · ')}</b></div>
+ <h2 title="${esc(s.name)}">${esc(s.name)}</h2><small>${s.remote?'远程订阅':'本地节点'} · ${esc(s.time)}</small>
+ ${allowance(s)}
+ ${s.error?`<p class="updatefail">更新失败，沿用缓存 · ${esc(s.error)}</p>`:''}
+ <div class="between subjump"><span>${pool.filter(x=>!d.dead&&x.ready).length} 近期响应 / ${pool.length} 候选</span>${btn('查看线路'+ico('right',14),`openSource(${i})`,'link')}</div>
+ <div class="subactions">${s.remote?btn(ico('refresh',14)+'更新',`send('updateOne',{index:${i}})`,'outline',d.busy?'disabled':'')+btn('查看与分享',`showShare(${i})`,'link'):''}${btn('编辑备注',`editRemark(${i})`,'link')}${btn('移除',`send('remove',{index:${i}})`,'link danger')}</div></section>`
+ }).join('')}</div><p class="note">订阅地址与缓存由当前 Windows 账户加密保存。更新失败会保留旧配置。流量和到期信息来自最近一次成功更新。</p>`
+}
+let prefTab=0
+function supportEntry(){
+ if(!supportUrl(d))return ''
+ const heart='<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21 3.6 12.7A5.3 5.3 0 0 1 11 5.2l1 1 1-1a5.3 5.3 0 0 1 7.4 7.5Z"/></svg>'
+ return btn(heart+'支持作者','showSupport()','outline support-button','aria-haspopup="dialog"')
+}
+function setPrefTab(i){
+ prefTab=i
+ document.querySelectorAll('.prefnav button').forEach((b,j)=>b.setAttribute('aria-pressed',i===j))
+ document.querySelectorAll('.prefpane').forEach((b,j)=>b.hidden=i!==j)
+}
+function settings(){
+ const p=d.settings
+ const link=(label,value,fn)=>btn(`<span>${label}</span><small>${esc(value)} ${ico('right',14)}</small>`,fn,'choice')
+ const select=(label,id,opt,val)=>`<div class="between"><label for="${id}">${label}</label><select id="${id}">${options(opt,val)}</select></div>`
+ const secs=v=>v?v+' 秒':'仅手动'
+ const tabs=[
+ ['常规',check('boot','登录 Windows 后启动',d.boot)+check('connect','启动时线路可用则开启系统代理',p.Connect)+`<div class="hint">关闭窗口后继续在系统托盘运行。退出程序时恢复此前由本程序接管的系统代理。启动选项下次启动生效。</div>`],
+ ['代理',`<div class="between"><b>${captureLabel()}</b>${btn(d.system?'关闭系统代理':'开启系统代理',"send('power')",'outline',d.dead?'disabled':'')}</div>${modeBar()}<p>路由模式和 TUN 单独确认，切换可能重载内核。请避免多个客户端同时接管系统代理。</p>${localPortEntry()}`],
+ ['测速',select('普通节点并发数','parallel',Array.from({length:23},(_,i)=>i+2),p.Parallel||12)+select('普通节点首次探测超时（秒）','timeout',[2,3,4,5,6,7,8],p.TimeoutSeconds||3)+select('主线路检测周期（秒）','interval',[10,15,30,60],p.Interval)+`<p>备用周期、主线超时及策略可在高级策略中设置。</p><small>增加并发或缩短周期会增加资源和流量消耗。保存后新探测生效。</small>`],
+ ['稳定性',`<div class="hint">${policyLabel()}。网站响应和出口 IP 变化只提醒。</div>`+link('主线路与备用',shortName(node(d.active)||{name:'等待线路'}),"go('lines')")+link('地区偏好与服务分流',p.Region||'自动选择','routing()')+link('地区、协议与节点排除',(p.Exclude||[]).length+' 项','filters()')+link('自定义规则',d.global?'全局模式已暂停':(d.rules||[]).filter(x=>x.Enabled).length+' 条启用',"go('rules')")],
+ ['订阅',check('auto','按各订阅周期自动更新',p.Auto)+check('warn','在订阅页提醒余量不足或即将到期',p.WarnUsage!==false)+`<small>剩余不超过 ${d.ui?.Quota??15}% 或 ${d.ui?.Days??7} 天内到期时提示。缺少数据时不估算。</small>`+link('订阅管理',d.sources.length+' 份来源',"go('subs')")],
+ ['出口监测',link('主线路出口',d.mainExit?.period?d.mainExit.period+' 秒':'手动','exitDialog()')+check('notify','最小化时提醒出口变化及 Claude 观测中断',p.NotifyExit!==false)+link('Claude 出口监测',secs(d.health.interval),'configureHealth()')+link('网站连通性',secs(d.websites.interval),'siteSettings()')+link('网络诊断与出口历史','查看详情',"go('diagnostics')")+`<small>监测周期在各自面板单独保存。检测将向对应服务发送不带登录信息的请求。</small>`],
+ ['高级',`<div class="hint">本地混合端口　${d.port?'127.0.0.1:'+d.port:'未启动'} <br>DNS　${d.tun?'TUN DNS 接管':'未启用 TUN DNS 接管'}</div>`+link('系统 DNS 检查','前往网络诊断',"go('diagnostics')")+link('运行记录','本次启动','logs()')+link('导出加密配置备份','仅当前 Windows 账户',"send('backupConfig')")+`<small>备份包含已保存的订阅、节点缓存和规则，不包含出口历史及系统启动项。仅保存到可信位置。</small>`]
+ ]
+ return `<div class="between"><h1 class="bigtitle">设置</h1><small>HiProx ${appVersion} · Windows x64 · Mihomo ${esc(d.runtime?.core||"")}</small></div>
+ ${appUpdateEntry()}
+ <div class="row">${jump('vault','备份与恢复')}${btn('外观与首页','customize()')}${btn('线路策略','strategyDialog()')}${btn('更新与提醒','schedules()')}${btn('请求与隐私','privacyInfo()')}<span id="supportEntry">${supportEntry()}</span></div><section class="panel prefgrid"><nav class="prefnav">${tabs.map(([name],i)=>btn(name,`setPrefTab(${i})`,'',`aria-pressed="${prefTab===i}"`)).join('')}</nav><div class="prefbody"><div class="prefs">${tabs.map(([name,body],i)=>`<section class="prefpane" ${i===prefTab?'':'hidden'}><h2>${name}</h2>${body}</section>`).join('')}</div>
+ <div class="between preffoot"><small id="prefNote">保存勾选项和测速参数 · 其他操作单独生效</small>${btn('保存设置','saveSettings()','solid','id="savePrefs" disabled')}</div></div></section>
+ ${aboutEntry()}
+ <div class="between"><small>关闭窗口将最小化到托盘</small>${btn('退出并恢复代理','exitPanel()')}</div>`
+}
+function saveSettings(){
+ if(d.busy)return toast('请等待当前操作完成')
+ send('settings',{boot:$('boot').checked,connect:$('connect').checked,auto:$('auto').checked,interval:+$('interval').value,notify:$('notify').checked,warn:$('warn').checked,parallel:+$('parallel').value,timeout:+$('timeout').value})
+}

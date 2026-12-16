@@ -1,0 +1,295 @@
+const assert=require('node:assert/strict'),vm=require('node:vm')
+const script=require('./bundle.cjs')().split('<script>')[1].split('</script>')[0]
+const elements={},sent=[],keyHandlers=[]
+const ctx=vm.createContext({
+ MutationObserver:class{},setTimeout:()=>1,clearTimeout(){},scrollTo(){},
+ document:{
+  body:{style:{}},
+  getElementById(id){
+   const doc=this
+   return elements[id]??={value:'',isConnected:true,focus(){doc.activeElement=this},select(){},replaceChildren(node){this.data=node}}
+  },
+  querySelectorAll(){return Object.keys(elements).filter(k=>/^website\d+$/.test(k)&&elements[k].checked).map(id=>({id}))},
+  querySelector(){return {focus(){}}},
+  createElement(){return {setAttribute(){}}},
+  addEventListener(type,handler){if(type==='keydown')keyHandlers.push(handler)}
+ },
+ window:{addEventListener(){},chrome:{webview:{addEventListener(){},postMessage(m){sent.push(m)}}}},
+ assert,sent,keyHandlers
+})
+ctx.window=Object.assign(ctx,ctx.window);vm.runInContext(script,ctx)
+vm.runInContext(`
+d={dead:false,on:true,active:'L1',settings:{Interval:15,Exclude:[],Keywords:''},areas:['日本'],sources:[{remark:'A <B>',name:'Verge 1',usage:'剩余流量 1 GiB'}],health:{history:[],results:[],reference:true,interval:30,webChanges:0,apiChanges:0,refChanges:0}}
+lines=[{name:'日本 <one>',region:'日本',id:'L1',sourceIndex:0,source:'Verge 1',ms:601,ready:true,type:'ss',age:3}]
+index.L1=lines[0]
+d.websites={interval:30,running:false,sites:['Claude','ChatGPT','Gemini','Google','YouTube','GitHub','X','Wikipedia','Bing','Microsoft'].map((name,i)=>({name,host:i?'example'+i+'.com':'claude.ai',age:3,time:'08:30:01',selected:true,result:{State:i===1?'访问受限':'已响应',Code:i===1?403:200,Ms:167}}))}
+assert.equal(new Set(websites().match(/data:image[^"]+/g)).size,10)
+assert.match(diagnostics(),/site-logo/)
+siteSettings();assert.equal(($('modal').innerHTML.match(/site-logo/g)||[]).length,10);hide()
+const testSite=d.websites.sites[0]
+testSite.age=61;d.websites.interval=0;assert.doesNotMatch(websites(),/结果已过期/)
+d.websites.interval=30;testSite.age=60;assert.doesNotMatch(websites(),/结果已过期/)
+testSite.age=61;siteDetail(testSite.host);assert.match($('modal').innerHTML,/结果已过期/)
+testSite.age=3;testSite.pending=true;d.websites.running=true;d.websites.single=testSite.host
+updateSiteDetail();assert.equal($('siteRetry').disabled,true);assert.match($('siteReport').innerHTML,/检测中 · 上次/);assert.match(websites(),/单站复测中/)
+d.websites.running=false;testSite.pending=false;d.websites.single=null
+testSite.result={Code:302,Ms:1205,State:'跳转'};updateSiteDetail();assert.equal($('siteRetry').disabled,false);assert.match($('siteReport').innerHTML,/HTTP 302/)
+assert.match(websites(),/8 成功 · 1 跳转 · 1 需关注/);assert.match(websites(),/medium">1205 ms/)
+testSite.result={Code:200,Ms:167,State:'已响应'};hide()
+assert.equal((websites().match(/site-name/g)||[]).length,10)
+assert.ok(home().indexOf('常用服务')<home().indexOf('路由模式'))
+assert.match(websites(),/167 ms/);assert.match(websites(),/访问受限/)
+d.websites.sites[0].age=100;assert.match(websites(),/结果已过期/)
+d.websites.sites[1].selected=false;assert.doesNotMatch(websites(),/ChatGPT/)
+d.websites.running=true;d.websites.sites[2].pending=true;assert.ok(websites().includes("检测中 8/9"))
+d.websites.running=false;siteDetail('claude.ai');assert.match($('modal').innerHTML,/HTTP 200/);hide()
+siteSettings();selectSites(false);$('website0').checked=true;$('sitePeriod').value='60';saveSites()
+header()
+assert.match($('hdr').innerHTML,/诊断/)
+assert.match(home(),/主线路出口 IP/);assert.doesNotMatch(home(),/Claude 出口/)
+assert.match(home(),/自定义规则/)
+page='rules';d.rules=[];editingRules=[{Type:'DOMAIN',Value:'abc.example.com',Action:'MAIN',Enabled:true},{Type:'DOMAIN-SUFFIX',Value:'example.com',Action:'REJECT',Enabled:true}]
+rulesChanged();assert.match(rulesView(),/abc.example.com/);moveRule(1,-1);assert.equal(editingRules[0].Action,'REJECT')
+ruleHost='abc.example.com';requestRules('check');receive({kind:'rulePreview',id:ruleId,warnings:['覆盖'],current:'未匹配',result:'命中第 1 条'})
+assert.equal($('ruleCurrent').textContent,'未匹配');assert.match($('ruleDraft').textContent,/第 1 条/);assert.match($('ruleAlerts').innerHTML,/覆盖/)
+editRule(-1);assert.match($('modal').innerHTML,/匹配方式/);hide();restoreRules();assert.equal(ruleDirty,false);page='home'
+assert.match(linesView(),/400/)
+const initialUi=d.ui
+d.ui={Fast:200,Good:500,Slow:800}
+assert.match(latency({ms:190}),/rank4/)
+assert.match(latency({ms:800}),/rank2/)
+d.ui=initialUi
+assert.equal(standardMs({ms:44,history:[501,571,530]}),44)
+assert.match(subs(),/1 GiB/)
+assert.match(settings(),/Claude/)
+assert.match(diagnostics(),/尚未检测/)
+d.pathKey='a';d.global=true;d.system=false;d.tun=true
+assert.match(home(),/服务分流暂停/);assert.match(home(),/开启系统代理/);assert.match(home(),/TUN 已开启/)
+d.udp={key:'a',comparisons:[{family:'IPv4',addresses:['1.1.1.1'],reference:'8.8.8.8',direct:''}],places:{'1.1.1.1':'澳大利亚'},time:'13:00:00'}
+assert.match(diagnostics(),/可能泄露/);assert.match(diagnostics(),/澳大利亚/)
+d.udp.direct=true;d.udp.comparisons[0].direct='1.1.1.1'
+assert.match(diagnostics(),/检测到直连 IP 暴露/)
+d.pathKey='b';assert.ok(!diagnostics().includes('1.1.1.1'))
+d.global=false;d.tun=false;d.system=true
+d.health.results=[{Host:'claude.ai',Ip:'192.0.2.1',Ms:57,Region:'JP'},{Host:'api.anthropic.com',State:'访问受限'},{Host:'www.cloudflare.com',Ip:'192.0.2.2'}]
+d.health.history=[{host:'claude.ai',route:'<img>',ip:'192.0.2.1',kind:'出口变化'}]
+const html=diagnostics()
+for(let s of ['访问受限','192.0.2.1','192.0.2.2','&lt;img&gt;','网页线路参考'])assert.ok(html.includes(s))
+assert.ok(!html.includes('<img>'))
+configureHealth()
+assert.ok($('modal').innerHTML.includes('reference'))
+assert.match(subs(),/无订阅链接/)
+d.sources[0].remote=true;d.generation=10
+assert.match(subs(),/查看与分享/)
+showShare(0)
+assert.ok(!$('modal').innerHTML.includes('example.invalid'))
+askShare('show')
+const reply={generation:10,kind:'share',index:0,action:'show',token:requestId,data:'https://example.invalid/?token=a+b%3D&x=1'}
+receive({...reply,generation:9})
+assert.equal($('secret').data,undefined)
+receive(reply)
+assert.equal($('secret').data.value,reply.data)
+receive({kind:'conceal'})
+assert.equal($('secret').textContent,'')
+assert.equal($('maskAction').hidden,true)
+askShare('qr')
+receive({...reply,action:'qr',token:requestId,data:'abc'})
+assert.equal($('secret').data.src,'data:image/png;base64,abc')
+askShare('copy');hide()
+assert.equal(activeDialog,'')
+editRemark(0);$('remark').value=' 工作 ';saveRemark(0)
+for(const [i,ms] of [80,81,151,251,401].entries())assert.ok(latency({ms}).includes('rank'+(5-i)))
+sync=(el,src)=>{el.innerHTML=src.innerHTML}
+search='A';list();assert.match($('list').innerHTML,/A &lt;B&gt;/)
+search='XXX';list();assert.match($('list').innerHTML,/没有符合/)
+search=''
+d.sources.push({name:'Verge 2',remark:'A <B>'})
+lines.push({...lines[0],id:'L2',sourceIndex:1,source:'Verge 2',favorite:true},{...lines[0],id:'L3',sourceIndex:1,excluded:true})
+sourcePick=1;list();assert.match($('list').innerHTML,/data-id="L2"/);assert.doesNotMatch($('list').innerHTML,/data-id="L1"/)
+assert.match($('list').innerHTML,/src1/);assert.match(home(),/src0/);assert.match(subs(),/src1/);assert.match(linesView(),/按订阅筛选/)
+area=-1;list();assert.match($('list').innerHTML,/data-id="L3"/);assert.doesNotMatch($('list').innerHTML,/data-id="L2"/)
+area=-2;list();assert.match($('list').innerHTML,/data-id="L2"/)
+area=0;search='Verge 2';list();assert.match($('list').innerHTML,/data-id="L2"/)
+sourcePick=0;list();assert.match($('list').innerHTML,/没有符合/);assert.equal(d.active,'L1')
+assert.doesNotMatch(sourceChip(1),/<B>/)
+
+// A fresh install has no live engine and no subscriptions. Use the dock's
+// actual click handler so the test exercises the same entry point as WebView.
+const demoSupportUrl='https://afdian.com/a/HiProx_fictional-test_381'
+const startupMessages=sent.length
+receive({...d,generation:11,dead:true,on:false,system:false,sources:[],lines:null,supportUrl:demoSupportUrl})
+assert.equal(page,'home')
+assert.equal(activeDialog,'')
+assert.doesNotMatch($('app').innerHTML,/支持作者/)
+assert.equal(sent.length,startupMessages)
+delete d.supportUrl
+const dockClick=$('hdr').innerHTML.match(/<nav>.*?<button[^>]*onclick="([^"]+)"[^>]*aria-label="订阅"/)?.[1]
+assert.equal(dockClick,"go('subs')")
+eval(dockClick)
+assert.match($('app').innerHTML,/添加线路来源/)
+for(const action of ["addSource()"]){
+ assert.ok($('app').innerHTML.includes('onclick="'+action+'"'))
+}
+assert.match($('hdr').innerHTML,/aria-label="订阅" aria-current="page"/)
+addSource();assert.match($('modal').innerHTML,/HTTPS 订阅地址/);hide()
+ assert.match(settings(),/HiProx 4\\.1\\.0 · Windows/)
+
+const settingsApp=$('app')
+go('settings')
+const settingsHtml=settingsApp.innerHTML
+ assert.match(settingsHtml,/当前版本：HiProx 4\\.1\\.0/)
+assert.ok(settingsHtml.indexOf('设置</h1>')<settingsHtml.indexOf('软件更新'))
+assert.ok(settingsHtml.indexOf('软件更新')<settingsHtml.indexOf('备份与恢复'))
+assert.match(settingsHtml,/GitHub Releases/)
+
+const supportStart=sent.length
+for(const url of [undefined,null,'',123,'http://afdian.com/a/demo','https://afdian.com.evil.invalid/a/demo',
+ 'https://afdian.com/a/','https://afdian.com/a/demo/','https://afdian.com/a/demo?q=1',
+ 'https://afdian.com/a/demo#fragment','https://afdian.com/a/示例',demoSupportUrl+'\\n']){
+ d.supportUrl=url
+ assert.doesNotMatch(settings(),/支持作者/)
+ showSupport()
+ assert.equal(activeDialog,'')
+}
+receive({...d,supportUrl:demoSupportUrl})
+assert.equal(activeDialog,'')
+assert.match($('supportEntry').innerHTML,/支持作者/)
+const supportClick=settings().match(/class="outline support-button" onclick="([^"]+)"[^>]*><svg[^>]*aria-hidden="true"[^>]*>.*?<\\/svg>支持作者/)[1]
+eval(supportClick)
+const supportDialog=$('modal').innerHTML
+assert.equal(activeDialog,'support')
+ for(const text of [demoSupportUrl,'外部浏览器','<span>加个蛋 · ¥5</span>','<span>请杯咖啡 · ¥15</span>','<span>加份夜宵 · ¥30</span>',
+  '赞助一次，开心一次。在爱发电选 1 个月即可，不自动续费。',
+ '<div class="support-fuel"><div class="support-art" aria-hidden="true"></div><div><strong>给作者加个蛋？</strong><p>线路有备用，作者只有一个。<br>偶尔也得补充一下蛋白质。</p></div></div>',
+ '<p class="support-note">自愿赞助用于 HiProx 的开发与维护。赞不赞助，功能都一样。这里不提供线路或订阅。</p>']){
+ assert.ok(supportDialog.includes(text))
+}
+assert.doesNotMatch(supportDialog,/href=/)
+const supportClose=supportDialog.match(/onclick="([^"]+)"[^>]*aria-label="关闭"/)[1]
+eval(supportClose)
+assert.equal(activeDialog,'')
+eval(supportClick)
+for(const handler of keyHandlers)handler({key:'Escape',preventDefault(){}})
+assert.equal(activeDialog,'')
+assert.equal(sent.length,supportStart)
+eval(supportClick)
+const supportLater=$('modal').innerHTML.match(/<div class="dialog-actions"><button[^>]*class="outline" onclick="([^"]+)"[^>]*>下次一定/)[1]
+eval(supportLater)
+assert.equal(activeDialog,'')
+assert.equal(sent.length,supportStart)
+eval(supportClick)
+eval(supportDialog.match(/onclick="([^"]+)"[^>]*>打开爱发电主页/)[1])
+eval(supportDialog.match(/onclick="([^"]+)"[^>]*>复制链接/)[1])
+assert.equal(JSON.stringify(sent.slice(supportStart)),JSON.stringify([
+ {op:'supportOpen',generation:d.generation},
+ {op:'supportCopy',generation:d.generation}
+]))
+receive({...d,supportUrl:''})
+assert.equal(activeDialog,'')
+assert.equal($('supportEntry').innerHTML,'')
+assert.equal(sent.length,supportStart+2)
+
+ const pickClick=settingsHtml.match(/onclick="([^"]+)"[^>]*>检查更新/)[1]
+ const modernUpdateState=d
+ const legacyStart=sent.length
+ receive({...d,legacyBuild:true,updateReady:false,updateStatus:''})
+ const legacyEntry=appUpdateEntry()
+ assert.match(legacyEntry,/统一安装包 HiProx-Setup\\.exe/)
+ assert.match(legacyEntry,/手动安装/)
+ assert.doesNotMatch(legacyEntry,/Win7 x64|打开 GitHub 发布页/)
+ eval(legacyEntry.match(/onclick="([^"]+)"[^>]*>检查更新/)[1])
+ receive({...d,downloading:true})
+ assert.match(appUpdateEntry(),/disabled[^>]*>检查中…/)
+ receive({...d,downloading:false,updateReady:true,updateStatus:'发现新版本 4.1.0，请前往 GitHub 下载统一安装包 HiProx-Setup.exe，退出 HiProx 后手动安装。'})
+ const legacyReady=appUpdateEntry()
+ assert.match(legacyReady,/发现新版本 4\\.1\\.0.*统一安装包 HiProx-Setup\\.exe/)
+ assert.doesNotMatch(legacyReady,/安装并重启/)
+ assert.equal(activeDialog,'')
+ assert.equal(sent.length,legacyStart+1)
+ eval(legacyReady.match(/onclick="([^"]+)"[^>]*>打开 GitHub 发布页/)[1])
+ assert.deepEqual(Array.from(sent.slice(legacyStart),m=>m.op),['appUpdatePick','appUpdatePick'])
+ receive(modernUpdateState)
+ assert.match(appUpdateEntry(),/确认后重启安装/)
+ assert.doesNotMatch(appUpdateEntry(),/统一安装包|打开 GitHub 发布页/)
+
+ const updateStart=sent.length
+ eval(pickClick)
+ const snapshot=d
+ const offer={kind:'appUpdateOffer',current:'4.1.0',version:'4.1.0',path:'https://github.com/LeemonWorks/HiProx/releases',hash:'0123456789abcdef'.repeat(4),token:'token<&"'}
+receive(offer)
+assert.equal(d,snapshot)
+const updateDialog=$('modal').innerHTML
+ assert.match(updateDialog,/当前版本：<b>4\\.1\\.0<\\/b> → 新版本：<b>4\\.1\\.0<\\/b>/)
+assert.ok(updateDialog.includes(offer.path))
+assert.ok(updateDialog.includes(offer.hash))
+assert.match(updateDialog,/<details><summary[^>]*>查看 SHA-256 哈希<\\/summary>/)
+for(const text of ['已校验更新包','可信来源','自动重启','短暂断开','配置会保留'])assert.ok(updateDialog.includes(text))
+assert.equal(document.activeElement,$('dialogCancel'))
+assert.ok(!updateDialog.includes('token'))
+const acceptClick=updateDialog.match(/onclick="([^"]+)"[^>]*>确认更新/)[1]
+eval(acceptClick);eval(acceptClick)
+assert.equal(activeDialog,'')
+
+receive(offer)
+const cancelClick=$('modal').innerHTML.match(/onclick="([^"]+)"[^>]*>取消/)[1]
+eval(cancelClick)
+assert.equal(activeDialog,'')
+receive(offer)
+const closeClick=$('modal').innerHTML.match(/onclick="([^"]+)"[^>]*aria-label="关闭"/)[1]
+eval(closeClick)
+assert.equal(activeDialog,'')
+assert.equal(JSON.stringify(sent.slice(updateStart)),JSON.stringify([
+ {op:'appUpdatePick',generation:d.generation},
+ {op:'appUpdateInstall',generation:d.generation,token:offer.token}
+]))
+
+const unsafe='<img src=x onerror="bad()">&'
+receive({...offer,current:unsafe,version:unsafe,path:unsafe,hash:unsafe})
+assert.ok(!$('modal').innerHTML.includes(unsafe))
+assert.equal($('modal').innerHTML.split('&lt;img src=x onerror=&quot;bad()&quot;&gt;&amp;').length-1,4)
+eval(cancelClick)
+assert.equal(sent.length,updateStart+2)
+go('subs')
+
+const startMessages=sent.length
+const opener=$('testOpener')
+opener.focus()
+receive({kind:'removeConfirmation',id:20,name:'<test>',impact:'将停止内核'})
+assert.match($('modal').innerHTML,/&lt;test&gt;/)
+assert.equal(document.activeElement,$('dialogCancel'))
+assert.equal($('app').inert,true)
+for(const handler of keyHandlers)handler({key:'Escape',preventDefault(){}})
+assert.equal(document.activeElement,opener)
+assert.equal($('app').inert,false)
+receive({kind:'removeConfirmation',id:21,name:'测试',impact:'将停止内核'})
+hide(true)
+receive({kind:'removeConfirmation',id:22,name:'测试',impact:'将停止内核'})
+receive({kind:'cancelRemoval',id:21})
+assert.equal(activeDialog,'confirmation')
+receive({kind:'cancelRemoval',id:22})
+assert.equal(activeDialog,'')
+assert.equal(JSON.stringify(sent.slice(startMessages)),JSON.stringify([
+ {op:'removeAnswer',id:20,accepted:false},
+ {op:'removeAnswer',id:21,accepted:true},
+ {op:'removeAnswer',id:22,accepted:false}
+]))
+
+d.vault={snapshots:[{},{}]}
+$('vaultKeep').valueAsNumber=1
+$('vaultAutomatic').checked=true
+$('vaultWebDav').checked=false
+const savedOptions=[]
+vaultSend=(op,args)=>savedOptions.push({op,...args})
+vaultSaveOptions();hide()
+assert.equal(savedOptions.length,0)
+vaultSaveOptions();hide(true)
+assert.equal(JSON.stringify(savedOptions[0]),JSON.stringify({op:'vaultOptions',keep:1,automatic:true,webDav:false}))
+
+`,ctx)
+assert.deepEqual(Array.from(sent.find(x=>x.op==='siteSettings').hosts),['claude.ai'])
+assert.equal(sent.filter(x=>x.op==='share').at(-1).action,'copy')
+assert.ok(!JSON.stringify(sent).includes('example.invalid'))
+assert.equal(sent.find(x=>x.op==='remark').remark,'工作')
+console.log('PASS bundled views, author support, local app updates, empty subscriptions, confirmation defaults, diagnostics and source controls')
+
+

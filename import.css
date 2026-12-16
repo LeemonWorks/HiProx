@@ -1,0 +1,36 @@
+#modal aside[data-dialog=intake]{width:min(580px,94vw);padding:22px 24px}
+.intake{display:grid;gap:10px;min-width:0}
+.intake [hidden]{display:none!important}
+#modal .intake label{margin:0;display:grid;gap:6px;font-size:13px;font-weight:600;min-width:0}
+.intake label small{font-weight:400}
+#modal .intake label[for=inRemark]{display:flex;align-items:baseline;margin-bottom:-5px}
+#modal .intake :is(textarea,input,select){margin:0;display:block;min-width:0;max-width:100%;width:100%;background:var(--subtle);border:1px solid var(--line);border-radius:14px;padding:8px 12px;color:var(--text);box-shadow:inset 0 2px 4px #27211609;font:14px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif}
+.intake textarea{resize:vertical;min-height:86px;max-height:28vh;overflow:auto;overflow-wrap:anywhere}
+.intake :is(textarea,input,select):focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#dropBox{display:grid;gap:10px}
+#dropBox.dragging{outline:2px dashed var(--accent);outline-offset:6px;border-radius:16px}
+.in-tabs,.in-picks,.node-ops,.in-count{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.in-tabs{border-radius:18px;background:var(--subtle);padding:4px;box-shadow:inset 0 1px 3px #15101b13}
+#modal .in-tabs button{flex:1;border:none;border-radius:15px;color:var(--muted);box-shadow:none;background:transparent}
+#modal .in-tabs button.active{background:var(--surface);color:var(--accent);box-shadow:0 2px 5px #221c251c;font-weight:650}
+#modal :is(.in-picks,.node-ops) button{border-radius:999px;font-size:13px;min-height:32px;padding:6px 13px}
+#modal .node-ops{margin:12px 0}
+#modal .danger-node,#inError,.in-issues{color:#ac4745}
+body[data-dark=yes] #modal :is(.danger-node,#inError,.in-issues){color:#ffb7ac}
+#inHint,.intake .privacy,#inError,.in-issues{font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+#inHint{color:var(--accent);font-weight:600}
+.intake .privacy{color:var(--muted)}
+.intake :is(#inError,#inHint,#inPreview):empty{display:none}
+.form-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+.intake details{margin:10px 0;padding:8px 12px;border:1px solid var(--line);border-radius:14px}
+.intake summary{cursor:pointer;font-weight:600;font-size:13px}
+.intake details[open] summary{margin-bottom:8px}
+.in-issues{max-height:110px;overflow:auto}
+#modal .in-rows{display:block;max-height:36vh;overflow:auto;margin-top:10px}
+.in-rows>div{display:grid;grid-template-columns:1fr auto;gap:5px;padding:9px 5px;border-bottom:1px solid var(--line)}
+.in-rows b,.in-rows small{min-width:0;overflow-wrap:anywhere}
+.in-rows .node-chips{grid-column:1/-1}
+.in-count b{margin-right:auto}
+.in-count small{border-radius:20px;padding:4px 9px;background:var(--subtle);font-size:12px}
+#modal .intake .dialog-actions{margin:6px 0 0}
+.in-code{display:block;margin:10px auto;max-width:100%;width:300px;image-rendering:pixelated;border-radius:14px}
