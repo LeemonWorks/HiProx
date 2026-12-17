@@ -1,8 +1,14 @@
 let d,lines=[],index={},page='home',search='',sort='默认顺序',toastTimer,activeDialog='',dirty=false,prevGen=-1,focusEl,priority='',draft
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const btn=(label,fn,cls='outline',attr='')=>`<button type="button" class="${cls}" onclick="${fn}" ${attr}>${label}</button>`
+let appUpdatePending=false
 const send=(op,args={})=>{
- if(d?.busy&&op!=='quit'&&op!=='appUpdatePick'&&op!=='appUpdateInstall'&&!(op==='benchmark'&&args.mode==='cancel'))return toast('正在处理上一项操作，请稍候','warning')
+ if(op==='appUpdatePick'){
+  if(appUpdatePending||d?.downloading||activeDialog==='appUpdate')return
+  appUpdatePending=true
+  refreshAppUpdateEntry()
+ }
+ if(d?.busy&&!['quit','appUpdatePick','appUpdateInstall','appUpdateManual'].includes(op)&&!(op==='benchmark'&&args.mode==='cancel'))return toast('正在处理上一项操作，请稍候','warning')
  window.chrome.webview.postMessage({op,generation:d?.generation,...args})
 }
 const node=id=>index[id],chip=(label,ok=true)=>`<span class="${ok?'ready':'tag'}">${label}</span>`
@@ -236,15 +242,6 @@ function confirmPanel(title,content,label,answer,cancel='取消'){
  dialogAnswer=answer
  $('dialogCancel').focus()
 }
-function appUpdateEntry(){
- return `<section class="panel app-update-entry" aria-labelledby="appUpdateTitle">
- <div><h2 id="appUpdateTitle">软件更新</h2><p>当前版本：HiProx ${releaseVersion} · 安装版</p></div>
- <div class="row">${btn(d.autoUpdates?'启动时自动检查 ✓':'开启自动检查',"send('toggleUpdates')",'outline',`aria-pressed="${!!d.autoUpdates}"`)}
-  ${btn(d.downloading?'检查中…':d.updateReady?(d.legacyBuild?'打开 GitHub 发布页':'安装并重启'):'检查更新',"send('appUpdatePick')",'solid',d.downloading?'disabled':'')}</div>
-  <small role="status">${esc(d.updateStatus||(d.legacyBuild?'从 GitHub Releases 检查更新。请下载统一安装包 HiProx-Setup.exe，退出 HiProx 后手动安装。':'从 GitHub Releases 检查并下载新版，确认后重启安装。'))}</small>
- <div class="row">${!d.sources?.length?btn('导入旧版配置','legacyPrompt()','outline'):''}${btn('卸载 HiProx','uninstallPrompt()','link')}</div>
- </section>`
-}
 function legacyPrompt(){
  confirmPanel('导入旧版配置','<p>选择旧版 HiProx 的 data 文件夹。将替换当前偏好和规则，导入订阅、收藏和线路策略。旧版文件保留，历史记录和备份不迁移。</p>','选择文件夹',ok=>{if(ok)send('legacyImport')})
 }
@@ -298,7 +295,8 @@ function hide(accepted=false,restore=true){
  document.body.style.overflow=''
  for(const id of ['hdr','app','foot'])$(id).inert=false
  if(restore){
-  if(focusEl?.isConnected)focusEl.focus()
+  const target=focusEl?.isConnected?focusEl:appUpdateFocus(focusEl)
+  if(target)target.focus()
   else document.querySelector('#hdr nav [aria-current="page"]')?.focus()
   focusEl=undefined
  }
@@ -503,7 +501,9 @@ function refreshFoot(){
  }
 }
 function render(){
+ const focused=document.activeElement
  if(document.body.dataset)document.body.dataset.page=page;appearance();header();$('app').innerHTML=({connections:monitorPage,stats:statsPage,vault:vaultPage,events:eventsPage,tools:toolsPage,home,rules:rulesView,lines:linesView,settings,subs,diagnostics:()=>extraTabs()+diagnostics()})[page]();list()
+ appUpdateFocus(focused)?.focus()
 }
 window.addEventListener('error',e=>{if(window.chrome?.webview)window.chrome.webview.postMessage({op:'error',line:e.lineno})})
 // Keep focused controls and open lists in place while live metrics change.
@@ -567,15 +567,15 @@ function receive(next){
  if(waitingUdp&&!next.busy&&d?.busy)waitingUdp=false
  let first=prevGen!==next.generation,was=d
  d=next;pendingBenchmark=undefined;if(first)rates=[]
+ const updateWasPending=appUpdatePending
+ if(!d.busy)appUpdatePending=false
  if(d.on&&Date.now()-lastRate>=900){lastRate=Date.now();rates.push([d.rateDown||0,d.rateUp||0]);if(rates.length>60)rates.shift()}
  if(!d.on)rates=[]
  if(JSON.stringify(was?.ui)!==JSON.stringify(d.ui))appearance()
  lines=d.lines||[];index=Object.fromEntries(lines.map(x=>[x.id,x]))
   if(first){prevGen=d.generation;if(sourcePick>=0&&(!d.sources[sourcePick]||d.sources[sourcePick].name!==was?.sources[sourcePick]?.name))sourcePick=-1;if(area>=0&&!lines.some(x=>inSource(x)&&!x.excluded&&x.region===d.areas[area]))area=-3;if(activeDialog&&!['appUpdate','runtime'].includes(activeDialog))hide()}
- if(page==='settings'&&was&&(was.downloading!==d.downloading||was.updateStatus!==d.updateStatus||was.autoUpdates!==d.autoUpdates||was.updateReady!==d.updateReady)){
-  const entry=document.querySelector('.app-update-entry')
-  if(entry)entry.outerHTML=appUpdateEntry()
- }
+ if(was&&(updateWasPending!==appUpdatePending||was.downloading!==d.downloading||was.updateStatus!==d.updateStatus||
+  was.autoUpdates!==d.autoUpdates||was.updateReady!==d.updateReady||was.updateFailed!==d.updateFailed||was.legacyBuild!==d.legacyBuild))refreshAppUpdateEntry()
  if(page==='settings'&&was&&was.supportUrl!==d.supportUrl){
   const before=supportUrl(was),after=supportUrl(d)
   if(Boolean(before)!==Boolean(after))$('supportEntry').innerHTML=supportEntry()

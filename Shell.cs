@@ -262,7 +262,7 @@ partial class Shell:Window{
   var backups=main?.Backups.Select(x=>x.Id).ToArray();
   string route(string key)=>e?.Routes.FirstOrDefault(r=>r.Key==key)?.Active?.Id;
   if(udpKey!=PathKey){udpReport=null;udpKey=PathKey;}
-  var state=new{legacyBuild=Environment.Version.Major==6,updateStatus,downloading,updateReady=readyRelease!=null,autoUpdates=pref.CheckUpdates,supportUrl=AuthorSupport.Url,runtime=new{os=osLabel,build=Environment.OSVersion.Version.Build,cpus=Environment.ProcessorCount,core=e?.CoreVersion,web=view.CoreWebView2.Environment.BrowserVersionString},
+  var state=new{legacyBuild=Environment.Version.Major==6,updateStatus,updateFailed,downloading,updateReady=readyRelease!=null,autoUpdates=pref.CheckUpdates,supportUrl=AuthorSupport.Url,runtime=new{os=osLabel,build=Environment.OSVersion.Version.Build,cpus=Environment.ProcessorCount,core=e?.CoreVersion,web=view.CoreWebView2.Environment.BrowserVersionString},
    speedBusy=e?.SpeedBusy==true,mainExit=MainExitState(),monitor=MonitorState(),vault=VaultState(),strategy=pref.Strategy,ui=pref.Ui,networkLabel,sceneMode=Scene,toolsResult,generation,busy,notice,log,boot,on,system=owned,tun=e?.TunOn==true&&!e.Dead,elevated,global=pref.Global,pathKey=PathKey,udp=udpReport,health=HealthState(),websites=SiteState(),checking=e?.Checking??false,dead=e?.Dead??true,testing=e?.Pending??0,scanning=e?.Scanning??false,remaining=e?.Remaining??0,
    rateDown,rateUp,seconds=on?(int)(now-connected).TotalSeconds:0,port=e?.Port,count=e?.Count,up=uRate,down=dRate,
    active=main?.Active?.Id,backups,pinned=main?.Pinned?.Id,preferred=main?.PreferredBackup?.Id,secondary=main?.Secondary?.Id,missing1=main?.MissingFirst?.Length>0,missing2=main?.MissingSecond?.Length>0,paused=main?.Paused==true,changing=main?.Changing,
@@ -304,7 +304,7 @@ partial class Shell:Window{
   if(op=="aboutLink"){OpenAboutLink(m.GetProperty("key").GetString());return;}
   if(op=="notice"){ReadNotice(m.GetProperty("key").GetString());return;}
   if(op is "supportOpen" or "supportCopy"){SupportAuthor(op);return;}
-  if(op is "appUpdatePick" or "appUpdateInstall" or "legacyImport" or "removeApp" or "toggleUpdates"){await UpdateCommand(op,m);return;}
+  if(op is "appUpdateManual" or "appUpdatePick" or "appUpdateInstall" or "legacyImport" or "removeApp" or "toggleUpdates"){await UpdateCommand(op,m);return;}
   if(await MonitorCommand(op,m)||await VaultCommand(op,m)||await StrategyCommand(op,m)||await DesktopCommand(op,m))return;
   string S(string key)=>m.GetProperty(key).GetString();
   bool B(string key)=>m.GetProperty(key).GetBoolean();

@@ -623,6 +623,25 @@ class Smoke {
    Directory.CreateDirectory(Store.Root);
     using var file=new StreamWriter(Store.FileOf(stabilityOnly?"stability-result.txt":"result.txt")){AutoFlush=true};
     try{
+     var sha=new string('a',64);
+     Check(AppUpdate.Validate("HiProx","4.5.1","HiProx-4.5.1-full.nupkg",sha)==new Version(4,5,1),"valid release");
+     int attempts=0;
+     var fallback=await AppUpdate.WithFallback(api=>{
+      attempts++;
+      return api?Task.FromResult(true):Task.FromException<bool>(new HttpRequestException());
+     },CancellationToken.None);
+     Check(fallback&&attempts==2,"update fallback");
+     attempts=0;
+     try{
+      await AppUpdate.WithFallback(api=>{
+       attempts++;
+       return Task.FromResult(AppUpdate.Validate("HiProx","4.5.1","HiProx-4.5.0-full.nupkg",sha));
+      },CancellationToken.None);
+      throw new Exception("mismatched release accepted");
+     }catch(InvalidDataException){Check(attempts==1,"invalid release retried");}
+     Check(AppUpdate.Failure(new HttpRequestException("403",null,System.Net.HttpStatusCode.Forbidden)).Contains("拒绝"),"403 status");
+     Check(AppUpdate.Failure(new HttpRequestException("429",null,System.Net.HttpStatusCode.TooManyRequests)).Contains("已限流"),"429 status");
+     file.WriteLine("update manifest, fallback and HTTP errors PASS");
      MainExitFixture();file.WriteLine("offline main exit classification PASS");
      if(stabilityOnly){
      QualityFixture();PolicyFixture();

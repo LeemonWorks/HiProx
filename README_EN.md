@@ -7,7 +7,7 @@
 
 **[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-**New in 4.5.0** · Improved AnyTLS and Hysteria2 recovery. Exit checks distinguish IP changes, address family switches and gaps in monitoring. Click the status bar to copy your local proxy address or inspect active connections.
+**New in 4.5.1** · More reliable update checks, retry and manual downloads. If an older build cannot check for updates, use the installer above. [Upgrade notes](docs/release-4.5.1.md)
 
 If HiProx makes your day easier, please **⭐ star the project** or share the [repository](https://github.com/LeemonWorks/HiProx) with a friend. [Screenshots and sample posts](docs/promotion.md)
 
@@ -24,6 +24,16 @@ HiProx is an open-source proxy manager for Windows x64. **A latency spike alone 
 | Route traffic | Choose system proxy or TUN, then apply custom rules or use global mode. |
 | Configure an app | Copy the local HTTP or SOCKS5 address. Both share one port, assigned automatically or fixed after a conflict check. |
 | Diagnose a connection | Inspect the route each connection took, check your exit IP and run UDP diagnostics. |
+
+## ⚡ HiProx Core · Unstable networks and long-lived connections
+
+HiProx Core builds on [Mihomo](https://github.com/MetaCubeX/mihomo). We focus on opening new connections when network conditions fluctuate while keeping existing streams running.
+
+- **Hysteria2** · Retries opening a QUIC stream once after an idle timeout, stateless reset or stream limit error. It never replays a write.
+- **AnyTLS** · Adjusts the acknowledgement timeout based on recent response times. If a reused session fails to open a stream and the request is still active, it tries one fresh session.
+- **Dual-stack networks** · Tunes IPv4 and IPv6 fallback timing and cancels redundant connection attempts once one succeeds.
+
+[Core source](core/) · [Changes and build instructions](core/HIPROX.md)
 
 ## Getting started
 

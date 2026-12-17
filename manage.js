@@ -33,6 +33,31 @@ function subs(){
  }).join('')}</div><p class="note">订阅地址与缓存由当前 Windows 账户加密保存。更新失败会保留旧配置。流量和到期信息来自最近一次成功更新。</p>`
 }
 let prefTab=0
+function appUpdateEntry(){
+ const label=d.downloading?'检查中…':d.updateReady?(d.legacyBuild?'打开 GitHub 发布页':'安装并重启'):d.updateFailed?'重试更新':'检查更新'
+ const status=d.updateStatus||(d.downloading?'正在检查更新…':d.updateFailed&&!d.updateReady?'更新失败，请重试。':
+  d.legacyBuild?'从 GitHub Releases 检查新版，发现更新后可打开发布页。':'从 GitHub Releases 检查并下载新版，确认后重启安装。')
+ return `<section class="panel app-update-entry" aria-labelledby="appUpdateTitle">
+ <div><h2 id="appUpdateTitle">软件更新</h2><p>当前版本：HiProx ${releaseVersion} · 安装版</p></div>
+ <div class="row">${btn(d.autoUpdates?'启动时自动检查 ✓':'开启自动检查',"send('toggleUpdates')",'outline',`id="appUpdateAuto" aria-pressed="${!!d.autoUpdates}"`)}
+  ${btn('手动下载',"send('appUpdateManual')",'outline','id="appUpdateManual" aria-describedby="appUpdateHelp"')}
+  ${btn(label,"send('appUpdatePick')",'solid',`id="appUpdatePick" aria-disabled="${!!d.downloading||appUpdatePending}"`)}</div>
+ <div><small role="status">${esc(status)}</small><p id="appUpdateHelp">打开最新正式发布页，自行下载 HiProx-Setup.exe，退出 HiProx 后运行安装包，可升级或修复同版本。</p></div>
+ <div class="row">${!d.sources?.length?btn('导入旧版配置','legacyPrompt()','outline'):''}${btn('卸载 HiProx','uninstallPrompt()','link')}</div>
+ </section>`
+}
+function refreshAppUpdateEntry(){
+ if(page!=='settings')return
+ const entry=document.querySelector('.app-update-entry')
+ if(!entry)return
+ const next=document.createElement('div')
+ next.innerHTML=appUpdateEntry()
+ sync(entry,next.firstElementChild)
+}
+function appUpdateFocus(element){
+ const id=page==='settings'&&element?.closest?.('.app-update-entry button')?.id
+ if(id)return $(id)
+}
 function supportEntry(){
  if(!supportUrl(d))return ''
  const heart='<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21 3.6 12.7A5.3 5.3 0 0 1 11 5.2l1 1 1-1a5.3 5.3 0 0 1 7.4 7.5Z"/></svg>'

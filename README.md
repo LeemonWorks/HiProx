@@ -7,7 +7,7 @@
 
 **[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-**4.5.0 更新** · 改进 AnyTLS 和 Hysteria2 连接恢复。出口变化时可以查看是 IP 变了、地址族切换了，还是检测中断。点击底栏即可复制本地代理地址或查看活动连接。
+**4.5.1 更新** · 改进在线更新，增加重试和手动下载入口。旧版检查失败时可直接使用上方安装包。[查看升级说明](docs/release-4.5.1.md)
 
 如果 HiProx 让你少折腾了一点，欢迎点颗 **⭐ Star**，也请帮忙把[项目主页](https://github.com/LeemonWorks/HiProx)分享给需要的朋友。[取用截图和中英文介绍](docs/promotion.md)
 
@@ -24,6 +24,16 @@ HiProx 是一款开源的 Windows x64 代理管理工具。**延迟偶尔升高�
 | 按应用或网站分流 | 用系统代理或 TUN 接入流量，再选择自定义规则或全局模式。 |
 | 给开发工具固定端口 | HTTP 和 SOCKS5 共用本机端口，可自动分配，也可检查冲突后手动固定并复制地址。 |
 | 排查连接问题 | 查看连接实际走了哪条线路，检查出口 IP 和 UDP 检测结果。 |
+
+## ⚡ HiProx Core · 针对弱网和长连接的内核优化
+
+HiProx Core 基于开源 [Mihomo](https://github.com/MetaCubeX/mihomo) 持续改进，重点是网络波动时能建好新连接，也尽量不打断已有连接。
+
+- **Hysteria2** · 新建 QUIC 流遇到空闲超时、无状态重置或流数达到上限时，最多重试一次，不重发已写入的数据。
+- **AnyTLS** · 根据近期响应动态调整确认等待时间。复用会话开流失败时，若请求仍有效，尝试新建一次会话。
+- **双栈网络** · 调整 IPv4 和 IPv6 的回退时机，连接成功后及时取消多余的拨号。
+
+[内核源码](core/) · [改动记录与构建方法](core/HIPROX.md)
 
 ## 第一次使用
 

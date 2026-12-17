@@ -8,7 +8,7 @@
   <SelfContained>true</SelfContained>
   <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
   <AssemblyName>HiProxWizard</AssemblyName>
-  <Version>4.5.0</Version>
+  <Version>4.5.1</Version>
   <ApplicationIcon>../brand/app.ico</ApplicationIcon>
   <DebugType>none</DebugType>
   <NuGetAudit>false</NuGetAudit>

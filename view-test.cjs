@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'),vm=require('node:vm')
 const script=require('./bundle.cjs')().split('<script>')[1].split('</script>')[0]
 const elements={},sent=[],keyHandlers=[]
 const ctx=vm.createContext({
- MutationObserver:class{},setTimeout:()=>1,clearTimeout(){},scrollTo(){},
+ MutationObserver:class{disconnect(){}observe(){}},Node:{TEXT_NODE:3},setTimeout:()=>1,clearTimeout(){},scrollTo(){},
  document:{
   body:{style:{}},
   getElementById(id){
@@ -12,7 +12,7 @@ const ctx=vm.createContext({
      select(){},replaceChildren(node){this.data=node}}
   },
   querySelectorAll(){return Object.keys(elements).filter(k=>/^website\d+$/.test(k)&&elements[k].checked).map(id=>({id}))},
-  querySelector(){return {focus(){}}},
+   querySelector(selector){return selector==='.app-update-entry'?null:{focus(){}}},
   createElement(){return {setAttribute(){}}},
   addEventListener(type,handler){if(type==='keydown')keyHandlers.push(handler)}
  },
@@ -141,12 +141,12 @@ for(const action of ["addSource()"]){
 }
 assert.match($('hdr').innerHTML,/aria-label="订阅" aria-current="page"/)
 addSource();assert.match($('modal').innerHTML,/HTTPS 订阅地址/);hide()
- assert.match(settings(),/HiProx 4\\.5\\.0 · Windows/)
+ assert.match(settings(),/HiProx 4\\.5\\.1 · Windows/)
 
 const settingsApp=$('app')
 go('settings')
 const settingsHtml=settingsApp.innerHTML
- assert.match(settingsHtml,/当前版本：HiProx 4\\.5\\.0/)
+ assert.match(settingsHtml,/当前版本：HiProx 4\\.5\\.1/)
 assert.ok(settingsHtml.indexOf('设置</h1>')<settingsHtml.indexOf('软件更新'))
 assert.ok(settingsHtml.indexOf('软件更新')<settingsHtml.indexOf('备份与恢复'))
 assert.match(settingsHtml,/GitHub Releases/)
@@ -198,37 +198,101 @@ assert.equal(activeDialog,'')
 assert.equal($('supportEntry').innerHTML,'')
 assert.equal(sent.length,supportStart+2)
 
- const pickClick=settingsHtml.match(/onclick="([^"]+)"[^>]*>检查更新/)[1]
+ const updateClick=(html,label)=>html.match(new RegExp('onclick="([^"]+)"[^>]*>'+label))[1]
+ const pickClick=updateClick(settingsHtml,'检查更新')
+ const manualClick=updateClick(settingsHtml,'手动下载')
+ assert.equal(manualClick,"send('appUpdateManual')")
+ assert.match(settingsHtml,/最新正式发布页.*HiProx-Setup\\.exe.*修复同版本/)
  const modernUpdateState=d
+ const updateEntry={innerHTML:''}
+ Object.defineProperty(updateEntry,'outerHTML',{set(){throw Error('Update controls were replaced')}})
+ const queryBeforeUpdate=document.querySelector,createBeforeUpdate=document.createElement
+ document.querySelector=selector=>selector==='.app-update-entry'?updateEntry:queryBeforeUpdate()
+ document.createElement=tag=>tag==='div'?{
+  get innerHTML(){return this.firstElementChild?.innerHTML},
+  set innerHTML(html){this.firstElementChild={innerHTML:html}}
+ }:createBeforeUpdate()
+ const manualButton=$('appUpdateManual')
+ manualButton.focus()
+ const retryStart=sent.length
+ receive({...d,updateFailed:true})
+ assert.match(updateEntry.innerHTML,/更新失败，请重试。/)
+ assert.equal(document.activeElement,manualButton)
+ const retryClick=updateClick(updateEntry.innerHTML,'重试更新')
+ assert.equal(retryClick,pickClick)
+ eval(retryClick);eval(retryClick)
+ assert.match(updateEntry.innerHTML,/aria-disabled="true"[^>]*>重试更新/)
+ receive({...d,busy:true,downloading:true,updateStatus:'正在下载 52%'})
+ assert.match(updateEntry.innerHTML,/aria-disabled="true"[^>]*>检查中…/)
+ assert.match(updateEntry.innerHTML,/role="status">正在下载 52%/)
+ eval(retryClick)
+ eval(updateClick(updateEntry.innerHTML,'手动下载'))
+ assert.deepEqual(Array.from(sent.slice(retryStart),m=>m.op),['appUpdatePick','appUpdateManual'])
+ assert.equal(JSON.stringify(sent.at(-1)),JSON.stringify({op:'appUpdateManual',generation:d.generation}))
+ receive({...d,busy:false,downloading:false,updateStatus:'<失败>'})
+ assert.match(updateEntry.innerHTML,/role="status">&lt;失败&gt;/)
+ assert.match(updateEntry.innerHTML,/aria-disabled="false"[^>]*>重试更新/)
+ assert.equal(document.activeElement,manualButton)
+ receive({...d,updateReady:true})
+ assert.equal(updateClick(updateEntry.innerHTML,'安装并重启'),pickClick)
+ assert.doesNotMatch(updateEntry.innerHTML,/>重试更新/)
+ assert.equal(updateClick(updateEntry.innerHTML,'手动下载'),manualClick)
+
  const legacyStart=sent.length
- receive({...d,legacyBuild:true,updateReady:false,updateStatus:''})
+ receive({...modernUpdateState,legacyBuild:true,updateReady:false,updateStatus:''})
  const legacyEntry=appUpdateEntry()
- assert.match(legacyEntry,/统一安装包 HiProx-Setup\\.exe/)
- assert.match(legacyEntry,/手动安装/)
- assert.doesNotMatch(legacyEntry,/Win7 x64|打开 GitHub 发布页/)
- eval(legacyEntry.match(/onclick="([^"]+)"[^>]*>检查更新/)[1])
+ assert.match(legacyEntry,/HiProx-Setup\\.exe.*修复同版本/)
+ assert.doesNotMatch(legacyEntry,/Win7 x64|>打开 GitHub 发布页/)
+ assert.equal(updateClick(legacyEntry,'手动下载'),manualClick)
+ eval(updateClick(legacyEntry,'检查更新'))
  receive({...d,downloading:true})
- assert.match(appUpdateEntry(),/disabled[^>]*>检查中…/)
- receive({...d,downloading:false,updateReady:true,updateStatus:'发现新版本 4.1.0，请前往 GitHub 下载统一安装包 HiProx-Setup.exe，退出 HiProx 后手动安装。'})
+ assert.match(appUpdateEntry(),/aria-disabled="true"[^>]*>检查中…/)
+ receive({...d,downloading:false,updateReady:true,updateStatus:'发现新版本 4.5.2，请前往 GitHub 下载统一安装包 HiProx-Setup.exe，运行安装包即可升级。'})
  const legacyReady=appUpdateEntry()
- assert.match(legacyReady,/发现新版本 4\\.1\\.0.*统一安装包 HiProx-Setup\\.exe/)
+ assert.match(legacyReady,/发现新版本 4\\.5\\.2.*统一安装包 HiProx-Setup\\.exe/)
  assert.doesNotMatch(legacyReady,/安装并重启/)
  assert.equal(activeDialog,'')
  assert.equal(sent.length,legacyStart+1)
- eval(legacyReady.match(/onclick="([^"]+)"[^>]*>打开 GitHub 发布页/)[1])
- assert.deepEqual(Array.from(sent.slice(legacyStart),m=>m.op),['appUpdatePick','appUpdatePick'])
+ eval(updateClick(legacyReady,'打开 GitHub 发布页'))
+ eval(updateClick(legacyReady,'手动下载'))
+ assert.deepEqual(Array.from(sent.slice(legacyStart),m=>m.op),['appUpdatePick','appUpdatePick','appUpdateManual'])
  receive(modernUpdateState)
  assert.match(appUpdateEntry(),/确认后重启安装/)
- assert.doesNotMatch(appUpdateEntry(),/统一安装包|打开 GitHub 发布页/)
+ assert.equal(updateClick(appUpdateEntry(),'手动下载'),manualClick)
+ document.querySelector=queryBeforeUpdate
+ document.createElement=createBeforeUpdate
+
+ const queryAllBeforeUpdate=document.querySelectorAll
+ const localeSlot=(data,selector)=>({
+  isConnected:true,childNodes:[{data,nodeType:Node.TEXT_NODE}],
+  matches:selectors=>selectors.includes(selector),hasAttribute:()=>false
+ })
+ const retryText=localeSlot('重试更新','#app .app-update-entry :is(h2,button,#appUpdateHelp,[role="status"])')
+ const manualText=localeSlot('手动下载','#app .app-update-entry :is(h2,button,#appUpdateHelp,[role="status"])')
+ const downloadText=localeSlot('正在下载 52%','#app .app-update-entry [role="status"]')
+ document.querySelectorAll=()=>[retryText,manualText,downloadText]
+ for(const [lang,retry,manual,progress] of [
+  ['en','Retry update','Download manually','Downloading 52%'],
+  ['tw','重試更新','手動下載','正在下載 52%'],['zh','重试更新','手动下载','正在下载 52%']
+ ]){
+  setLocale(lang)
+  assert.equal(retryText.childNodes[0].data,retry)
+  assert.equal(manualText.childNodes[0].data,manual)
+  assert.equal(downloadText.childNodes[0].data,progress)
+ }
+ document.querySelectorAll=queryAllBeforeUpdate
 
  const updateStart=sent.length
- eval(pickClick)
+ receive({...d,updateReady:true,updateFailed:true})
+ const pickButton=$('appUpdatePick')
+ pickButton.focus()
+ eval(updateClick(appUpdateEntry(),'安装并重启'))
  const snapshot=d
- const offer={kind:'appUpdateOffer',current:'4.1.0',version:'4.1.0',path:'https://github.com/LeemonWorks/HiProx/releases',hash:'0123456789abcdef'.repeat(4),token:'token<&"'}
+ const offer={kind:'appUpdateOffer',current:'4.5.1',version:'4.5.2',path:'https://github.com/LeemonWorks/HiProx/releases',hash:'0123456789abcdef'.repeat(4),token:'token<&"'}
 receive(offer)
 assert.equal(d,snapshot)
 const updateDialog=$('modal').innerHTML
- assert.match(updateDialog,/当前版本：<b>4\\.1\\.0<\\/b> → 新版本：<b>4\\.1\\.0<\\/b>/)
+ assert.match(updateDialog,/当前版本：<b>4\\.5\\.1<\\/b> → 新版本：<b>4\\.5\\.2<\\/b>/)
 assert.ok(updateDialog.includes(offer.path))
 assert.ok(updateDialog.includes(offer.hash))
 assert.match(updateDialog,/<details><summary[^>]*>查看 SHA-256 哈希<\\/summary>/)
@@ -236,8 +300,9 @@ for(const text of ['已校验更新包','可信来源','自动重启','短暂断
 assert.equal(document.activeElement,$('dialogCancel'))
 assert.ok(!updateDialog.includes('token'))
 const acceptClick=updateDialog.match(/onclick="([^"]+)"[^>]*>确认更新/)[1]
-eval(acceptClick);eval(acceptClick)
-assert.equal(activeDialog,'')
+ eval(acceptClick);eval(acceptClick)
+ assert.equal(activeDialog,'')
+ assert.equal(document.activeElement,pickButton)
 
 receive(offer)
 const cancelClick=$('modal').innerHTML.match(/onclick="([^"]+)"[^>]*>取消/)[1]

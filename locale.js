@@ -231,6 +231,37 @@
     ['降低保留额度会立即删除最旧的快照，继续保存？', ['Reducing retention immediately deletes the oldest snapshots. Save this change?', '降低保留額度會立即刪除最舊的快照，繼續儲存？']],
     ['继续保存', ['Save changes', '繼續儲存']],
 
+    // Software update entry and confirmation.
+    ['软件更新', ['Software update', '軟體更新']],
+    ['启动时自动检查 ✓', ['Check at startup ✓', '啟動時自動檢查 ✓']],
+    ['开启自动检查', ['Enable automatic checks', '開啟自動檢查']],
+    ['手动下载', ['Download manually', '手動下載']],
+    ['检查更新', ['Check for updates', '檢查更新']],
+    ['检查中…', ['Checking…', '檢查中…']],
+    ['重试更新', ['Retry update', '重試更新']],
+    ['安装并重启', ['Install and restart', '安裝並重新啟動']],
+    ['打开 GitHub 发布页', ['Open GitHub release page', '開啟 GitHub 發布頁']],
+    ['打开最新正式发布页，自行下载 HiProx-Setup.exe，退出 HiProx 后运行安装包，可升级或修复同版本。', ['Open the latest stable release page and download HiProx-Setup.exe. Quit HiProx, then run the installer to upgrade or repair the same version.', '開啟最新正式發布頁，自行下載 HiProx-Setup.exe，結束 HiProx 後執行安裝程式，即可升級或修復相同版本。']],
+    ['从 GitHub Releases 检查新版，发现更新后可打开发布页。', ['Check GitHub Releases for updates. If one is found, you can open its release page.', '從 GitHub Releases 檢查新版，發現更新後可開啟發布頁。']],
+    ['从 GitHub Releases 检查并下载新版，确认后重启安装。', ['Check GitHub Releases and download updates. Confirm to install and restart.', '從 GitHub Releases 檢查並下載新版，確認後重新啟動以安裝。']],
+    ['正在检查更新…', ['Checking for updates…', '正在檢查更新…']],
+    ['暂无更新', ['No update available', '目前沒有更新']],
+    ['暂无新版本', ['No update available', '目前沒有新版本']],
+    ['更新失败，请重试。', ['Update failed. Try again.', '更新失敗，請重試。']],
+    ['暂时无法获取更新，请检查网络及 GitHub 发布状态。', ['Could not get updates. Check your connection and the GitHub release status.', '暫時無法取得更新，請檢查網路及 GitHub 發布狀態。']],
+    ['仅安装版支持在线更新。', ['Online updates require an installed copy.', '僅安裝版支援線上更新。']],
+    ['更新包标识或校验值无效。', ['The update package ID or checksum is invalid.', '更新套件識別碼或驗證值無效。']],
+    ['导入旧版配置', ['Import legacy settings', '匯入舊版設定']],
+    ['卸载 HiProx', ['Uninstall HiProx', '解除安裝 HiProx']],
+    ['确认软件更新', ['Confirm software update', '確認軟體更新']],
+    ['当前版本：', ['Current version: ', '目前版本：']],
+    ['→ 新版本：', ['→ New version: ', '→ 新版本：']],
+    ['更新来源：', ['Update source: ', '更新來源：']],
+    ['查看 SHA-256 哈希', ['View SHA-256 hash', '查看 SHA-256 雜湊']],
+    ['已校验更新包，请确认来自可信来源。', ['The update package was verified. Confirm that it comes from a trusted source.', '已驗證更新套件，請確認來自可信任的來源。']],
+    ['更新将自动重启 HiProx，网络可能短暂断开，现有配置会保留。', ['HiProx will restart automatically. The network may disconnect briefly, and your settings will be kept.', 'HiProx 將自動重新啟動，網路可能暫時中斷，現有設定會保留。']],
+    ['确认更新', ['Confirm update', '確認更新']],
+
     // Rules and diagnostics.
     ['添加规则', ['Add rule', '新增規則']],
     ['编辑规则', ['Edit rule', '編輯規則']],
@@ -409,7 +440,8 @@
     '#app .viewstrip :is(.legend,button)', '#app .regions > button:nth-child(-n+3) > span', '#app #list > .blank',
     '#app :is(.subtop,.subtools,.subjump,.subactions) button', '#app .prefnav > button', '#app .prefpane > h2',
     '#app .prefpane > label:has(> input[id])', '#app .prefpane > .between > :is(label,b)',
-    '#app .prefpane > button.choice > span', '#app #prefNote', '#app .prefgrid + .between > small',
+     '#app .prefpane > button.choice > span', '#app #prefNote', '#app .prefgrid + .between > small',
+     '#app .app-update-entry :is(h2,button,#appUpdateHelp,[role="status"])',
     '#app .rulespage :is(.rulebadge,h2,.rulecompare b,.ruletemplates > small,.rulelist > .blank)',
     '#app .rulebatch > label', '#app .ruleactions > label', '#app .rulevalue > small',
     '#app .customrow > :is(.actMAIN,.actDIRECT,.actREJECT)', '#app :is(.rulehead,.rulehost,.rulelisthead,.rulebatch,.ruleactions,.rulelist > .blank) button',
@@ -422,7 +454,8 @@
     '#vault button[data-vault-action]', '#vault :is(#vaultOptions,.vault-fields) label', '#vault :is(#vaultCancel,button[onclick="vaultCloseEditor()"])',
      `${staticDialogs} > .between:first-child > h2`, `${staticDialogs} > label[for]`,
      '#modal aside[data-dialog="confirmation"] :is(.dialog-heading > h2,.dialog-actions > button), #modal aside[data-dialog="confirmation"] > p',
-     '#modal aside[data-dialog="runtime"] :is(h2,dt,.runtime-copy,.dialog-actions > button)',
+      '#modal aside[data-dialog="runtime"] :is(h2,dt,.runtime-copy,.dialog-actions > button)',
+      '#modal aside[data-dialog="appUpdate"] :is(h2,p,summary,.dialog-actions > button)',
     `${staticDialogs} > label:has(> :is(#strict,#reference,#ruleEnabled,#newSites,#webTime))`,
     `${staticDialogs} > .between > :is(label,h3)`, `${staticDialogs} > .between > .row > button`,
     '#modal :is(.warnshare,.shareactions > button,#maskAction,.asideFooter > button,#names > p,[data-monitor="confirm"],#strategy-refresh,#strategy-save,[for="strategy-Mode"],[for="strategy-TestUrl"],[for="strategy-Dns"])',
@@ -459,8 +492,8 @@
   ].join(',')
   const candidates = [textSlots, optionSlots, ...Object.values(attributeSlots)].join(',')
 
-  // Numeric templates are confined to frontend-owned controls; captures are
-  // carried over literally, including the special 24-hour stats window.
+  // Numeric templates are confined to known UI text slots, with captures
+  // carried over literally.
   const countedCopy = [
     ['#app .linehead button[onclick="scanScope()"]', /^检测当前 (\d+) 条$/, n => [`Test ${n}`, `檢測目前 ${n} 條`]],
     ['#sourcePick > option[value="-1"]', /^全部订阅（(\d+)）$/, n => [`All subs (${n})`, `所有訂閱（${n}）`]],
@@ -468,6 +501,10 @@
     ['#app .rulelisthead h2 > small', /^(\d+) 条启用$/, n => [`${n} enabled`, `${n} 條已啟用`]],
     ['#app button[onclick="configureHealth()"]', /^出口监测 · (\d+) 秒$/, n => [`Exit monitoring · ${n}s`, `出口監測 · ${n} 秒`]],
     ['#monitor-days > option', /^(\d+) (小时|天)$/, (n, unit) => unit === '小时' ? [`${n} h`, `${n} 小時`] : [`${n} days`, `${n} 天`]],
+    ['#app .app-update-entry > div:first-child > p', /^当前版本：HiProx ([\d.]+) · 安装版$/, v => [`Current version: HiProx ${v} · Installed`, `目前版本：HiProx ${v} · 安裝版`]],
+    ['#app .app-update-entry [role="status"]', /^正在下载 (\d+)%$/, n => [`Downloading ${n}%`, `正在下載 ${n}%`]],
+    ['#app .app-update-entry [role="status"]', /^版本 ([\d.]+) 已下载$/, v => [`Version ${v} downloaded`, `版本 ${v} 已下載`]],
+    ['#app .app-update-entry [role="status"]', /^发现新版本 ([\d.]+)，请前往 GitHub 下载统一安装包 HiProx-Setup\.exe，运行安装包即可升级。$/, v => [`Version ${v} is available. Download HiProx-Setup.exe from GitHub and run it to upgrade.`, `發現新版本 ${v}，請前往 GitHub 下載 HiProx-Setup.exe 並執行以升級。`]],
     ['#modal :is(#period,#sitePeriod) > option', /^(\d+) (秒|分钟)$/, (n, unit) => unit === '秒' ? [`${n} s`, `${n} 秒`] : [`${n} min`, `${n} 分鐘`]]
   ]
   const watched = [candidates, ...countedCopy.map(([selector]) => selector)].join(',')
