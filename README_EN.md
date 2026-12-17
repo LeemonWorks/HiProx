@@ -9,7 +9,7 @@
 
 ⭐ Less hassle, more stability. If HiProx helps you, give us a **Star**!
 
-[简体中文](README.md) · [Installation and updates](docs/installation.md) · [Configuration](docs/configuration.md) · [FAQ](docs/faq.md) · [Changelog](CHANGELOG.md)
+[简体中文](README.md) · [Installation and updates](docs/installation.md) · [Configuration](docs/configuration.md) · [FAQ](docs/faq.md) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/LeemonWorks/HiProx/discussions)
 
 HiProx is an open-source proxy manager for Windows x64. **A latency spike alone won’t switch your route.** By default, HiProx waits for three consecutive failed checks, then tests a backup before switching. Bring your own subscription or proxy configuration.
 
@@ -56,7 +56,7 @@ I'm focused on Windows for now, but I'd love to bring HiProx to more devices.
 
 I'm building HiProx solo, and I have more ideas than hours in the day. I haven't set release dates for other platforms yet.
 
-Want HiProx on another device? Give the project a **⭐ Star**, share it with a friend, or tell me in [Issues](https://github.com/LeemonWorks/HiProx/issues) which platform you'd like to see next and how you'd use it.
+Want HiProx on another device? Give the project a **⭐ Star**, share it with a friend, or tell me in [Ideas](https://github.com/LeemonWorks/HiProx/discussions/categories/ideas) which platform you'd like to see next and how you'd use it.
 
 **Every Star, every bit of feedback, and every show of support keeps me going. ❤️**
 
@@ -66,7 +66,7 @@ Want HiProx on another device? Give the project a **⭐ Star**, share it with a 
 
 HiProx is still growing, and I'm sure there are things I've overlooked or could do better.
 
-If you run into a bug, find a feature awkward to use, or have an idea you'd love to see in HiProx, please let me know in [Issues](https://github.com/LeemonWorks/HiProx/issues).
+If you have a question about using HiProx, feel free to ask in [Q&A](https://github.com/LeemonWorks/HiProx/discussions/categories/q-a). If you find a feature awkward to use or have an idea you'd love to see in HiProx, I'd love to hear about it in [Ideas](https://github.com/LeemonWorks/HiProx/discussions/categories/ideas). If you run into a bug you can reproduce, please report it in [GitHub Issues](https://github.com/LeemonWorks/HiProx/issues).
 
 I'll read every comment with an open mind and do my best to act on your feedback as time and my skills allow.
 

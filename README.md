@@ -9,7 +9,7 @@
 
 ⭐ 如果 HiProx 让你的网络少折腾了一点，别忘了给项目点个 **Star**，这是对作者最大的鼓励！
 
-[English](README_EN.md) · [安装与更新](docs/installation.md) · [配置](docs/configuration.md) · [常见问题](docs/faq.md) · [更新日志](CHANGELOG.md)
+[English](README_EN.md) · [安装与更新](docs/installation.md) · [配置](docs/configuration.md) · [常见问题](docs/faq.md) · [更新日志](CHANGELOG.md) · [社区讨论](https://github.com/LeemonWorks/HiProx/discussions)
 
 HiProx 是一款开源的 Windows x64 代理管理工具。**延迟偶尔升高，线路保持不变。** 默认连续三次探测失败后，HiProx 才会验证备用线路，验证通过再切换。使用前请自备订阅或线路。
 
@@ -56,7 +56,7 @@ HiProx 目前专注于 Windows。以后，我也想把它带到更多设备上�
 
 一个人的精力有限，但想做的事情还有很多。其他平台暂时没有确定的发布时间。
 
-如果你也期待在更多设备上用到 HiProx，欢迎点个 **⭐ Star**、分享给朋友，或者到 [Issues](https://github.com/LeemonWorks/HiProx/issues) 聊聊你最期待哪个平台、想用它做什么。
+如果你也期待在更多设备上用到 HiProx，欢迎点个 **⭐ Star**、分享给朋友，或者到[建议区](https://github.com/LeemonWorks/HiProx/discussions/categories/ideas)聊聊你最期待哪个平台、想用它做什么。
 
 **你们的每一颗 Star、每一条反馈、每一次支持，都是我继续折腾下去的动力。❤️**
 
@@ -66,7 +66,7 @@ HiProx 目前专注于 Windows。以后，我也想把它带到更多设备上�
 
 HiProx 还在不断成长，难免会有考虑不周和做得不够好的地方。
 
-如果你在使用过程中遇到任何问题，或者觉得某个功能不够方便、某个设计不够合理，又或者有一些有趣的新想法，都欢迎随时通过 [Issues](https://github.com/LeemonWorks/HiProx/issues) 告诉我。
+如果你在使用过程中有疑问，欢迎到[问答区](https://github.com/LeemonWorks/HiProx/discussions/categories/q-a)提问。如果觉得某个功能不够方便、某个设计不够合理，或者有一些有趣的新想法，也欢迎到[建议区](https://github.com/LeemonWorks/HiProx/discussions/categories/ideas)聊聊。遇到能复现的 Bug，欢迎到 [GitHub Issues](https://github.com/LeemonWorks/HiProx/issues) 告诉我。
 
 我会认真阅读每一条反馈，虚心听取大家的意见，在能力和时间允许的范围内，尽最大努力改进和完善。
 
