@@ -5,7 +5,7 @@
 [![GitHub Stars](https://img.shields.io/github/stars/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/stargazers)
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
-**[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
+**[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Website and documentation](https://leemonworks.github.io/HiProx/) · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
 
 **5.0.1 stable** · Queued in-depth tests, 30 days of local test history, Smart DNS, and improved subscription compatibility. [5.0.1 release notes](docs/release-5.0.1.md) · [4.5.1 upgrade notes](docs/release-4.5.1.md)
 

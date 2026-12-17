@@ -5,7 +5,7 @@
 [![GitHub Stars](https://img.shields.io/github/stars/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/stargazers)
 [![许可证：GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
-**[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
+**[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [官网与使用文档](https://leemonworks.github.io/HiProx/) · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
 
 **5.0.1 正式版** · 新增深度测速队列、30 天本地测速历史和智能 DNS，改进订阅兼容性。[查看 5.0.1 更新说明](docs/release-5.0.1.md) · [4.5.1 升级说明](docs/release-4.5.1.md)
 
