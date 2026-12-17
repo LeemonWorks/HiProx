@@ -112,7 +112,8 @@ partial class Shell {
   var e=live;var line=ClaudeLine(e);
   if(probing!=null||e==null||line==null||e.Dead||quitting)return;
   if(e!=measuredCore||e.Revision!=measuredRevision||line!=measuredLine)CancelHealth();
-  using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+   using var cts=CancellationTokenSource.CreateLinkedTokenSource(e.SiteLifetime);
+   cts.CancelAfter(TimeSpan.FromSeconds(10));
   probing=cts;
   try{
    using var client=HealthClient(e.Port);

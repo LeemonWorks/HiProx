@@ -73,7 +73,8 @@ partial class Shell {
   var node=main.Active;
   if(exitSample!=null&&route!=exitRoute)ResetMainExit();
   int reset=exitReset;
-  using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(9));
+   using var stop=CancellationTokenSource.CreateLinkedTokenSource(core.SiteLifetime);
+   stop.CancelAfter(TimeSpan.FromSeconds(9));
   exitRequest=stop;
   try{
    const string host="www.cloudflare.com";

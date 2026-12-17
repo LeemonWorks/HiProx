@@ -1,6 +1,6 @@
-const ruleTypes={'PROCESS-NAME':'应用进程','DOMAIN-SUFFIX':'域名后缀',DOMAIN:'完整域名','IP-CIDR':'IPv4 网段','IP-CIDR6':'IPv6 网段'}
+const ruleTypes={'PROCESS-NAME':'应用进程','DOMAIN-SUFFIX':'域名后缀',DOMAIN:'完整域名','DOMAIN-KEYWORD':'域名关键词','IP-CIDR':'IPv4 网段','IP-CIDR6':'IPv6 网段'}
 const ruleActions={MAIN:'主线路',DIRECT:'直连',REJECT:'拦截'}
-const ruleExamples={'PROCESS-NAME':'chrome.exe','DOMAIN-SUFFIX':'example.com',DOMAIN:'api.example.com','IP-CIDR':'192.0.2.0/24','IP-CIDR6':'2001:db8::/32'}
+const ruleExamples={'PROCESS-NAME':'chrome.exe','DOMAIN-SUFFIX':'example.com',DOMAIN:'api.example.com','DOMAIN-KEYWORD':'example','IP-CIDR':'192.0.2.0/24','IP-CIDR6':'2001:db8::/32'}
 const ruleTemplates=[
  ['Claude','claude.ai anthropic.com'],
  ['ChatGPT','chatgpt.com openai.com oaistatic.com oaiusercontent.com'],
@@ -8,23 +8,25 @@ const ruleTemplates=[
  ['Google','google.com google.com.hk googleapis.com googleusercontent.com gstatic.com google.co.jp'],
  ['GitHub','github.com githubusercontent.com githubassets.com']
 ]
-let editingRules=[],ruleDirty=false,ruleId=0,ruleHost=''
+let editingRules=[],ruleDirty=false,ruleId=0,ruleHost='',ruleProcess=''
 let ruleRequest=null,ruleSaving=null,ruleMatch=null,ruleWarnings=[],ruleListError=''
-let ruleSelection=new Set(),ruleUndo=[],ruleDrag=null
+let ruleSelection=new Set(),ruleUndo=[],ruleDrag=null,ruleContextTask=null
 function rulesView(){
  const paused=d.global?'<span class="rulebadge rulepending">全局暂停</span>':''
  return `<div class="rulespage"><div class="between rulehead"><div><h1 class="bigtitle">自定义规则</h1><div class="row"><span class="rulebadge${ruleDirty?' rulepending':''}">${ruleDirty?'未应用 · 有未保存修改':'已保存'}</span>${paused}</div></div><div class="row">${btn('添加规则','editRule(-1)','outline')}${btn(d.global||!d.sources.length?'保存规则':'保存并应用',"requestRules('save')",'solid',ruleDirty?'':'disabled')}</div></div>
- <p class="note">本地与局域网地址优先直连。其余流量从上往下匹配，第一条命中即生效，最后再检查内置分流。${d.global?' 全局模式下暂停自定义规则。':!d.sources.length?' 添加订阅后，已保存的规则才会生效。':''}</p>
+ <p class="note">匹配优先级：本地与局域网直连 → 自定义规则 → 远程规则集 → 内置分流。第一条命中即生效。${d.global?' 全局模式下暂停自定义和远程规则。':!d.sources.length?' 添加线路订阅后，已保存的规则才会生效。':''}</p>
  <section class="panel rulecheck"><div class="between"><h2>检查匹配</h2><small>不联网、不解析域名${d.global?' · 预览切回规则模式后的匹配':''}</small></div>
- <div class="row rulehost"><input aria-label="检查域名或 IP" id="ruleHost" value="${esc(ruleHost)}" placeholder="输入域名或 IP，例如 api.example.com" oninput="ruleHost=this.value;clearPreview()" onkeydown="if(event.key==='Enter'&&!event.isComposing)requestRules('check')">${btn('检查',"requestRules('check')",'outline')}</div>
- <div id="previewResult" role="status"><div class="rulecompare"><div><b>当前 · 已保存</b><p id="ruleCurrent">${esc(ruleMatch?.current||'—')}</p></div><div><b>草稿</b><p id="ruleDraft">${esc(ruleMatch?.draft||'—')}</p></div></div><p id="ruleCheckStatus" class="rulewarning">${esc(ruleMatch?.error||'')}</p></div></section>
+ <p class="note">可同时提供目的地址和进程名。只填一项时，另一项不会参与匹配。</p>
+ <div class="row rulehost"><input aria-label="检查域名或 IP" id="ruleHost" value="${esc(ruleHost)}" placeholder="域名或 IP，例如 api.example.com" oninput="ruleHost=this.value;clearPreview()" onkeydown="if(event.key==='Enter'&&!event.isComposing)requestRules('check')"><input aria-label="检查进程名" id="ruleProcess" value="${esc(ruleProcess)}" placeholder="进程名，例如 chrome.exe" oninput="ruleProcess=this.value;clearPreview()" onkeydown="if(event.key==='Enter'&&!event.isComposing)requestRules('check')">${btn('检查',"requestRules('check')",'outline')}</div>
+ <div id="previewResult" role="status"><div class="rulecompare"><div><b>当前 · 已保存</b><p id="ruleCurrent">${esc(ruleMatch?.current||'—')}</p><p id="ruleCurrentConflict" class="rulewarning">${esc(ruleMatch?.currentConflict||'')}</p></div><div><b>草稿</b><p id="ruleDraft">${esc(ruleMatch?.draft||'—')}</p><p id="ruleConflict" class="rulewarning">${esc(ruleMatch?.conflict||'')}</p></div></div><p id="ruleCheckStatus" class="rulewarning">${esc(ruleMatch?.error||'')}</p></div></section>
  <section class="panel rulelist"><div class="between rulelisthead"><h2>匹配顺序 <small>${editingRules.filter(ruleEnabled).length} 条启用</small></h2><div class="row">${btn('撤销上一步','undoRuleChange()','link',ruleUndo.length?'':'disabled')}${ruleDirty?btn('放弃全部修改','restoreRules()','link'):''}</div></div>
  <div class="ruletemplates"><small>添加常用规则模板</small><div class="row">${ruleTemplates.map(([name],i)=>btn(name,`openRuleTemplate(${i})`)).join('')}</div></div>
  <div class="row rulebatch" ${editingRules.length?'':'hidden'}><label><input id="ruleSelectAll" type="checkbox" ${editingRules.length?'':'disabled'} ${editingRules.length&&ruleSelection.size===editingRules.length?'checked':''} onchange="selectAllRules(this.checked)"> 全选</label><small id="ruleSelectionCount" aria-live="polite">已选 ${ruleSelection.size} 条</small>
  ${[['启用','enable'],['停用','disable'],['删除','delete']].map(([label,action])=>btn(label,`batchRules('${action}')`,'link',`id="ruleBatch-${action}" ${ruleSelection.size?'':'disabled'}`)).join('')}</div>
  ${editingRules.map(ruleRow).join('')||`<div class="blank">草稿没有自定义规则。${btn('添加第一条规则','editRule(-1)','link')}</div>`}
  <div id="ruleAlerts" role="status">${ruleAlertsView()}</div></section>
- <p class="note">IP 网段仅匹配已知目的 IP，不会为匹配规则额外请求 DNS。更改线路配置可能使已有连接重连。${d.tun?'应用规则会短暂重启 TUN，期间可能直连。':''}</p></div>`
+ ${remoteRulesView()}
+ <p class="note">IP 网段仅匹配已知目的 IP，不会为匹配规则额外请求 DNS。进程规则需要内核识别本机进程。更改线路配置可能使已有连接重连。${d.tun?'应用规则会短暂重启 TUN，期间可能直连。':''}</p></div>`
 }
 function ruleEnabled(r){return r.Enabled!==false}
 function ruleRow(r,i){
@@ -38,7 +40,9 @@ function sameRules(a,b){
  return a.length===b.length&&a.every((r,i)=>r.Type===b[i].Type&&r.Value===b[i].Value&&r.Action===b[i].Action&&ruleEnabled(r)===ruleEnabled(b[i]))
 }
 function ruleTarget(r){
- const value=r.Type==='DOMAIN'||r.Type==='DOMAIN-SUFFIX'?r.Value.trim().toLowerCase().replace(/\.$/,''):r.Value
+ let value=r.Value.trim()
+ if(r.Type==='DOMAIN'||r.Type==='DOMAIN-SUFFIX')value=value.toLowerCase().replace(/\.$/,'')
+ if(r.Type==='DOMAIN-KEYWORD'||r.Type==='PROCESS-NAME')value=value.toLowerCase()
  return `${r.Type},${value}`
 }
 function ruleNotices(rows,warnings){
@@ -61,23 +65,27 @@ function ruleAlertsView(){
 function updateRuleMatch(){
  $('ruleCurrent').textContent=ruleMatch?.current||'—'
  $('ruleDraft').textContent=ruleMatch?.draft||'—'
+ $('ruleCurrentConflict').textContent=ruleMatch?.currentConflict||''
+ $('ruleConflict').textContent=ruleMatch?.conflict||''
  $('ruleCheckStatus').textContent=ruleMatch?.error||''
 }
 function clearPreview(){
  if(ruleRequest?.task==='check'){ruleId++;ruleRequest=null}
+ if(ruleContextTask==='check')ruleContextTask='lint'
  ruleMatch=null;updateRuleMatch()
 }
 function resetRuleTools(){
  endRuleDrag()
  ruleId++;ruleRequest=null;ruleSaving=null;ruleMatch=null;ruleWarnings=[];ruleListError=''
- ruleSelection=new Set();ruleUndo=[]
+ ruleSelection=new Set();ruleUndo=[];ruleContextTask=null
 }
 function rulesChanged(){
+ const recheck=ruleMatch||ruleRequest?.task==='check'
  ruleDirty=!sameRules(editingRules,d.rules||[])
  endRuleDrag()
  ruleId++;ruleRequest=null;ruleMatch=null;ruleWarnings=[];ruleListError=''
  render()
- if(!d.busy)requestRules('lint')
+ if(!d.busy)requestRules(recheck?'check':'lint')
 }
 function changeRules(rows,selection=ruleSelection){
  if(sameRules(rows,editingRules))return
@@ -200,7 +208,10 @@ function addRuleTemplate(i){
 function ruleExample(){
  const type=$('ruleType').value
  $('ruleValue').placeholder=ruleExamples[type]
- $('exampleTip').textContent=type==='DOMAIN-SUFFIX'?'包含根域名和所有子域名，不加 *.':type==='DOMAIN'?'仅匹配这个域名，不含子域名。':'单个 IP 可省略前缀长度。网段请填写网络起始地址。'
+ const tips={'DOMAIN-SUFFIX':'包含根域名和所有子域名，不加 *.',
+  DOMAIN:'仅匹配这个域名，不含子域名。','DOMAIN-KEYWORD':'匹配域名中任意位置的字面关键词，不支持通配符。',
+  'PROCESS-NAME':'填写 .exe 文件名，不带路径；匹配时不区分大小写。'}
+ $('exampleTip').textContent=tips[type]||'单个 IP 可省略前缀长度。网段请填写网络起始地址。'
 }
 function editRule(i){
  if(ruleRequest?.task==='edit'||ruleRequest?.task==='save'){ruleId++;ruleRequest=null}
@@ -213,14 +224,14 @@ function requestRules(task,index=-1){
  if(task==='save'&&!ruleDirty)return
  if(task==='check'){
   clearPreview()
-  if(!ruleHost.trim()){
-   ruleMatch={error:'请先输入域名或 IP'};updateRuleMatch();return
+  if(!ruleHost.trim()&&!ruleProcess.trim()){
+   ruleMatch={error:'请先输入域名、IP 或进程名'};updateRuleMatch();return
   }
  }
  const rows=editingRules.slice()
  if(task==='edit')rows[index<0?rows.length:index]={Type:$('ruleType').value,Value:$('ruleValue').value,Action:$('ruleAction').value,Enabled:$('ruleEnabled').checked}
  ruleRequest={task,generation:d.generation}
- send('rulePreview',{id:++ruleId,host:task==='check'?ruleHost:'',rules:rows})
+ send('rulePreview',{id:++ruleId,host:task==='check'?ruleHost:'',process:task==='check'?ruleProcess:'',rules:rows})
 }
 function ruleReply(m){
  if(page!=='rules')return
@@ -244,20 +255,23 @@ function ruleReply(m){
   hide();changeRules(m.rows);return
  }
  if(task==='check'){
-  ruleMatch=m.error?{error:m.error}:{current:typeof m.current==='string'?m.current:'当前匹配不可用',draft:m.result}
+  ruleMatch=m.error?{error:m.error}:{current:typeof m.current==='string'?m.current:'当前匹配不可用',
+   draft:m.result,conflict:m.conflict,currentConflict:m.currentConflict}
   updateRuleMatch()
  }
  if(m.error){
   if(task!=='check'){ruleListError=m.error;$('ruleAlerts').innerHTML=ruleAlertsView()}
   return
  }
- ruleListError='';ruleWarnings=m.warnings
+ ruleListError='';ruleWarnings=m.warnings||[]
  $('ruleAlerts').innerHTML=ruleAlertsView()
  if(task==='save'){
-  const warnings=ruleNotices(m.rows,m.warnings)
+  const warnings=ruleNotices(m.rows,ruleWarnings)
   ruleRequest={task,generation:d.generation,rows:m.rows}
   if(warnings.length||!d.global&&d.sources.length){
-   panel('保存自定义规则',`<p>${d.global?'切回规则模式后生效。':d.sources.length?'验证成功后切换到新配置，现有连接可能需要重连。验证失败会保留旧配置。':'添加订阅后生效。'}</p>${d.tun&&!d.global?'<p class="rulewarning">TUN 会短暂断开，期间可能直连。</p>':''}${warnings.map(x=>`<p class="rulewarning">${esc(x)}</p>`).join('')}${btn('确认保存',`saveRules(${m.id})`,'solid block')}${btn('继续编辑','hide()','outline block')}`,'confirmRules')
+    panel('保存自定义规则',`<p>${d.global?'切回规则模式后生效。':d.sources.length?'验证成功后切换到新配置，现有连接可能需要重连。验证失败会保留旧配置。':'添加订阅后生效。'}</p>${d.tun&&!d.global?'<p class="rulewarning">TUN 会短暂断开，期间可能直连。</p>':''}${warnings.map(x=>`<p class="rulewarning">${esc(x)}</p>`).join('')}`,'confirmRules',
+     btn('继续编辑','hide()','outline','id="continueRules"')+btn('确认保存',`saveRules(${m.id})`,'solid'))
+    $('continueRules').focus()
   }else saveRules(m.id)
  }
 }
@@ -268,4 +282,63 @@ function saveRules(id){
  ruleRequest=null;ruleSaving=editingRules
  if(activeDialog==='confirmRules')hide()
  send('saveRules',{rules:rows})
+}
+
+function remoteRulesView(){
+ const sets=d.remoteRuleSets||[]
+ const rows=sets.map((set,i)=>{
+  const time=new Date(set.updated)
+  return `<div class="customrow"><div class="rulevalue${set.enabled?'':' ruleoff'}"><b>${esc(set.name)}</b><small>${set.enabled?'已启用':'已停用'} · ${set.count} 条 · ${esc(ruleActions[set.action])} · ${esc(time.toLocaleString())}</small></div>
+  <div class="row ruleactions">${btn('更新',`changeRemoteRules('update',${i})`,'link')}${btn(set.enabled?'停用':'启用',`changeRemoteRules('enable',${i})`,'link')}${btn('移除',`removeRemoteRules(${i})`,'link')}</div></div>`
+ }).join('')
+ return `<section class="panel rulelist"><div class="between rulelisthead"><h2>远程规则集</h2>${btn('添加规则集','addRemoteRules()','outline')}</div>
+ <p class="note">按添加顺序匹配。启用后每 24 小时自动更新，也可手动刷新。下载或校验失败时保留上次有效缓存。</p>${rows||'<div class="blank">尚未添加远程规则集。</div>'}</section>`
+}
+function addRemoteRules(){
+ if(d.busy)return toast('请等待当前操作完成')
+ panel('添加远程规则集',`<label for="remoteRuleName">名称</label><input id="remoteRuleName" maxlength="80"><label for="remoteRuleUrl">HTTPS 地址</label><input id="remoteRuleUrl" type="url" maxlength="2048" placeholder="https://example.com/rules.yaml" autocomplete="off"><label for="remoteRuleAction">命中后</label><select id="remoteRuleAction">${ruleOptions(ruleActions,'MAIN')}</select>
+ <p class="note">支持 UTF-8 纯文本或 Clash classical YAML 的 payload 列表。每条使用「类型,目标」，例如 DOMAIN-SUFFIX,example.com；动作在此统一设置。</p>
+ ${btn('下载并添加',"changeRemoteRules('add')",'solid block')}`,'remoteRulesAdd')
+ $('remoteRuleName').focus()
+}
+function removeRemoteRules(i){
+ if(d.busy)return toast('请等待当前操作完成')
+ const set=d.remoteRuleSets?.[i]
+ if(!set)return
+  confirmPanel('移除远程规则集',`<p>移除「${esc(set.name)}」及其本地缓存？</p><p>应用后，原先匹配此规则集的流量将按剩余规则处理。</p>`,'确认移除',ok=>{
+   if(ok)changeRemoteRules('remove',d.remoteRuleSets?.findIndex(x=>x.id===set.id))
+  })
+}
+function changeRemoteRules(command,i){
+ if(d.busy)return toast('请等待当前操作完成')
+ const args={command}
+ if(command==='add'){
+  args.name=$('remoteRuleName').value.trim()
+  args.url=$('remoteRuleUrl').value.trim()
+  args.action=$('remoteRuleAction').value
+  if(!args.name||!/^https:\/\//i.test(args.url))return toast('请填写名称和 HTTPS 地址')
+ }else{
+  const set=d.remoteRuleSets?.[i]
+  if(!set)return
+  args.id=set.id
+  if(command==='enable')args.enabled=!set.enabled
+ }
+  if(activeDialog==='remoteRulesAdd')hide()
+ send('remoteRules',args)
+}
+function syncRuleContext(previous){
+ const setsChanged=JSON.stringify(previous.remoteRuleSets||[])!==JSON.stringify(d.remoteRuleSets||[])
+ const changed=setsChanged||previous.generation!==d.generation||previous.global!==d.global||previous.dead!==d.dead
+ if(changed){
+  ruleContextTask=(ruleMatch||ruleRequest?.task==='check')?'check':ruleContextTask||'lint'
+  if(activeDialog==='confirmRules'||setsChanged&&activeDialog==='remoteRulesRemove')hide()
+  ruleId++;ruleRequest=null;ruleWarnings=[];ruleListError=''
+  ruleMatch=null
+  render()
+ }
+ if(ruleContextTask&&!d.busy){
+  const task=ruleContextTask
+  ruleContextTask=null
+  requestRules(task)
+ }
 }

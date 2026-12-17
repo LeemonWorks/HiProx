@@ -10,6 +10,7 @@ sealed class DailyQuality {
  public int Sites {get;set;}
  public int Reached {get;set;}
  public int Observations {get;set;}
+ internal DailyQuality Copy()=>(DailyQuality)MemberwiseClone();
 }
 record ExitObservation(DateTime At,string Ip,string Region,string Provider,string Asn);
 sealed class StabilityRecord {
@@ -30,9 +31,18 @@ sealed class StabilityRecord {
  [JsonIgnore] public DateTime Until;
  [JsonIgnore] public int Required;
  int previous;
+ internal StabilityRecord Snapshot(){
+  var copy=(StabilityRecord)MemberwiseClone();
+  copy.Days=Days.Select(d=>d.Copy()).ToList();
+  copy.Exits=new(Exits);copy.Changes=new(Changes);
+  return copy;
+ }
  DailyQuality Day(DateTime at){
-  if(Days.Count==0||Days[^1].Day!=at.Date)Days.Add(new(){Day=at.Date});
-  return Days[^1];
+   var day=Days.LastOrDefault(x=>x.Day==at.Date);
+   if(day!=null)return day;
+   day=new(){Day=at.Date};
+   Days.Add(day);
+   return day;
  }
  public void Refresh(DateTime at){
   Days.RemoveAll(x=>x.Day<at.Date.AddDays(-6)||x.Day>at.Date);
@@ -97,11 +107,25 @@ partial class Shell {
  DateTime journalDue,pruneAt;
  void LoadJournal(){
   if(smoke)return;
-  try{journal=Store.Load<Dictionary<string,StabilityRecord>>("stability.bin");}
+   try{
+    var saved=Store.Load<Dictionary<string,StabilityRecord>>("stability.bin");
+    if(saved==null||saved.Values.Any(x=>x?.Days==null||x.Exits==null||x.Changes==null||
+       x.Days.Any(d=>d==null)||x.Exits.Any(e=>e==null)))
+     throw new InvalidDataException("历史评分数据格式无效");
+    journal=saved;
+   }
   catch(Exception ex){journalBlocked=true;Log("历史评分读取失败，暂不覆盖原记录 · "+Explain(ex));}
+ }
+ void PrepareJournal(Engine e){
+  if(smoke)return;
+  foreach(var line in e.Lines){
+   if(journal.TryGetValue(line.Signature,out var existing))line.Track=existing.Snapshot();
+   line.Track.Configure(e.Strategy);line.Track.Refresh(DateTime.UtcNow);
+  }
  }
  void AttachJournal(Engine e){
   if(smoke)return;
+  InheritSubscriptionHistory(e.Lines);
   foreach(var l in e.Lines){
    if(!journal.TryGetValue(l.Signature,out var record))journal[l.Signature]=record=new();
    l.Track=record;record.Configure(e.Strategy);record.Refresh(DateTime.UtcNow);

@@ -9,7 +9,7 @@ using Color=System.Windows.Media.Color;
 
 // Startup notices also need a surface when WebView2 is unavailable.
 static class AppNotice{
- public static void Show(string title,string message,Window owner=null,string theme="system"){
+ public static bool Show(string title,string message,Window owner=null,string theme="system",bool allowRetry=false){
   bool dark=theme=="dark";
   if(theme=="system"){
    try{
@@ -39,7 +39,16 @@ static class AppNotice{
    Template=RoundedButton()
   };
   ok.Click+=(_,_)=>dialog.Close();
-  var content=new StackPanel{Children={brand,heading,body,ok}};
+  bool retry=false;
+  var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Children={ok}};
+  if(allowRetry){
+   ok.Content="关闭";
+   var again=new Button{Content="重新启动",Margin=new Thickness(10,0,0,0),Padding=ok.Padding,
+    Background=accent,Foreground=ok.Foreground,Template=RoundedButton()};
+   again.Click+=(_,_)=>{retry=true;dialog.Close();};
+   actions.Children.Add(again);
+  }
+  var content=new StackPanel{Children={brand,heading,body,actions}};
   KeyboardNavigation.SetTabNavigation(content,KeyboardNavigationMode.Cycle);
   dialog.Content=new Border{
    CornerRadius=new CornerRadius(24),Padding=new Thickness(24),Margin=new Thickness(20),
@@ -47,7 +56,7 @@ static class AppNotice{
    Effect=new DropShadowEffect{BlurRadius=24,ShadowDepth=4,Opacity=.22},Child=content
   };
   dialog.Loaded+=(_,_)=>ok.Focus();
-  dialog.ShowDialog();
+  dialog.ShowDialog();return retry;
  }
 
  static SolidColorBrush Brush(int rgb)=>new(Color.FromRgb((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb));

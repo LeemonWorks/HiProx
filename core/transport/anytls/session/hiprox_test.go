@@ -83,3 +83,27 @@ func TestHiProxAck(t *testing.T) {
 		t.Fatal("decay")
 	}
 }
+
+func TestHiProxStreamCloseOnce(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	s := NewClientSession(a, nil, "")
+	defer s.Close()
+	s.buffering = true
+	calls := 0
+	st, err := s.openStream(func(owner *Session) {
+		if owner != s {
+			t.Error("owner")
+		}
+		calls++
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.closeLocally()
+	st.Close()
+	s.Close()
+	if calls != 1 {
+		t.Fatalf("close calls %d", calls)
+	}
+}

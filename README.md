@@ -7,28 +7,31 @@
 
 **[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-**4.5.1 更新** · 改进在线更新，增加重试和手动下载入口。旧版检查失败时可直接使用上方安装包。[查看升级说明](docs/release-4.5.1.md)
+**5.0.0 正式版** · 新增深度测速队列、30 天本地测速历史和智能 DNS，改进订阅兼容性。[查看 5.0.0 更新说明](docs/release-5.0.0.md) · [4.5.1 升级说明](docs/release-4.5.1.md)
 
 如果 HiProx 让你少折腾了一点，欢迎点颗 **⭐ Star**，也请帮忙把[项目主页](https://github.com/LeemonWorks/HiProx)分享给需要的朋友。[取用截图和中英文介绍](docs/promotion.md)
 
 [English](README_EN.md) · [安装与更新](docs/installation.md) · [配置](docs/configuration.md) · [常见问题](docs/faq.md) · [更新日志](CHANGELOG.md) · [社区讨论](https://github.com/LeemonWorks/HiProx/discussions)
 
-HiProx 是一款开源的 Windows x64 代理管理工具。**延迟偶尔升高，线路保持不变。** 默认连续三次探测失败后，HiProx 才会验证备用线路，验证通过再切换。使用前请自备订阅或线路。
+HiProx 是一款开源的 Windows x64 代理管理工具。**默认稳定优先：延迟偶尔升高不会换线。** 连续三轮确认失败后先复测原线路，仍失败才验证备用线路；切换成功后，原线路恢复也不会自动切回。使用前请自备订阅或线路。
 
 ## 日常怎么用
 
 | 想做什么 | 在 HiProx 里怎么做 |
 | --- | --- |
 | 保持当前线路 | 可选稳定优先或完全手动切换。同一线路的上游仍可能更换出口 IP。 |
-| 比较多条线路 | 并发测延迟（ms），再按需单独测下载速度（MB/s）。下载测试会消耗流量。 |
+| 比较多条线路 | 并发扫延迟，或用深度测速队列逐条测标准延迟、完整首次响应和下载速度。定时下载默认关闭，手动与自动下载各有正文预算。 |
+| 更新订阅 | 自动识别订阅名称和适配 UA，可自定义请求头并选择直连或代理。更新异常时可保留旧缓存，手动预览差异。 |
+| 管理 DNS | 可选智能 DNS，为国内域名、默认组（如国外域名）和节点域名分别优选解析器。默认关闭，不修改系统网卡 DNS。 |
 | 按应用或网站分流 | 用系统代理或 TUN 接入流量，再选择自定义规则或全局模式。 |
 | 给开发工具固定端口 | HTTP 和 SOCKS5 共用本机端口，可自动分配，也可检查冲突后手动固定并复制地址。 |
 | 排查连接问题 | 查看连接实际走了哪条线路，检查出口 IP 和 UDP 检测结果。 |
 
-## ⚡ HiProx Core · 针对弱网和长连接的内核优化
+## ⚡ HiProx Core 1.2.1
 
 HiProx Core 基于开源 [Mihomo](https://github.com/MetaCubeX/mihomo) 持续改进，重点是网络波动时能建好新连接，也尽量不打断已有连接。
 
+- **1.2.1** · 支持分别复核直连、默认和节点解析器，修复 AnyTLS 关闭与会话复用的竞态。
 - **Hysteria2** · 新建 QUIC 流遇到空闲超时、无状态重置或流数达到上限时，最多重试一次，不重发已写入的数据。
 - **AnyTLS** · 根据近期响应动态调整确认等待时间。复用会话开流失败时，若请求仍有效，尝试新建一次会话。
 - **双栈网络** · 调整 IPv4 和 IPv6 的回退时机，连接成功后及时取消多余的拨号。
@@ -40,7 +43,7 @@ HiProx Core 基于开源 [Mihomo](https://github.com/MetaCubeX/mihomo) 持续改
 1. 从托盘退出之前接管系统代理或 TUN 的客户端。运行统一安装包 HiProx-Setup.exe，选择可写目录。缺少 WebView2 时需要联网。
 2. 在「订阅」粘贴可信订阅地址或分享链接，也可导入配置文件。先核对识别结果，再选择主线路。
 3. 只给指定应用使用时，在「设置 → 代理」复制 HTTP 或 SOCKS5 地址。希望跟随系统代理的应用使用这条线路时，开启系统代理。
-4. 在「线路」查看延迟，打开节点详情可单独测下载速度。在「连接」确认实际分流。退出时从托盘选择退出并恢复代理。
+4. 在「线路」查看延迟，打开节点详情可单独测下载速度，并查看最近 30 天的本地主动测速历史。在「连接」确认实际分流。退出时从托盘选择退出并恢复代理。
 
 兼容版本和验证范围见[安装说明](docs/installation.md)。
 
@@ -54,7 +57,7 @@ HiProx Core 基于开源 [Mihomo](https://github.com/MetaCubeX/mihomo) 持续改
 | --- | --- |
 | ![线路](docs/images/lines.png) | ![端口设置](docs/images/port.png) |
 
-[关于与许可](docs/images/about.png) · [运行详情](docs/images/runtime.png) · [分享图片与文案](docs/promotion.md)
+[关于与许可](docs/images/about.png) · [测速详情](docs/images/benchmark.png) · [测速设置](docs/images/speed-settings.png) · [线路策略](docs/images/strategy.png) · [运行详情](docs/images/runtime.png) · [分享图片与文案](docs/promotion.md)
 
 ## 🚀 未来计划
 
@@ -92,7 +95,7 @@ HiProx 还在不断成长，难免会有考虑不周和做得不够好的地方�
 
 Copyright © 2026 LeemonWorks。HiProx 自有代码采用 [GPL-3.0-only](LICENSE)。分发修改版时，请遵守 GPL 对许可、修改说明和对应源码的要求。第三方组件分别遵循其原许可，详见[第三方声明](THIRD_PARTY_NOTICES.md)与[品牌说明](TRADEMARK.md)。
 
-使用 [HiProx Core 1.2.0](core/HIPROX.md)，基于 [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)。IP Geolocation by [DB-IP](https://db-ip.com/)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。
+使用 [HiProx Core 1.2.1](core/HIPROX.md)，基于 [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)。IP Geolocation by [DB-IP](https://db-ip.com/)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。
 
 ## 支持作者
 

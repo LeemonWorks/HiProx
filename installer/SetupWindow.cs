@@ -266,7 +266,7 @@ internal sealed class SetupWindow : Window
 
     private void Browse(object sender, RoutedEventArgs e)
     {
-        using var dialog = new Forms.FolderBrowserDialog { Description = "选择安装文件夹" };
+        using var dialog = new Forms.FolderBrowserDialog { Description = "选择 HiProx 安装文件夹", UseDescriptionForTitle = true };
         var current = _directory.Text.Trim();
         if (Directory.Exists(current))
             dialog.SelectedPath = current;
@@ -337,7 +337,7 @@ internal sealed class SetupWindow : Window
             _form.Visibility = Visibility.Collapsed;
             _heading.Text = _operation + "完成";
             _description.Text = "HiProx 已就绪，点击「完成」关闭向导。";
-            ShowStatus("安装位置", path);
+            ShowStatus("安装位置", Setup.NormalizeDirectory(path));
         }
         catch (Exception ex)
         {

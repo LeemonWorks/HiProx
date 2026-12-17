@@ -61,6 +61,7 @@ partial class Shell {
  object VaultState(){
   if(smoke)return null;
   if(vaultPreview?.Expires<=DateTime.UtcNow)vaultPreview=null;
+  if(legacyPreview?.Expires<=DateTime.UtcNow)legacyPreview=null;
   VaultOptions options=null;
   string warning=null;
   VaultSnapshot[] snapshots=Array.Empty<VaultSnapshot>();
@@ -83,15 +84,15 @@ partial class Shell {
   try{
    if(!VaultSettings().Automatic)return;
    string kind=reason switch{
-    "import" or "file" or "add" or "remove" or "update" or "updateOne" or "订阅更新" or "移除订阅"=>"sources",
-    "saveRules"=>"rules",
+     "sources" or "import" or "file" or "add" or "remove" or "update" or "updateOne" or "订阅更新" or "移除订阅"=>"sources",
+     "saveRules" or "修改规则" or "远程规则集"=>"rules",
     "filters" or "routing" or "global"=>"routing",
-    "settings" or "siteSettings" or "monitor"=>"settings",
+     "settings" or "siteSettings" or "monitor" or "偏好设置"=>"settings",
     _=>"apply"
    };
    VaultSaveSnapshot(old,kind,true);
    if(!VaultPrune())Log("自动快照已保存，部分旧快照未能清理");
-  }catch(Exception){throw new InvalidDataException("无法保存变更前的自动快照，配置未应用");}
+   }catch(Exception error){throw new InvalidDataException("无法保存变更前的自动快照，配置未应用",error);}
  }
 
  string VaultSaveSnapshot(Pref config,string kind,bool deduplicate=false){
@@ -219,7 +220,7 @@ partial class Shell {
   }
  }
 
- static Pref VaultReadConfig(byte[] json){
+  static Pref VaultReadConfig(byte[] json,bool legacy=false){
   try{
    if(json.Length<=0||json.Length>VaultLimit)throw new VaultProblem("配置为空或超出大小限制");
    using var document=JsonDocument.Parse(json,new JsonDocumentOptions{MaxDepth=24});
@@ -227,26 +228,43 @@ partial class Shell {
    if(root.ValueKind!=JsonValueKind.Object||!root.TryGetProperty("Sources",out var sources)||sources.ValueKind!=JsonValueKind.Array)
     throw new VaultProblem("备份缺少来源列表");
    VaultCheckJson(root);
-   var p=root.Deserialize<Pref>(vaultJson);
+   var p=legacy?root.Deserialize<Pref>():root.Deserialize<Pref>(vaultJson);
+   if(legacy){
+    string RegionName(string value)=>value?.ToUpperInvariant() switch{
+     "HK"=>"香港","JP"=>"日本","US"=>"美国","SG"=>"新加坡","TW"=>"台湾","KR"=>"韩国",
+     "GB" or "UK"=>"英国","MY"=>"马来西亚","VN"=>"越南","DE"=>"德国","CA"=>"加拿大","FR"=>"法国","AU"=>"澳大利亚",_=>value
+    };
+    p.Region=RegionName(p.Region);p.Google=RegionName(p.Google);p.AI=RegionName(p.AI);
+   }
    bool Text(string value,int max=32768)=>value!=null&&value.Length<=max&&!value.Contains('\0');
-   bool ListOk(List<string> values)=>values!=null&&values.Count<=12000&&values.All(x=>Text(x));
+    bool ListOk(List<string> values)=>values!=null&&values.Count<=12000&&values.All(x=>Text(x));
+    bool RouteListsOk(Dictionary<string,string[]> values,int max)=>values!=null&&values.Count<=32&&
+     values.All(x=>Text(x.Key)&&x.Value!=null&&x.Value.Length<=max&&x.Value.All(sig=>Text(sig,256)));
    bool RegionOk(string region)=>region!=null&&(region==""||region=="其他"||Line.Areas.ContainsKey(region));
    if(!Text(p.Keywords)||!Text(p.ManualPrimary)||!Text(p.Last)||!Text(p.Backup)||!Text(p.Backup2)||!RegionOk(p.Region)||!RegionOk(p.Google)||!RegionOk(p.AI)||
       !ListOk(p.Exclude)||!ListOk(p.Favorites)||!ListOk(p.SiteHosts)||p.SiteHosts.Count>32||
-      p.Selections==null||p.Selections.Count>32||p.Selections.Any(x=>!Text(x.Key)||!Text(x.Value))||
+       p.Selections==null||p.Selections.Count>32||p.Selections.Any(x=>!Text(x.Key)||!Text(x.Value))||
+       !RouteListsOk(p.StandbySelections,2)||!RouteListsOk(p.FailedPrimaries,3000)||
       p.Parallel is <2 or >24||p.TimeoutSeconds is <2 or >8||
       p.Interval is not (10 or 15 or 30 or 60)||p.SiteSeconds is not (0 or 15 or 30 or 60 or 120 or 300)||
       p.MonitorSeconds is not (0 or 15 or 30 or 60 or 120)||p.Ui==null||p.Ui.WebTimeout is <2 or >30)
     throw new VaultProblem("备份中的设置值无效");
-   try{
-    p.Ui.Validate();p.Strategy??=new();p.Strategy.Validate();if(p.Sources.Any(x=>x.Hours is <0 or >720))throw new InvalidDataException("无效订阅周期");p.SiteHosts=p.SiteHosts.Select(SiteProbe.Validate).Distinct(StringComparer.Ordinal).ToList();
-    p.Strategy=(p.Strategy??throw new InvalidDataException()).Validate();
-   }catch(InvalidDataException){throw new VaultProblem("备份中的网站检测或线路策略设置无效");}
    if(p.Sources.Count>3000||p.Sources.Any(s=>s==null||!Text(s.Name)||!Text(s.Url)||!Text(s.Body,8_000_000)||
-      !Text(s.Usage)||!Text(s.Remark)||s.RemainingPercent is <0 or >100||
+       string.IsNullOrWhiteSpace(s.Body)||!Text(s.Usage)||!Text(s.Remark)||s.RemainingPercent is <0 or >100||s.Hours is <0 or >720||
       (s.Url!=""&&(!Uri.TryCreate(s.Url,UriKind.Absolute,out var uri)||
        uri.Scheme is not ("https" or "http")||uri.Host.Length==0||uri.UserInfo!=""))))
-    throw new VaultProblem("备份中的来源或订阅地址无效");
+     throw new VaultProblem("备份中的来源或订阅地址无效");
+    try{
+     foreach(var source in p.Sources)source.Request?.Validate();
+    }catch(InvalidDataException){throw new VaultProblem("备份中的订阅下载设置无效");}
+    try{
+     if(p.SmartDns==null)throw new InvalidDataException("智能 DNS 配置无效");
+     p.SmartDns.Validate();RemoteRules.Validate(p.RemoteRuleSets);
+     p.Ui.Validate();p.Strategy=(p.Strategy??new()).Validate();
+     p.SiteHosts=p.SiteHosts.Select(SiteProbe.Validate).Distinct(StringComparer.Ordinal).ToList();
+     p.SpeedBudgetMiB=SpeedBudget.Normalize(p.SpeedBudgetMiB);
+     if(legacy&&p.Ui is {Fast:300,Good:900,Slow:1800}){p.Ui.Fast=150;p.Ui.Good=250;p.Ui.Slow=400;}
+    }catch(InvalidDataException){throw new VaultProblem("备份中的网站检测或线路策略设置无效");}
    if(p.Rules==null||p.Rules.Count>10000||p.Rules.Any(r=>r==null||!Text(r.Value,1024)))
     throw new VaultProblem("备份中的自定义规则无效");
    for(int i=0;i<p.Rules.Count;i++){
@@ -266,19 +284,34 @@ partial class Shell {
   void Add(bool changed,string item,string before="当前值",string after="有变化"){
    if(changed)rows.Add(new(item,before,after));
   }
-  string Count(int count)=>count+" 项";
-  string Toggle(bool enabled)=>enabled?"开启":"关闭";
-  string Region(string region)=>region==""?"不限":region=="其他"||Line.Areas.ContainsKey(region??"")?region:"未识别";
-  Add(current.Sources.Count!=next.Sources.Count,"订阅 / 本地来源数量",Count(current.Sources.Count),Count(next.Sources.Count));
+   string Count(int count)=>count+" 项";
+   string Toggle(bool enabled)=>enabled?"开启":"关闭";
+   string Region(string region)=>region==""?"不限":region=="其他"||Line.Areas.ContainsKey(region??"")?region:"未识别";
+   bool SameSource(Source before,Source after){
+    if(before==null||after==null)return before==after;
+    if((before with{Request=null})!=(after with{Request=null}))return false;
+    var left=before.Request??new();
+    var right=after.Request??new();
+    if((left with{Headers=null})!=(right with{Headers=null}))return false;
+    if(left.Headers==null||right.Headers==null)return left.Headers==right.Headers;
+    return left.Headers.Count==right.Headers.Count&&left.Headers.All(header=>right.Headers.Any(other=>
+     header.Key.Equals(other.Key,StringComparison.OrdinalIgnoreCase)&&header.Value==other.Value));
+   }
+   string DescribeSource(Source source)=>source==null?"无":
+    (source.Url==""?"本地来源":"远程订阅")+" · "+(source.Hours==0?"不自动更新":$"{source.Hours} 小时周期");
+   Add(current.Sources.Count!=next.Sources.Count,"订阅 / 本地来源数量",Count(current.Sources.Count),Count(next.Sources.Count));
   for(int i=0;i<Math.Min(40,Math.Max(current.Sources.Count,next.Sources.Count));i++){
    var before=current.Sources.ElementAtOrDefault(i);
    var after=next.Sources.ElementAtOrDefault(i);
-   if(before==after)continue;
-   string detail=before==null?"新增":after==null?"移除":
-    (before with{Updated=after.Updated,Expires=after.Expires,RemainingPercent=after.RemainingPercent,Usage=after.Usage})==after?"订阅状态更新":"来源内容或设置变化";
-   Add(true,$"来源 #{i+1}",before==null?"无":"已配置",detail);
-  }
-  if(!current.Sources.Skip(40).SequenceEqual(next.Sources.Skip(40)))Add(true,"第 41 项起的来源");
+    if(SameSource(before,after))continue;
+    string detail=before==null?"新增":after==null?"移除":
+     SameSource(before with{Updated=after.Updated,Expires=after.Expires,RemainingPercent=after.RemainingPercent,Usage=after.Usage},after)?"订阅状态更新":"内容或设置变化";
+    Add(true,$"来源 #{i+1}",DescribeSource(before),DescribeSource(after)+"（"+detail+"）");
+   }
+   if(current.Sources.Skip(40).Zip(next.Sources.Skip(40)).Any(pair=>!SameSource(pair.First,pair.Second))||
+      Math.Max(current.Sources.Count,next.Sources.Count)>40&&current.Sources.Count!=next.Sources.Count)Add(true,"第 41 项起的来源");
+  Add(JsonSerializer.Serialize(current.RemoteRuleSets)!=JsonSerializer.Serialize(next.RemoteRuleSets),"远程规则集",Count(current.RemoteRuleSets.Count),Count(next.RemoteRuleSets.Count)+"（内容或顺序变化）");
+  Add(JsonSerializer.Serialize(current.SmartDns)!=JsonSerializer.Serialize(next.SmartDns),"智能 DNS",current.SmartDns.Enabled?"开启":"关闭",next.SmartDns.Enabled?"开启（含候选配置）":"关闭");
   Add(!current.Rules.SequenceEqual(next.Rules),"自定义规则",Count(current.Rules.Count),Count(next.Rules.Count)+"（内容或顺序变化）");
   Add(!current.Exclude.SequenceEqual(next.Exclude)||current.Keywords!=next.Keywords,"节点筛选");
   Add(!current.Favorites.SequenceEqual(next.Favorites),"收藏",Count(current.Favorites.Count),Count(next.Favorites.Count)+"（内容变化）");
@@ -287,35 +320,51 @@ partial class Shell {
   Add(current.Region!=next.Region,"主线路地区",Region(current.Region),Region(next.Region));
   Add(current.Google!=next.Google,"Google 地区",Region(current.Google),Region(next.Google));
   Add(current.AI!=next.AI,"AI 地区",Region(current.AI),Region(next.AI));
-  Add(current.ManualPrimary!=next.ManualPrimary||current.Last!=next.Last||current.Backup!=next.Backup||current.Backup2!=next.Backup2||
-   current.Selections.Count!=next.Selections.Count||current.Selections.Any(x=>next.Selections.GetValueOrDefault(x.Key)!=x.Value),"已记忆线路 / 首选备用");
-  Add(current.Auto!=next.Auto,"自动更新订阅",Toggle(current.Auto),Toggle(next.Auto));
+   Add(current.ManualPrimary!=next.ManualPrimary||current.Last!=next.Last||current.Backup!=next.Backup||current.Backup2!=next.Backup2||
+    current.Selections.Count!=next.Selections.Count||current.Selections.Any(x=>next.Selections.GetValueOrDefault(x.Key)!=x.Value)||
+    !SameRouteLists(current.StandbySelections,next.StandbySelections),"已记忆线路 / 首选备用");
+   Add(!SameRouteLists(current.FailedPrimaries,next.FailedPrimaries),"故障转移记录");
+   Add(current.Auto!=next.Auto,"自动更新订阅",Toggle(current.Auto),Toggle(next.Auto));
+   Add(current.CheckUpdates!=next.CheckUpdates,"启动时检查应用更新",Toggle(current.CheckUpdates),Toggle(next.CheckUpdates));
   Add(current.Connect!=next.Connect,"启动时连接",Toggle(current.Connect),Toggle(next.Connect));
   Add(current.Interval!=next.Interval,"线路检测间隔",current.Interval+" 秒",next.Interval+" 秒");
   Add(current.Parallel!=next.Parallel,"检测并发",Count(current.Parallel),Count(next.Parallel));
   Add(current.TimeoutSeconds!=next.TimeoutSeconds,"检测超时",current.TimeoutSeconds+" 秒",next.TimeoutSeconds+" 秒");
-  Add(current.SiteSeconds!=next.SiteSeconds||!current.SiteHosts.SequenceEqual(next.SiteHosts),"网站检测选项");
-  Add(current.MonitorSeconds!=next.MonitorSeconds||current.ReferenceCheck!=next.ReferenceCheck,"出口检测选项");
+   string Period(int seconds)=>seconds==0?"手动":seconds+" 秒";
+   Add(current.SiteSeconds!=next.SiteSeconds,"网站检测周期",Period(current.SiteSeconds),Period(next.SiteSeconds));
+   Add(!current.SiteHosts.SequenceEqual(next.SiteHosts),"网站检测列表",Count(current.SiteHosts.Count),Count(next.SiteHosts.Count)+"（内容或顺序变化）");
+   Add(current.MonitorSeconds!=next.MonitorSeconds,"出口检测周期",Period(current.MonitorSeconds),Period(next.MonitorSeconds));
+   Add(current.ReferenceCheck!=next.ReferenceCheck,"参考出口检测",Toggle(current.ReferenceCheck),Toggle(next.ReferenceCheck));
   Add(current.NotifyExit!=next.NotifyExit,"出口通知",Toggle(current.NotifyExit),Toggle(next.NotifyExit));
   Add(current.WarnUsage!=next.WarnUsage,"流量提醒",Toggle(current.WarnUsage),Toggle(next.WarnUsage));
-  Add(current.Compact!=next.Compact,"紧凑布局",Toggle(current.Compact),Toggle(next.Compact));
+   Add(current.Compact!=next.Compact,"紧凑布局",Toggle(current.Compact),Toggle(next.Compact));
+   Add(current.SpeedBudgetMiB!=next.SpeedBudgetMiB,"测速流量预算",$"{current.SpeedBudgetMiB} MiB",$"{next.SpeedBudgetMiB} MiB");
   Add(JsonSerializer.Serialize(current.Ui,vaultJson)!=JsonSerializer.Serialize(next.Ui,vaultJson),"界面与桌面偏好");
   var oldStrategy=current.Strategy??new StrategySettings();
   var newStrategy=next.Strategy??new StrategySettings();
-  Add(oldStrategy.Mode!=newStrategy.Mode||oldStrategy.MainTimeoutSeconds!=newStrategy.MainTimeoutSeconds||
-   oldStrategy.FailoverFailures!=newStrategy.FailoverFailures||oldStrategy.Backup1Seconds!=newStrategy.Backup1Seconds||
-   oldStrategy.Backup2Seconds!=newStrategy.Backup2Seconds||oldStrategy.OrdinarySeconds!=newStrategy.OrdinarySeconds,"线路策略及探测周期");
+    string StrategyMode(string mode)=>mode switch{
+     "manual"=>"手动","performance"=>"综合优选","speed"=>"下载速度优先","latency"=>"延迟优先",_=>"稳定优先"
+    };
+   Add(oldStrategy.Mode!=newStrategy.Mode,"线路策略",StrategyMode(oldStrategy.Mode),StrategyMode(newStrategy.Mode));
+   Add(oldStrategy.MainTimeoutSeconds!=newStrategy.MainTimeoutSeconds,"主线路超时",Period(oldStrategy.MainTimeoutSeconds),Period(newStrategy.MainTimeoutSeconds));
+    Add(oldStrategy.FailoverFailures!=newStrategy.FailoverFailures,"故障切换阈值",$"{oldStrategy.FailoverFailures} 次",$"{newStrategy.FailoverFailures} 次");
+    Add(oldStrategy.Backup1Seconds!=newStrategy.Backup1Seconds,"第一备用检测周期",Period(oldStrategy.Backup1Seconds),Period(newStrategy.Backup1Seconds));
+    Add(oldStrategy.Backup2Seconds!=newStrategy.Backup2Seconds,"第二备用检测周期",Period(oldStrategy.Backup2Seconds),Period(newStrategy.Backup2Seconds));
+    Add(oldStrategy.OrdinarySeconds!=newStrategy.OrdinarySeconds,"普通线路检测周期",Period(oldStrategy.OrdinarySeconds),Period(newStrategy.OrdinarySeconds));
   Add(oldStrategy!=newStrategy,"稳定性与连接参数");
   Add(oldStrategy.TestUrl!=newStrategy.TestUrl,"自定义测速地址");
   Add(oldStrategy.Dns!=newStrategy.Dns,"自定义 DNS");
   string Port(int port)=>port==0?"自动分配":port.ToString(CultureInfo.InvariantCulture);
   Add(oldStrategy.Port!=newStrategy.Port,"本机混合端口",Port(oldStrategy.Port),Port(newStrategy.Port));
   return rows.ToArray();
- }
+  }
 
- void VaultSetPreview(Pref config,string source){
-  vaultPreview=new(Guid.NewGuid().ToString("N"),DateTime.UtcNow.AddMinutes(10),VaultHash(pref),config,source,VaultDiff(pref,config));
- }
+  static bool SameRouteLists(Dictionary<string,string[]> left,Dictionary<string,string[]> right)=>
+   (left?.Count??0)==(right?.Count??0)&&
+   (left==null||left.All(x=>right.TryGetValue(x.Key,out var signatures)&&x.Value.SequenceEqual(signatures)));
+
+   VaultPreview VaultCreatePreview(Pref config,string source)=>
+   new(Guid.NewGuid().ToString("N"),DateTime.UtcNow.AddMinutes(10),VaultHash(pref),config,source,VaultDiff(pref,config));
 
  static string VaultText(JsonElement m,string key,int max){
   if(m.TryGetProperty(key,out var value)&&value.ValueKind==JsonValueKind.String&&value.GetString() is string text&&text.Length<=max)return text;
@@ -335,10 +384,8 @@ partial class Shell {
   Render();
  }
 
- async Task<string> VaultApplyPreview(JsonElement m,CancellationToken token){
-  var preview=vaultPreview;
-  vaultPreview=null;
-  if(preview==null||preview.Expires<=DateTime.UtcNow||VaultText(m,"token",32)!=preview.Token||VaultHash(pref)!=preview.Basis)
+  async Task<string> VaultApplyPreview(VaultPreview preview,string confirmation,CancellationToken token,bool legacy=false){
+   if(preview==null||preview.Expires<=DateTime.UtcNow||confirmation!=preview.Token||VaultHash(pref)!=preview.Basis)
    throw new VaultProblem("预览已过期或当前配置已变化，请重新预览");
   var incoming=preview.Config;
   var old=live;
@@ -353,17 +400,18 @@ partial class Shell {
   var target=Store.FileOf("settings.bin");
   try{
    if(incoming.Sources.Count>0){
-    candidate=new Engine(incoming,_=>{}){PrepareTun=oldTun};AttachJournal(candidate);candidate.Sampled=MonitorSample;
-    starting=candidate;
+     candidate=new Engine(incoming,_=>{}){PrepareTun=oldTun,SpeedBudgetMiB=SpeedBudget.Normalize(incoming.SpeedBudgetMiB)};
+     starting=candidate;
     await candidate.Start(old);
     token.ThrowIfCancellationRequested();
     await candidate.Warm();
     token.ThrowIfCancellationRequested();
-    if(candidate.Dead||candidate.Routes.Any(route=>route.Active==null))
+     if(candidate.Dead||(!legacy||old is {Dead:false})&&
+        candidate.Routes.Any(route=>route.Active?.Q.Ready(DateTime.UtcNow)!=true))
      throw new VaultProblem("候选线路未通过验证，原配置未更改");
     candidate.Remember(incoming);
    }
-   if(quitting)return "已取消恢复";
+   if(quitting)throw new OperationCanceledException();
    token.ThrowIfCancellationRequested();
    if(VaultHash(pref)!=preview.Basis)throw new VaultProblem("校验期间当前配置已变化，请重新预览");
    var json=VaultSerialize(incoming);
@@ -374,22 +422,26 @@ partial class Shell {
     journal=Store.Load<ProxyState>("restore.bin");
     if(journal.Our!="127.0.0.1:"+old.Port)throw new VaultProblem("系统代理的恢复记录无法验证");
    }
-   VaultStopCancelling();
+    if(!legacy)VaultStopCancelling();
    if(old!=null)old.SelectionChanged=null;
    if(oldTun){
     tunAttempted=true;
     await old.SetTun(false);
-    if(quitting)return "已取消恢复";
+    if(quitting)throw new OperationCanceledException();
     if(candidate!=null)await candidate.SetTun(true);
-    if(quitting)return "已取消恢复";
+    if(quitting)throw new OperationCanceledException();
    }
    if(journal!=null&&candidate?.Port!=old.Port){
     if(!ProxyState.Own(old.Port))throw new VaultProblem("系统代理在切换时已变化");
     proxyAttempted=true;
     if(candidate==null)ProxyState.Restore();else ProxyState.Change(old.Port,candidate.Port);
    }
-   if(candidate==null)File.Move(staged,target,true);
-   else await candidate.CommitPortHandoff(old,()=>File.Move(staged,target,true));
+    void Commit(){
+     if(quitting)throw new OperationCanceledException();
+     File.Move(staged,target,true);
+    }
+    if(candidate==null)Commit();
+    else await candidate.CommitPortHandoff(old,Commit);
    committed=true;
    pref=incoming;live=candidate;starting=null;
    generation++;lastPoll=default;failures=0;uRate=dRate="—";
@@ -425,12 +477,12 @@ partial class Shell {
     vaultSnapshots=null;
    }
   }
-
-  bool cleanup=true;
+   bool cleanup=true;
   try{
-   ResetSites();CancelHealth();updateErrors.Clear();
-   if(candidate!=null){
-    candidate.Log=Log;
+    ResetMainExit();ResetSites();CancelHealth();DnsNetworkChanged();updateErrors.Clear();
+    if(candidate!=null){
+     AttachJournal(candidate);
+     candidate.Log=Log;
     candidate.Sampled=MonitorSample;
     candidate.SelectionChanged=()=>{
      if(candidate!=live||quitting)return;
@@ -442,8 +494,8 @@ partial class Shell {
   }catch(Exception){cleanup=false;}
   try{old?.Dispose();}catch(Exception){cleanup=false;}
   if(!VaultPrune())cleanup=false;
-  if(!cleanup)return "配置已恢复，部分旧资源或快照未能清理";
-  return "配置已恢复，已保留恢复前快照";
+   var snapshotPath=Path.Combine(VaultDirectory,recoverySnapshot);
+   return (cleanup?"已保留变更前快照：":"部分旧资源或快照未能清理；已保留变更前快照：")+snapshotPath;
  }
 
  async Task<byte[]> VaultDav(JsonElement m,byte[] upload,CancellationToken cancellation){
@@ -533,31 +585,36 @@ partial class Shell {
     vaultOptions=options;
     return VaultPrune()?"已保存保险库设置":"已保存设置，部分旧快照未能清理";
    }
-   case "vaultSnapshot":
-    VaultSettings();
-    VaultSaveSnapshot(pref,"manual");
-    return VaultPrune()?"已创建手动快照":"已创建快照，部分旧快照未能清理";
+    case "vaultSnapshot":{
+     VaultSettings();
+     var id=VaultSaveSnapshot(pref,"manual");
+     return (VaultPrune()?"已创建手动快照：":"部分旧快照未能清理；已创建快照：")+Path.Combine(VaultDirectory,id);
+    }
    case "vaultPreviewSnapshot":{
     var id=VaultText(m,"snapshot",64);
     if(!vaultSnapshotName.IsMatch(id)||!VaultList().Any(x=>x.Id==id))throw new VaultProblem("快照不存在或已清理");
     var encrypted=VaultReadLocal(Path.Combine(VaultDirectory,id));
     var config=await Task.Run(()=>VaultReadConfig(ProtectedData.Unprotect(encrypted,vaultEntropy,DataProtectionScope.CurrentUser)),token);
     token.ThrowIfCancellationRequested();
-    VaultSetPreview(config,"本机快照");
+     vaultPreview=VaultCreatePreview(config,"本机快照");
     return "已生成快照回滚预览";
    }
    case "vaultDiscard":
     vaultPreview=null;
     return "已取消恢复，原配置未更改";
-   case "vaultRestore":
-    return await VaultApplyPreview(m,token);
+    case "vaultRestore":{
+     var preview=vaultPreview;
+     vaultPreview=null;
+     var result=await VaultApplyPreview(preview,VaultText(m,"token",32),token);
+     return "配置已恢复"+(Path.IsPathFullyQualified(preview.Source)?"："+preview.Source:"")+"；"+result;
+    }
    case "vaultExport":
    case "vaultUpload":{
     string password=VaultPassword(m,true);
     bool local=op=="vaultExport";
     string path=null;
     if(local){
-     var dialog=new SaveFileDialog{FileName="HiProx-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".hiprox",
+      var dialog=new SaveFileDialog{Title="导出 HiProx 密码加密备份",FileName="HiProx-"+DateTime.Now.ToString("yyyyMMdd-HHmmss",CultureInfo.InvariantCulture)+".hiprox",
       DefaultExt=".hiprox",Filter="HiProx 加密备份|*.hiprox",AddExtension=true,OverwritePrompt=true};
      if(dialog.ShowDialog(this)!=true)throw new OperationCanceledException();
      path=dialog.FileName;
@@ -573,7 +630,7 @@ partial class Shell {
     token.ThrowIfCancellationRequested();
     if(local){
      VaultWriteAtomic(path,encrypted,true);
-     return "已导出密码加密备份";
+      return "已导出密码加密备份："+path;
     }
     await VaultDav(m,encrypted,token);
     return "WebDAV 加密备份已上传";
@@ -581,19 +638,22 @@ partial class Shell {
    case "vaultImport":
    case "vaultDownload":{
     bool local=op=="vaultImport";
-    bool legacy=local&&m.TryGetProperty("legacy",out var flag)&&flag.ValueKind==JsonValueKind.True;
-    string password=legacy?null:VaultPassword(m,false);
-    byte[] encrypted;
-    if(local){
-     var dialog=new OpenFileDialog{Filter="HiProx 加密备份|*.hiprox;*.proxyhelm;*.leemon|所有文件|*.*",CheckFileExists=true};
-     if(dialog.ShowDialog(this)!=true)throw new OperationCanceledException();
-     encrypted=VaultReadLocal(dialog.FileName);
-    }else encrypted=await VaultDav(m,null,token);
-    var config=await Task.Run(()=>VaultReadConfig(legacy?
-     ProtectedData.Unprotect(encrypted,null,DataProtectionScope.CurrentUser):VaultDecrypt(encrypted,password)),token);
-    token.ThrowIfCancellationRequested();
-    VaultSetPreview(config,legacy?"旧版 Windows 账户备份":local?"本地加密备份":"WebDAV 加密备份");
-    return "已校验备份，等待确认恢复";
+     bool legacy=local&&m.TryGetProperty("legacy",out var flag)&&flag.ValueKind==JsonValueKind.True;
+     string password=legacy?null:VaultPassword(m,false);
+     string path=null;
+     byte[] encrypted;
+     if(local){
+      var dialog=new OpenFileDialog{Title=legacy?"选择旧版 Windows 账户备份":"选择 HiProx 密码加密备份",
+       Filter="HiProx 加密备份|*.hiprox;*.proxyhelm;*.leemon|所有文件|*.*",CheckFileExists=true};
+      if(dialog.ShowDialog(this)!=true)throw new OperationCanceledException();
+      path=dialog.FileName;
+      encrypted=VaultReadLocal(path);
+     }else encrypted=await VaultDav(m,null,token);
+     var config=await Task.Run(()=>VaultReadConfig(legacy?
+      ProtectedData.Unprotect(encrypted,null,DataProtectionScope.CurrentUser):VaultDecrypt(encrypted,password),legacy),token);
+     token.ThrowIfCancellationRequested();
+     vaultPreview=VaultCreatePreview(config,path??"WebDAV 加密备份");
+     return path==null?"已校验备份，等待确认恢复":"已校验备份，等待确认恢复："+path;
    }
    default:throw new VaultProblem("未知的保险库操作");
   }
@@ -640,7 +700,8 @@ partial class Shell {
     VaultProblem safe=>safe.Message,
     CryptographicException=>"密码错误、备份损坏，或该文件不属于当前 Windows 账户",
     JsonException=>"备份数据格式无效",
-    HttpRequestException=>op=="vaultUpload"?"WebDAV 连接失败，远端写入状态可能未知":"WebDAV 连接失败",
+     HttpRequestException=>op=="vaultUpload"?"WebDAV 连接失败，远端写入状态可能未知":"WebDAV 连接失败",
+     InvalidDataException invalid=>invalid.Message,
     IOException=>op=="vaultDownload"?"未能读完 WebDAV 备份":"无法读取或写入文件",
     UnauthorizedAccessException=>"没有读取或写入文件的权限",
     _=>"保险库操作失败，原配置未更改"

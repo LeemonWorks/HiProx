@@ -46,3 +46,80 @@ record RuleNetwork(IPAddress BaseAddress,int PrefixLength){
  public override string ToString()=>$"{BaseAddress}/{PrefixLength}";
 }
 #endif
+
+partial class Shell {
+ VaultPreview legacyPreview;
+
+ static string LegacySettingsPath(string folder){
+  var path=Path.GetFullPath(Path.Combine(folder,"settings.bin"));
+  if(!File.Exists(path))path=Path.GetFullPath(Path.Combine(folder,"data","settings.bin"));
+  if(!File.Exists(path))throw new InvalidDataException("请选择含 settings.bin 的旧版 HiProx data 文件夹。");
+  if(string.Equals(path,Path.GetFullPath(Store.FileOf("settings.bin")),StringComparison.OrdinalIgnoreCase))
+   throw new InvalidDataException("请选择旧版的配置目录。");
+  return path;
+ }
+
+ internal static Pref ReadLegacyConfig(string folder)=>ReadLegacyFile(LegacySettingsPath(folder),false);
+
+ static Pref ReadLegacyFile(string path,bool validate){
+  try{
+   var bytes=ProtectedData.Unprotect(VaultReadLocal(path),null,DataProtectionScope.CurrentUser);
+   if(validate)return VaultReadConfig(bytes,true);
+   try{
+    var p=JsonSerializer.Deserialize<Pref>(bytes);
+    if(p?.Sources==null||p.Ui==null||p.Strategy==null||p.Rules==null||p.Sources.Any(x=>x==null||string.IsNullOrWhiteSpace(x.Body)))
+     throw new InvalidDataException("旧配置内容不完整。");
+    p.Ui.Validate();p.Strategy=p.Strategy.Validate();
+    if(p.Ui is {Fast:300,Good:900,Slow:1800}){p.Ui.Fast=150;p.Ui.Good=250;p.Ui.Slow=400;}
+    return p;
+   }finally{CryptographicOperations.ZeroMemory(bytes);}
+  }catch(VaultProblem error){throw new InvalidDataException(error.Message,error);}
+  catch(JsonException error){throw new InvalidDataException("旧配置的数据格式无效。",error);}
+ }
+
+ async Task ImportLegacy(JsonElement message){
+  if(pref.Sources.Count!=0)throw new InvalidDataException("已有订阅，请先备份并使用备份恢复功能。");
+  if(message.TryGetProperty("token",out var confirmation)){
+   var preview=legacyPreview;
+   legacyPreview=null;
+   try{
+    string snapshot=await VaultApplyPreview(preview,confirmation.GetString(),updateStop.Token,true);
+    if(!quitting)Log($"已从 {preview.Source} 导入旧版设置及 {preview.Config.Sources.Count} 份来源，旧目录文件已保留；"+snapshot);
+   }catch(VaultProblem error){throw new InvalidDataException(error.Message,error);}
+   return;
+  }
+  legacyPreview=null;
+  const string title="选择旧版 HiProx 的 data 文件夹";
+  #if NET6_0
+  using var picker=new System.Windows.Forms.FolderBrowserDialog{Description=title,UseDescriptionForTitle=true,ShowNewFolderButton=false};
+  if(picker.ShowDialog(new LegacyPickerOwner(new System.Windows.Interop.WindowInteropHelper(this).Handle))!=System.Windows.Forms.DialogResult.OK)return;
+  var folder=picker.SelectedPath;
+  #else
+  var picker=new Microsoft.Win32.OpenFolderDialog{Title=title};
+  if(picker.ShowDialog(this)!=true)return;
+  var folder=picker.FolderName;
+  #endif
+  var (path,config)=await Task.Run(()=>{
+   var file=LegacySettingsPath(folder);
+   return (file,ReadLegacyFile(file,true));
+  });
+  if(quitting||!IsVisible)return;
+  try{legacyPreview=VaultCreatePreview(config,path);}
+  catch(VaultProblem error){throw new InvalidDataException(error.Message,error);}
+  string Cell(string value)=>WebUtility.HtmlEncode(value);
+  var rows=string.Concat(legacyPreview.Changes.Select(change=>
+   $"<tr><th scope=\"row\">{Cell(change.Item)}</th><td>{Cell(change.Before)}</td><td>{Cell(change.After)}</td></tr>"));
+  var content=$"<p>从 <bdi>{Cell(path)}</bdi> 导入。旧版文件保持原样，确认前不会写入当前设置；确认后会保留导入前快照。</p>"+
+   (rows.Length==0?"<p>未发现配置差异。</p>":
+    "<div class=\"vault-diff\"><table><thead><tr><th>项目</th><th>当前设置</th><th>导入后</th></tr></thead><tbody>"+rows+"</tbody></table></div>");
+  var token=JsonSerializer.Serialize(legacyPreview.Token);
+  await view.CoreWebView2.ExecuteScriptAsync("confirmPanel('旧版配置差异预览',"+JsonSerializer.Serialize(content)+
+   ",'确认导入',ok=>{if(ok)send('legacyImport',{token:"+token+"})},'取消并保留当前设置')");
+ }
+
+ #if NET6_0
+ sealed class LegacyPickerOwner(IntPtr handle):System.Windows.Forms.IWin32Window {
+  public IntPtr Handle=>handle;
+ }
+ #endif
+}

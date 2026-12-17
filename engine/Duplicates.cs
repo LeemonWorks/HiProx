@@ -1,4 +1,80 @@
 using System.Net.Http.Json;
+using System.Globalization;
+
+static class NodeIdentity {
+ internal static (string Signature,string Legacy) Signatures(Map definition){
+  string legacy=Hash(definition.OrderBy(x=>x.Key));
+  var canonical=new Map(definition);
+  canonical["server"]=Host(definition["server"].ToString());
+  string type=definition["type"].ToString().ToLowerInvariant();
+  canonical["type"]=type;
+  if((type is "vless" or "vmess" or "tuic")&&
+     Guid.TryParseExact(definition.GetValueOrDefault("uuid")?.ToString(),"D",out var uuid))
+   canonical["uuid"]=uuid.ToString("D");
+  if(int.TryParse(definition.GetValueOrDefault("port")?.ToString(),NumberStyles.None,CultureInfo.InvariantCulture,out int port))
+   canonical["port"]=port;
+  if((type is "vless" or "vmess" or "socks5" or "http")&&definition.GetValueOrDefault("tls") is false)
+   canonical.Remove("tls");
+  if(definition.GetValueOrDefault("network") is "" or "tcp" or "raw")canonical.Remove("network");
+  if(type=="hysteria2")canonical.TryAdd("handshake-timeout",10);
+  if(type=="vless"){
+   if(canonical.GetValueOrDefault("alterId")?.ToString()=="0")canonical.Remove("alterId");
+   if(canonical.GetValueOrDefault("cipher") is "auto" or "none")canonical.Remove("cipher");
+   if(canonical.GetValueOrDefault("encryption") is "" or "none")canonical.Remove("encryption");
+   if(canonical.GetValueOrDefault("flow") is "")canonical.Remove("flow");
+  }
+  var tree=JsonSerializer.SerializeToElement(canonical);
+  return (Hash(Ordered(tree)),legacy);
+ }
+
+ static string Hash<T>(T value)=>Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
+
+ static object Ordered(JsonElement value,bool headers=false){
+  return value.ValueKind switch{
+   JsonValueKind.Object=>OrderedMap(value,headers),
+   JsonValueKind.Array=>value.EnumerateArray().Select(x=>Ordered(x)).ToArray(),
+   _=>value
+  };
+ }
+
+ static Map OrderedMap(JsonElement value,bool headers){
+  var properties=value.EnumerateObject().ToArray();
+  bool fold=headers&&properties.Select(x=>x.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()==properties.Length;
+  return properties.Select(x=>(Name:fold?x.Name.ToLowerInvariant():x.Name,Value:Ordered(x.Value,x.Name=="headers")))
+   .OrderBy(x=>x.Name,StringComparer.Ordinal).ToDictionary(x=>x.Name,x=>x.Value,StringComparer.Ordinal);
+ }
+
+ static string Host(string value){
+  if(IPAddress.TryParse(value,out var ip))return ip.ToString();
+  try{return new IdnMapping().GetAscii(value.TrimEnd('.')).ToLowerInvariant();}
+  catch(ArgumentException){return value.ToLowerInvariant();}
+ }
+
+ internal static string Entry(Map definition)=>Host(definition["server"].ToString())+"|"+definition.GetValueOrDefault("port");
+
+ internal static void InheritSelections(Pref pref,IEnumerable<Line> lines){
+  var aliases=lines.Where(x=>x.LegacySignature!=x.Signature&&x.LegacySignature!=null)
+   .GroupBy(x=>x.LegacySignature).ToDictionary(g=>g.Key,g=>g.First().Signature);
+  if(aliases.Count==0)return;
+  string Resolve(string id)=>id==null?null:aliases.GetValueOrDefault(id,id);
+  pref.Last=Resolve(pref.Last);
+  pref.ManualPrimary=Resolve(pref.ManualPrimary);
+  pref.Backup=Resolve(pref.Backup);
+  pref.Backup2=Resolve(pref.Backup2);
+  foreach(var key in pref.Selections.Keys.ToArray())pref.Selections[key]=Resolve(pref.Selections[key]);
+  for(int i=0;i<pref.Favorites.Count;i++)pref.Favorites[i]=Resolve(pref.Favorites[i]);
+ }
+
+ internal static void InheritJournal(Dictionary<string,StabilityRecord> journal,IEnumerable<Line> lines){
+  foreach(var group in lines.Where(x=>x.LegacySignature!=null&&x.LegacySignature!=x.Signature).GroupBy(x=>x.Signature)){
+   if(journal.TryGetValue(group.Key,out var current)&&
+      (current.Days.Count>0||current.LastSeen!=default||current.LastFailure!=default))continue;
+   var record=group.Select(x=>journal.GetValueOrDefault(x.LegacySignature)).Where(x=>x!=null)
+    .OrderByDescending(x=>x.Days.LastOrDefault()?.Day??x.LastSeen).ThenByDescending(x=>x.LastSeen).FirstOrDefault();
+   if(record!=null)journal[group.Key]=record;
+  }
+ }
+}
 
 partial class Engine {
  readonly CancellationTokenSource checkStop=new();

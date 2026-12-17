@@ -1,10 +1,37 @@
 using Microsoft.Web.WebView2.Core;
+using System.Net.Sockets;
 partial class Shell {
  sealed class PickerOwner(IntPtr handle):System.Windows.Forms.IWin32Window { public IntPtr Handle=>handle; }
  async void VisualTest(){
   using var result=new StreamWriter(Store.FileOf("ui.txt")){AutoFlush=true};
   try{
    var web=view.CoreWebView2;
+   if(Environment.GetCommandLineArgs().Contains("--recovery-test")){
+    timer.Stop();
+    using var stop=new CancellationTokenSource();
+    var listener=new TcpListener(IPAddress.Loopback,0);
+    listener.Start();
+    var serving=Smoke.Reply(listener,stop.Token);
+    try{
+     var cfg=new Pref{Auto=false,Connect=false,Strategy=new(){TestUrl="http://192.0.2.1/generate_204",AlternateUrl="http://192.0.2.2/generate_204"}};
+     cfg.Sources.Add(new Source("QA","","proxies: [{name: QA-JP, type: http, server: 127.0.0.1, port: "+((IPEndPoint)listener.LocalEndpoint).Port+"}]",DateTime.UtcNow){Remark="保留备注测试"});
+     await Apply(cfg);
+     if(live.Dead||live.Routes[0].Active==null)throw new Exception("initial route");
+     var crashed=live;
+     crashed.Core.Kill();
+     await crashed.Core.WaitForExitAsync();
+     nextStart=default;Pulse();
+     for(int i=0;busy&&i<300;i++)await Task.Delay(100);
+     if(live==crashed||live.Dead||live.Routes[0].Active==null||Store.Load<Pref>("settings.bin").Sources.Single().Remark!="保留备注测试")throw new Exception("recovery failed "+string.Join(" ",log.Take(5)));
+     result.WriteLine("core restart and remark persistence PASS");
+     int epoch=networkGeneration;
+     OnPower(null,new Microsoft.Win32.PowerModeChangedEventArgs(Microsoft.Win32.PowerModes.Resume));
+     await Task.Delay(300);
+     if(networkGeneration==epoch||dnsVerified||live.Dead)throw new Exception("resume state");
+     result.WriteLine("resume event PASS");
+    }finally{stop.Cancel();listener.Stop();await serving;}
+    return;
+   }
    if(Environment.GetCommandLineArgs().Contains("--power-test")){
     timer.Stop();
     async Task CheckView(string phase,bool suspended){
@@ -49,7 +76,7 @@ partial class Shell {
     lines=d.lines=[210,42,108,0,340,116,64,90,0].map((ms,i)=>({
      id:'L'+i,name:['新加坡01-流媒体','东京 02 · 日常','洛杉矶 03','新加坡 04 · 一条很长的节点名称测试','大阪 05','西雅图 06','新加坡 07','东京 08','纽约 09'][i],
      sourceIndex:i%3,source:d.sources[i%3].name,region:d.areas[i%3],type:['anytls','vless','trojan'][i%3],ms,ready:!!ms,
-     history:ms?[ms+28,ms+95,ms,ms+16,ms+49,ms+8,ms-2,ms]:[],score:ms?82+i:null,fail:i===8?3:0,age:0,favorite:i===1,speed:i===2?6.25:null
+     history:ms?[ms+28,ms+95,ms,ms+16,ms+49,ms+8,ms-2,ms]:[],score:ms?82+i:null,fail:i===8?3:0,age:0,favorite:i===1,speed:[2.34,0.78,6.25,null,0.21,12.34,3.4,null,null][i],speedAge:56+i,rank:ms?88-i:null,success:ms?100-i:null,jitter:ms?8+i:null,bench:{attempts:ms?3:0,passed:ms?3:0,median:ms||null,age:15+i,failed:i===8,lastSpeed:i===8?2.5:null,lastAge:i===8?630:56+i,history:[]}
     }))
     index=Object.fromEntries(lines.map(x=>[x.id,x]));d.active='L0';d.preferred='L1';d.secondary='L2';d.backups=['L1','L2']
     d.on=d.system=true;d.seconds=330;d.down='1.2 MB/s';d.up='32 KB/s'
@@ -57,7 +84,7 @@ partial class Shell {
     go('home')
     """);
     await Screen("active");
-    await Script("if(!document.querySelector('.rateTrend')||!document.body.innerText.includes(appVersion))throw Error('home metrics')");
+    await Script("if(!document.querySelector('.rateTrend')||!document.body.innerText.includes(appVersion))throw Error('home metrics');if(document.querySelector('.route .node-readings').getBoundingClientRect().bottom>document.querySelector('.mainActions').getBoundingClientRect().top)throw Error('metrics overlap')");
     await Script("go('lines')");
     async Task Columns(int expected){
      var value=await web.ExecuteScriptAsync("(()=>{const items=[...document.querySelectorAll('.node-card')];return [innerWidth,items.filter(x=>Math.abs(x.getBoundingClientRect().top-items[0].getBoundingClientRect().top)<2).length,items[0].clientWidth,items.some(el=>el.scrollWidth>el.clientWidth+1||el.scrollHeight>el.clientHeight+1)]})()");
@@ -65,11 +92,14 @@ partial class Shell {
      if(value.EndsWith("true]"))throw new Exception("overflow");
      await Script($"if([...document.querySelectorAll('.node-card')].filter(x=>Math.abs(x.getBoundingClientRect().top-document.querySelector('.node-card').getBoundingClientRect().top)<2).length!=={expected}) throw Error('columns')");
     }
+    await Screen("routes");
+    await Script("document.querySelector('.directory').scrollIntoView({block:'start',behavior:'instant'})");
     await Screen("cards");
     await Columns(3);
     await Script("if(document.querySelectorAll('.node-card').length!==9)throw Error('card count');document.querySelector('.star').focus();list(true);if(!document.activeElement.matches('.star'))throw Error('focus')");
     Width=MinWidth;Height=MinHeight;
     await Script("d.ui.Theme='dark';appearance()");
+    await Script("document.querySelector('.directory').scrollIntoView({block:'start',behavior:'instant'})");
     await Screen("dark");
     await Columns(2);
     await Script("if(document.documentElement.scrollWidth>innerWidth||[...document.querySelectorAll('.node-card')].some(el=>el.scrollWidth>el.clientWidth+1||el.scrollHeight>el.clientHeight+1))throw Error('overflow')");
@@ -82,7 +112,7 @@ partial class Shell {
       var state=await web.ExecuteScriptAsync("""
        (()=>{
         const box=document.querySelector('#modal aside'),el=box||$('app'),r=el.getBoundingClientRect()
-        const error=(!r.width||!r.height||!el.innerText.trim()||el.scrollWidth>el.clientWidth+2||document.documentElement.scrollWidth>innerWidth+2||box&&(r.bottom>innerHeight+2||r.top< -2))?'overflow/blank':''
+        const error=/\b(undefined|NaN|\[object Object\])\b/.test(el.innerText)?'invalid text':(!r.width||!r.height||!el.innerText.trim()||el.scrollWidth>el.clientWidth+2||document.documentElement.scrollWidth>innerWidth+2||box&&(r.bottom>innerHeight+2||r.top< -2))?'overflow/blank':''
         return [!!box,error,document.querySelector('#dialogTitle')?.innerText||page]
        })()
        """);
@@ -94,10 +124,10 @@ partial class Shell {
      }
      Width=1140;Height=840;await Task.Delay(300);
      await Script("""
-      d.ui.Theme='light';appearance();d.runtime.core='HiProx-Core-1.2.0+Mihomo-1.19.33';d.port=7890;d.count=45;d.busy=false
+      d.ui.Theme='light';appearance();d.runtime.core='HiProx-Core-1.2.1+Mihomo-1.19.33';d.port=7890;d.count=45;d.busy=false
       d.sources[0].remote=true;d.log=['14:05    内核已启动']
       d.monitor={fresh:true,available:true,epoch:1,asOf:new Date().toISOString(),rows:[{id:'test',host:'example.org',process:'Browser',network:'tcp',line:'东京 02',start:new Date().toISOString(),chain:'MAIN',up:1024,down:2048}]}
-      d.websites.sites=[{name:'GitHub',host:'github.com',enabled:true}]
+      d.websites.sites=[{name:'GitHub',host:'github.com',selected:true}]
       window.chrome.webview.postMessage=msg=>{window.lastOp=msg}
       receive({...d})
       $('foot-port').click()
@@ -107,24 +137,30 @@ partial class Shell {
      int panes=int.Parse(await web.ExecuteScriptAsync("document.querySelectorAll('.prefpane').length"));
      for(int p=1;p<panes;p++)await Check($"setPrefTab({p})");
      foreach(var action in new[]{
-      "runtimeDetails()","exitDialog()","privacyInfo()","palette()","customize()","schedules()","strategyDialog()","configureHealth()","clearHistory()","modeHelp()","d.global=false;changeMode(true)","d.global=true;changeMode(false)","d.global=false;d.tun=false;tunDialog()","d.tun=true;tunDialog()","d.tun=false;detailedIce()","udpHelp()",
+      "resolverPanel()","auditConfirm()","speedBudgetPanel()","runtimeDetails()","exitDialog()","privacyInfo()","palette()","customize()","schedules()","strategyDialog()","configureHealth()","clearHistory()","modeHelp()","d.global=false;changeMode(true)","d.global=true;changeMode(false)","d.global=false;d.tun=false;tunDialog()","d.tun=true;tunDialog()","d.tun=false;detailedIce()","udpHelp()",
       "displayNotice({names:['notice.CHANGELOG.md'],key:'notice.CHANGELOG.md',text:'HiProx 4.5.0'})","legacyPrompt()","uninstallPrompt()","uninstallPrompt();$('purgeData').checked=true;removeInstalled()","showSupport()","showAppUpdate({version:'4.5.0',current:'4.4.1',path:'HiProx-Setup.exe',hash:'a'.repeat(64),token:'test'})",
       "go('subs');addSource()","addSource('','L1')","editRemark(0)","showShare(0)","exportId='L0';intakeResult({request:intakeSeq,data:{text:'proxies: []',qr:''}})",
-      "go('lines');details('L0')","logs()","routing()","filters()","showLineReport('L0')","showLineReport('L0');reportResult({id:'L0',generation:d.generation,entries:[],observations:0,n:0,sites:0})",
+      "go('lines');details('L0')","logs()","routing()","filters()","showLineReport('L0')","showLineReport('L0');reportResult({id:'L0',request:lineReport?.serial,generation:d.generation,entries:[],observations:0,day:0,week:0,n:0,sites:0})",
       "go('diagnostics');siteDetail('github.com')","siteSettings()",
       "go('connections');document.querySelector('[data-monitor=close]').click()","document.querySelector('[data-monitor=rule]').click()",
       "go('rules');openRuleTemplate(0)","editRule(-1)","editingRules=[{Type:'DOMAIN',Value:'example.org',Action:'MAIN',Enabled:true}];editRule(0)",
       "ruleRequest={task:'save',generation:d.generation};ruleReply({id:ruleId,kind:'rulePreview',rows:editingRules,warnings:[]})",
-      "ruleDirty=true;go('home')","ruleDirty=false;go('settings');dirty=true;go('home')","dirty=false;exitPanel()","receive({kind:'removeConfirmation',name:'示例订阅',impact:'将移除相关线路',id:1})"
+      "ruleDirty=true;go('home')","ruleDirty=false;go('settings');dirty=true;go('home')","dirty=false;exitPanel()","receive({kind:'removeConfirmation',name:'示例订阅',impact:'正在使用此来源：主线路、备用线路。将重新校验线路，连接可能中断，出口 IP 可能变化。',id:1})"
      })await Check(action,true);
      foreach(var op in new[]{"vaultExport","vaultImport","vaultUpload","vaultDownload"})await Check($"go('vault');vaultOpen('{op}')");
      await Check("go('settings');toast('已保存')");
      await Check("receive({...d,dead:true,monitor:{available:false,rows:[]}});go('connections')");
      await Task.Delay(2800);
-     await Check("receive({...d,dead:false});go('settings');$('foot').scrollIntoView({block:'end'});if(!$('foot').innerText.includes('HiProx Core 1.2.0')||!$('foot').innerText.includes('127.0.0.1:7890'))throw Error('footer')");
+     await Check("receive({...d,dead:false});go('settings');$('foot').scrollIntoView({block:'end'});if(!$('foot').innerText.includes('HiProx Core 1.2.1')||!$('foot').innerText.includes('127.0.0.1:7890'))throw Error('footer')");
      await Check("document.querySelector('.foot-count').click();if(page!=='connections')throw Error('navigation')");
      await Check("$('foot-core').click()",true);
      await Script("if(activeDialog)hide()");
+     await Script("""
+      if(!d.smartDns)throw Error('DNS state missing')
+      const sample={...d.smartDns,plan:{...d.smartDns.plan,Enabled:true},applied:false,verified:false,running:false}
+      if(!resolverStatus(sample).includes('待启动')||!resolverStatus({...sample,applied:true}).includes('待验证')||resolverStatus({...sample,applied:true,verified:true})!=='已生效')throw Error('DNS states')
+      """);
+     result.WriteLine("DNS states PASS");
      void SaveVisual(System.Windows.Window w,string name){
       w.UpdateLayout();
       var image=new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(w.ActualWidth),(int)Math.Ceiling(w.ActualHeight),96,96,System.Windows.Media.PixelFormats.Pbgra32);
@@ -132,7 +168,7 @@ partial class Shell {
       using var file=File.Create(Store.FileOf(name+".png"));enc.Save(file);result.WriteLine("OK "+name);
      }
      pref.Ui.Mini=true;pref.Ui.HideFull=false;
-     UpdateMini(true,"已连接");mini.Refresh(pref.Ui,true,"已连接",new Line{Name="东京 02 · 日常"},"1.2 MB/s","32 KB/s");await Task.Delay(350);SaveVisual(mini,"mini");mini.Hide();
+     UpdateMini(true,"已连接");mini.Refresh(pref.Ui,true,"已连接 · 规则",new Line{Name="东京 02 · 日常"},"1.2 MB/s","32 KB/s");await Task.Delay(350);SaveVisual(mini,"mini");mini.Hide();
      UpdateMini(false,"未接管");await Task.Delay(300);SaveVisual(mini,"idle");mini.Hide();
      var menu=tray.ContextMenuStrip;
      menu.Show(new System.Drawing.Point(50,50));await Task.Delay(300);
@@ -140,7 +176,7 @@ partial class Shell {
      menu.Close();result.WriteLine("OK tray");
      var closer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(500)};
      closer.Tick+=(_,_)=>{closer.Stop();foreach(var w in System.Windows.Application.Current.Windows.Cast<System.Windows.Window>().ToArray())if(w!=this&&w!=mini&&w.IsVisible){SaveVisual(w,"notice");w.Close();}};
-     closer.Start();AppNotice.Show("启动失败","请检查用户数据目录是否可写，关闭其他实例后重试。",this);
+     closer.Start();AppNotice.Show("启动失败","请检查用户数据目录是否可写，关闭其他实例后重试。",this,allowRetry:true);
      if(Environment.OSVersion.Platform==PlatformID.Win32NT&&Environment.GetCommandLineArgs().Contains("--pickers")){
       [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetLastActivePopup(IntPtr owner);
       [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr handle,out System.Drawing.Rectangle bounds);
@@ -163,10 +199,10 @@ partial class Shell {
        result.WriteLine((seen?"OK ":"ERROR ")+name);
        if(!seen)failed++;
       }
-      InspectPicker("baksave",()=>new Microsoft.Win32.SaveFileDialog{FileName="HiProx.hiprox",Filter="HiProx 加密备份|*.hiprox"}.ShowDialog(this));
-      InspectPicker("bakopen",()=>new Microsoft.Win32.OpenFileDialog{Filter="HiProx 加密备份|*.hiprox;*.proxyhelm;*.leemon|所有文件|*.*"}.ShowDialog(this));
-      InspectPicker("nodefile",()=>new Microsoft.Win32.OpenFileDialog{Filter="节点配置|*.yaml;*.yml;*.json;*.txt;*.conf"}.ShowDialog(this));
-      InspectPicker("logsave",()=>new Microsoft.Win32.SaveFileDialog{FileName="HiProx-report.txt",Filter="文本|*.txt"}.ShowDialog(this));
+      InspectPicker("baksave",()=>new Microsoft.Win32.SaveFileDialog{Title="导出 HiProx 密码加密备份",FileName=$"HiProx-{DateTime.Now:yyyyMMdd-HHmmss}.hiprox",Filter="HiProx 加密备份|*.hiprox"}.ShowDialog(this));
+      InspectPicker("bakopen",()=>new Microsoft.Win32.OpenFileDialog{Title="选择 HiProx 密码加密备份",Filter="HiProx 加密备份|*.hiprox;*.proxyhelm;*.leemon|所有文件|*.*"}.ShowDialog(this));
+      InspectPicker("nodefile",()=>new Microsoft.Win32.OpenFileDialog{Title="导入订阅或节点配置",Filter="节点配置|*.yaml;*.yml;*.json;*.txt;*.conf"}.ShowDialog(this));
+      InspectPicker("logsave",()=>new Microsoft.Win32.SaveFileDialog{Title="导出 HiProx 网络诊断报告",FileName=$"HiProx-report-{DateTime.Now:yyyyMMdd-HHmmss}.txt",Filter="文本|*.txt"}.ShowDialog(this));
       #if !NET6_0
       InspectPicker("dataopen",()=>new Microsoft.Win32.OpenFolderDialog{Title="选择旧版 HiProx 的 data 文件夹"}.ShowDialog(this));
       #endif

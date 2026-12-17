@@ -7,28 +7,31 @@
 
 **[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-**New in 4.5.1** · More reliable update checks, retry and manual downloads. If an older build cannot check for updates, use the installer above. [Upgrade notes](docs/release-4.5.1.md)
+**5.0.0 stable** · Queued in-depth tests, 30 days of local test history, Smart DNS, and improved subscription compatibility. [5.0.0 release notes](docs/release-5.0.0.md) · [4.5.1 upgrade notes](docs/release-4.5.1.md)
 
 If HiProx makes your day easier, please **⭐ star the project** or share the [repository](https://github.com/LeemonWorks/HiProx) with a friend. [Screenshots and sample posts](docs/promotion.md)
 
 [简体中文](README.md) · [Installation and updates](docs/installation.md) · [Configuration](docs/configuration.md) · [FAQ](docs/faq.md) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/LeemonWorks/HiProx/discussions)
 
-HiProx is an open-source proxy manager for Windows x64. **A latency spike alone won’t switch your route.** By default, HiProx waits for three consecutive failed checks, then tests a backup before switching. Bring your own subscription or proxy configuration.
+HiProx is an open-source proxy manager for Windows x64. **The default stability-first mode stays on your route through latency spikes.** After three consecutive confirmed failures, HiProx retests the current route and verifies a backup if it still fails. After failover, it doesn’t switch back just because the old route recovers. Bring your own subscription or proxy configuration.
 
 ## What you can do
 
 | Task | How HiProx helps |
 | --- | --- |
 | Stay on a route | Choose automatic failover or switch manually. The provider may still rotate your exit IP. |
-| Compare routes | Check latency in parallel (ms). Run a separate download test (MB/s) on one route when needed. This uses data. |
+| Compare routes | Scan latency in parallel, or queue standard latency, full first response, and download tests for individual routes. Scheduled download tests are off by default; manual and automatic tests have separate download body budgets. |
+| Update subscriptions | Detect subscription names and adapt the User-Agent automatically, set custom headers, or choose a direct or proxied fetch. Suspicious updates can be held for manual review while the cached subscription stays in use. |
+| Manage DNS | Optional Smart DNS selects separate resolvers for domestic domains, the default group (such as foreign domains), and proxy hostnames. It is off by default and leaves Windows network adapter DNS settings alone. |
 | Route traffic | Choose system proxy or TUN, then apply custom rules or use global mode. |
 | Configure an app | Copy the local HTTP or SOCKS5 address. Both share one port, assigned automatically or fixed after a conflict check. |
 | Diagnose a connection | Inspect the route each connection took, check your exit IP and run UDP diagnostics. |
 
-## ⚡ HiProx Core · Unstable networks and long-lived connections
+## ⚡ HiProx Core 1.2.1
 
 HiProx Core builds on [Mihomo](https://github.com/MetaCubeX/mihomo). We focus on opening new connections when network conditions fluctuate while keeping existing streams running.
 
+- **1.2.1** · Verifies the direct, default, and proxy-hostname resolvers separately and fixes a race between closing an AnyTLS stream and reusing its session.
 - **Hysteria2** · Retries opening a QUIC stream once after an idle timeout, stateless reset or stream limit error. It never replays a write.
 - **AnyTLS** · Adjusts the acknowledgement timeout based on recent response times. If a reused session fails to open a stream and the request is still active, it tries one fresh session.
 - **Dual-stack networks** · Tunes IPv4 and IPv6 fallback timing and cancels redundant connection attempts once one succeeds.
@@ -40,7 +43,7 @@ HiProx Core builds on [Mihomo](https://github.com/MetaCubeX/mihomo). We focus on
 1. Quit any other client managing the system proxy or TUN. Run `HiProx-Setup.exe` and choose a writable folder. Internet access is required if WebView2 needs to be installed.
 2. Under **Subs**, add a trusted subscription or share link, or import a profile. Review the imported entries and select your main route.
 3. Under **Settings → Proxy**, copy the HTTP or SOCKS5 address for apps you want to configure individually. Enable the system proxy for apps that follow it.
-4. Use **Routes** to check latency and open a route’s details to test download speed separately. Use **Conns** to see where traffic went. When finished, use the tray option to exit and restore the proxy settings.
+4. Use **Routes** to check latency. Open a route’s details to run a separate download test and see up to 30 days of local on-demand and scheduled test history. Use **Conns** to see where traffic went. When finished, use the tray option to exit and restore the proxy settings.
 
 Legacy Windows installation and TUN still need testing on physical machines. See the [installation guide](docs/installation.md) for compatibility details.
 
@@ -54,7 +57,7 @@ These screenshots show the actual interface with example routes, port settings, 
 | --- | --- |
 | ![Routes](docs/images/lines.png) | ![Port settings](docs/images/port.png) |
 
-[About and licenses](docs/images/about.png) · [Runtime details](docs/images/runtime.png) · [Share images and copy](docs/promotion.md)
+[About and licenses](docs/images/about.png) · [Benchmark details](docs/images/benchmark.png) · [Test settings](docs/images/speed-settings.png) · [Route strategy](docs/images/strategy.png) · [Runtime details](docs/images/runtime.png) · [Share images and copy](docs/promotion.md)
 
 ## 🚀 What's next
 
@@ -92,7 +95,7 @@ I'll read every comment with an open mind and do my best to act on your feedback
 
 Copyright © 2026 LeemonWorks. HiProx’s own code is licensed under [GPL-3.0-only](LICENSE). When distributing a modified version, follow the GPL requirements for licensing, modification notices, and corresponding source. Third-party components retain their own licenses. See [third-party notices](THIRD_PARTY_NOTICES.md) and [trademarks](TRADEMARK.md).
 
-Powered by [HiProx Core 1.2.0](core/HIPROX.md), a fork of [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo) ([v1.19.33](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)). IP Geolocation by [DB-IP](https://db-ip.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Powered by [HiProx Core 1.2.1](core/HIPROX.md), a fork of [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo) ([v1.19.33](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)). IP Geolocation by [DB-IP](https://db-ip.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Support the author
 

@@ -1,7 +1,7 @@
 param([string]$ToolchainZip,[string]$Output=(Join-Path $PSScriptRoot "dist/mihomo.exe"),[switch]$Test)
 $ErrorActionPreference="Stop"
 $toolHash="B35D43E1DF1B351B404821565A699F2A37DF2534C224956B947FE1FC2DBD1D77"
-$version="HiProx-Core-1.2.0+Mihomo-1.19.33"
+$version="HiProx-Core-1.2.1+Mihomo-1.19.33"
 $Output=[IO.Path]::GetFullPath($Output,$PWD.Path)
 $cache=Join-Path ([IO.Path]::GetTempPath()) ("hiprox-build-"+[guid]::NewGuid().ToString("N"))
 $null=New-Item -ItemType Directory $cache

@@ -20,7 +20,20 @@ func dnsRouter() http.Handler {
 }
 
 func queryDNS(w http.ResponseWriter, r *http.Request) {
-	if resolver.DefaultResolver == nil {
+	selected := resolver.DefaultResolver
+	scope := r.URL.Query().Get("hiprox-resolver")
+	switch scope {
+	case "", "default":
+	case "direct":
+		selected = resolver.DirectHostResolver
+	case "node":
+		selected = resolver.ProxyServerHostResolver
+	default:
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, newError("unknown resolver"))
+		return
+	}
+	if selected == nil || resolver.DefaultResolver == nil {
 		render.Status(r, http.StatusInternalServerError)
 		render.JSON(w, r, newError("DNS section is disabled"))
 		return
@@ -41,7 +54,7 @@ func queryDNS(w http.ResponseWriter, r *http.Request) {
 
 	msg := dns.Msg{}
 	msg.SetQuestion(dns.Fqdn(name), qType)
-	resp, err := resolver.DefaultResolver.ExchangeContext(ctx, &msg)
+	resp, err := selected.ExchangeContext(ctx, &msg)
 	if err != nil {
 		render.Status(r, http.StatusInternalServerError)
 		render.JSON(w, r, newError(err.Error()))
@@ -68,6 +81,9 @@ func queryDNS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if scope != "" {
+		responseData["resolver"] = scope
+	}
 	if len(resp.Answer) > 0 {
 		responseData["Answer"] = lo.Map(resp.Answer, rr2Json)
 	}

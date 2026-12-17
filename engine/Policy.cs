@@ -6,13 +6,13 @@ public class Quality
     private const int SampleLimit = 20;
     private const int HistoryLimit = 40;
     private static readonly TimeSpan Freshness = TimeSpan.FromSeconds(90);
-    private readonly Queue<int> samples = new Queue<int>(HistoryLimit);
+    private readonly Queue<(int Ms, DateTime At)> samples = new(HistoryLimit);
+    private long firstCurrentSample = 1;
     private int failures;
     private int lastMs,previousMs,olderMs;
     private int manualMedian;
     private DateTime manualAt;
-    public int DisplayMs => manualMedian>0 ? manualMedian : olderMs<=0||previousMs<=0||lastMs<=0 ? lastMs :
-        Math.Max(Math.Min(lastMs,previousMs), Math.Min(Math.Max(lastMs,previousMs),olderMs));
+    public int DisplayMs => manualAt!=default ? manualMedian : RecentLatency;
     private DateTime lastAt;
 
     public void Add(int ms, DateTime now) => Add(ms, now, false);
@@ -21,10 +21,12 @@ public class Quality
     {
         SampleCount++;
         if(ms<=0)LastFailureSample=SampleCount;
-        manualMedian=0;
-        if(now-lastAt>Freshness)
+        manualAt=default;
+        if(now<lastAt||now-lastAt>Freshness)
         {
+            if(now<lastAt)firstCurrentSample=SampleCount;
             olderMs=previousMs=0;
+            failures=0;
             ConsecutiveSuccesses=ConfirmedFailures=0;
         }
         else{olderMs=previousMs;previousMs=lastMs;}
@@ -32,7 +34,7 @@ public class Quality
         ConfirmedFailures=ms<=0&&confirmed?Math.Min(10,ConfirmedFailures+1):0;
         if (samples.Count == HistoryLimit)
             samples.Dequeue();
-        samples.Enqueue(Math.Max(0, ms));
+        samples.Enqueue((Math.Max(0, ms), now));
 
         if (ms > 0)
             failures = 0;
@@ -54,7 +56,7 @@ public class Quality
             int sampleCount = Math.Min(samples.Count, SampleLimit);
             int skip = samples.Count - sampleCount;
 
-            foreach (int ms in samples)
+            foreach (var (ms, _) in samples)
             {
                 if (skip > 0)
                 {
@@ -83,11 +85,17 @@ public class Quality
         }
     }
 
-    public int[] History { get { return samples.ToArray(); } }
+    public int[] History => samples.Select(sample => sample.Ms).ToArray();
+    internal IEnumerable<int> Recent(DateTime now, TimeSpan window) =>
+        samples.Skip((int)Math.Clamp(firstCurrentSample - (SampleCount - samples.Count + 1), 0, samples.Count))
+            .TakeLast(SampleLimit).Where(sample => sample.At <= now && now - sample.At <= window)
+            .Select(sample => sample.Ms);
+    internal int RecentLatency => olderMs <= 0 || previousMs <= 0 || lastMs <= 0 ? lastMs :
+        Math.Max(Math.Min(lastMs, previousMs), Math.Min(Math.Max(lastMs, previousMs), olderMs));
     public int ConsecutiveSuccesses {get;private set;}
     internal void SetManualMedian(int ms,DateTime now){ manualMedian=ms;manualAt=now; }
-    public DateTime DisplayAt => manualMedian>0?manualAt:lastAt;
-    internal void ResetFailureStreak(){failures=ConfirmedFailures=ConsecutiveSuccesses=0;olderMs=previousMs=lastMs=manualMedian=0;lastAt=default;}
+    public DateTime DisplayAt => manualAt!=default?manualAt:lastAt;
+    internal void ResetFailureStreak(){failures=ConfirmedFailures=ConsecutiveSuccesses=0;olderMs=previousMs=lastMs=0;lastAt=manualAt=default;firstCurrentSample=SampleCount+1;}
     internal long SampleCount {get;private set;}
     internal long LastFailureSample {get;private set;}
     public int Failures { get { return failures; } }
@@ -110,6 +118,7 @@ public class Policy
     private DateTime nextOptimization;
     private Quality challenger;
     private long activeSample, challengerSample;
+    private DateTime lastImprovement;
     private int improvements;
 
     internal void Selected(DateTime now,int minutes=2)
@@ -122,16 +131,15 @@ public class Policy
     {
         challenger = null;
         activeSample = challengerSample = 0;
+        lastImprovement = default;
         improvements = 0;
     }
 
-    internal static bool Faster(Quality active, Quality candidate, DateTime now)
-        => active.Ready(now) && candidate.Ready(now)
-            && active.LastMs - candidate.LastMs >= Math.Max(20, active.LastMs * .20);
+    internal bool CanOptimize(DateTime now) => now >= nextOptimization;
 
     internal bool Improved(Quality active, Quality candidate, DateTime now)
     {
-        if (now < nextOptimization || candidate == null || !Faster(active, candidate, now))
+        if (!CanOptimize(now) || candidate == null)
         {
             ResetImprovement();
             return false;
@@ -142,11 +150,17 @@ public class Policy
             challenger = candidate;
         }
         if (improvements != 0 && (active.LastFailureSample > activeSample || candidate.LastFailureSample > challengerSample))
-            improvements = 0;
-        if (active.SampleCount != activeSample && candidate.SampleCount != challengerSample)
+        {
+            ResetImprovement();
+            challenger = candidate;
+        }
+        var observed = active.LastAt < candidate.LastAt ? active.LastAt : candidate.LastAt;
+        if (active.SampleCount != activeSample && candidate.SampleCount != challengerSample
+            && (lastImprovement == default || observed >= lastImprovement.AddSeconds(5)))
         {
             activeSample = active.SampleCount;
             challengerSample = candidate.SampleCount;
+            lastImprovement = observed;
             improvements++;
         }
         return improvements >= ImprovementSamples;

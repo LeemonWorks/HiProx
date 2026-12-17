@@ -1,5 +1,5 @@
 let vaultPending=null
-let vaultFrame=0
+let vaultRead=null,vaultIgnoredPreview,vaultIgnoredResult
 
 function vaultPage(){
  const state=d?.vault
@@ -8,7 +8,7 @@ function vaultPage(){
   <button type="button" class="outline" data-vault-action onclick="vaultSend('vaultSnapshot')">创建手动快照</button></div>
   <div class="vault-status" id="vaultStatus" role="status" aria-live="polite"></div>
   <button type="button" id="vaultCancel" class="outline" onclick="vaultCancelOperation()" hidden>取消进行中的操作</button>
-  <div id="vaultPreview">${vaultPreviewHtml(state?.preview)}</div>
+   <div id="vaultPreview">${vaultPreviewHtml(vaultVisiblePreview(state))}</div>
   <div class="vault-grid">
    <section class="panel vault-section"><h2>密码加密备份</h2>
     <p>使用独立、足够强的备份密码。丢失密码后，无法解密便携备份。</p>
@@ -23,11 +23,12 @@ function vaultPage(){
   </div>
   <div id="vaultEditor" hidden></div>
   <section class="panel vault-section"><h2>本机快照</h2>
-   <p>自动快照在配置应用前创建。确认恢复时会另存恢复前快照，即使自动快照已关闭。</p>
+    <p>自动快照在配置应用前创建。确认恢复时会另存恢复前快照，即使自动快照已关闭。</p>
+    <button type="button" id="vaultReadRetry" class="outline" onclick="vaultRetryRead()" hidden>重试读取</button>
    <div id="vaultSnapshots">${vaultSnapshotsHtml(state)}</div>
   </section>
   <section class="panel vault-section"><h2>保险库设置</h2>
-   <form id="vaultOptions" class="vault-options" autocomplete="off" onsubmit="event.preventDefault();vaultSaveOptions()">
+    <form id="vaultOptions" class="vault-options" data-settings="${state?vaultSettingsKey(state):''}" autocomplete="off" onsubmit="event.preventDefault();vaultSaveOptions()">
     <label><input id="vaultAutomatic" type="checkbox" ${state?.automatic?'checked':''}> 配置变更前创建自动快照</label>
     <label for="vaultKeep">最多保留快照数 <input id="vaultKeep" type="number" min="1" max="50" step="1" value="${state?.keep??10}" required></label>
     <label><input id="vaultWebDav" type="checkbox" ${state?.webDav?'checked':''}> 启用手动 WebDAV 同步</label>
@@ -46,9 +47,29 @@ function vaultDavHtml(state){
   </div>`:'<p>尚未启用。启用后仍需逐次确认上传或下载。</p>'
 }
 
+let snapshotTimer
+function waitForSnapshots(){
+ clearTimeout(snapshotTimer)
+ const list=$('vaultSnapshots')
+ list.vaultKey=null
+ list.innerHTML=vaultSnapshotsHtml(null)
+ snapshotTimer=setTimeout(()=>{
+  snapshotTimer=null
+  if(page==='vault'&&list===$('vaultSnapshots'))list.innerHTML=snapshotRetry('读取快照列表超时。')
+ },localReadTimeout)
+}
+function snapshotRetry(message){
+ return '<p role="status">'+esc(message)+'</p>'+btn('重试读取','retrySnapshots()','outline')
+}
+function retrySnapshots(){
+ if(page!=='vault'||snapshotTimer)return
+ waitForSnapshots()
+ window.chrome.webview.postMessage({op:'vaultRefresh',generation:d.generation})
+}
 function vaultSnapshotsHtml(state){
+ if(state?.warning)return snapshotRetry(state.warning)
  const snapshots=state?.snapshots||[]
- if(!snapshots.length)return '<p>暂无快照。</p>'
+  if(!snapshots.length)return state?'<p>暂无快照。</p>':'<p role="status">正在读取快照…</p>'
  const kinds={apply:'应用前自动快照',sources:'来源变更前',rules:'规则变更前',routing:'选路变更前',
   settings:'设置变更前',manual:'手动快照',restore:'恢复前快照'}
  return `<ul class="vault-snapshots">${snapshots.map(x=>`<li><div>
@@ -66,12 +87,24 @@ function vaultPreviewHtml(preview){
   ${preview.changes.length?`<div class="vault-diff"><table><thead><tr><th scope="col">项目</th><th scope="col">当前</th><th scope="col">待恢复</th></tr></thead>
    <tbody>${preview.changes.map(x=>`<tr><th scope="row">${esc(x.item)}</th><td>${esc(x.before)}</td><td>${esc(x.after)}</td></tr>`).join('')}</tbody></table></div>`:
    '<p>未发现配置差异。</p>'}
-  <p>${preview.empty?'此备份没有来源。恢复将停止当前内核及其代理。':'确认后将验证候选线路；切换时现有连接可能中断。'}</p>
-  <div class="vault-actions">
-   <button type="button" class="solid" data-vault-action data-token="${esc(preview.token)}" onclick="vaultSend('vaultRestore',{token:this.dataset.token})">${preview.source==='本机快照'?'确认回滚':'确认恢复'}</button>
-   <button type="button" class="outline" data-vault-action onclick="vaultSend('vaultDiscard')">放弃预览</button>
+   ${vaultRestoreImpact(preview)}
+   <div class="vault-actions">
+    <button type="button" class="outline" data-vault-action onclick="vaultSend('vaultDiscard')">放弃预览</button>
+    <button type="button" class="solid" data-vault-action data-token="${esc(preview.token)}" onclick="vaultConfirmRestore(this.dataset.token)">${preview.source==='本机快照'?'确认回滚':'确认恢复'}</button>
   </div>
  </section>`
+}
+function vaultRestoreImpact(preview){
+ return `<p class="vault-impact">恢复会覆盖当前订阅及缓存、规则、收藏和应用偏好；应用前会创建恢复前快照。</p>
+ <p class="vault-impact">${preview.empty?'此备份没有线路来源。恢复将停止内核并解除 HiProx 的流量接管。':'验证通过后才会替换当前配置。切换时现有连接可能中断，出口 IP 也可能改变。'}</p>`
+}
+function vaultConfirmRestore(token){
+ const preview=vaultVisiblePreview(d.vault)
+ if(d.busy||vaultPending||!preview||preview.token!==token)return
+ const label=preview.source==='本机快照'?'确认回滚':'确认恢复'
+ confirmPanel(label,vaultRestoreImpact(preview),label,ok=>{
+  if(ok&&vaultVisiblePreview(d.vault)?.token===token)vaultSend('vaultRestore',{token})
+ })
 }
 
 function vaultOpen(op){
@@ -154,12 +187,45 @@ function vaultSaveOptions(){
 }
 
 function vaultSend(op,args={}){
- if(!d?.vault||d.busy||vaultPending)return
+ if(!d?.vault||d.busy||vaultPending||d.vault.running)return
+ if(op==='vaultPreviewSnapshot'&&page!=='vault')return
  const bytes=crypto.getRandomValues(new Uint8Array(16))
  const request=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('')
  vaultPending={request,started:Date.now(),cancelling:false}
+ if(op==='vaultPreviewSnapshot'){
+  clearTimeout(vaultRead?.timer)
+  if(d.vault.preview)vaultIgnoredPreview=d.vault.preview.token
+  const read=vaultRead={request,snapshot:args.snapshot,generation:d.generation}
+  read.timer=setTimeout(()=>{
+   if(vaultRead!==read||page!=='vault'||d.generation!==read.generation)return
+   read.timedOut=true
+   vaultRefresh()
+  },localReadTimeout)
+ }else if(vaultRead){
+  clearTimeout(vaultRead.timer)
+  vaultRead=null
+ }
  send(op,{...args,request})
  vaultRefresh()
+}
+
+function vaultRetryRead(){
+ if(page==='vault'&&vaultRead?.timedOut&&!vaultRead.abandoned&&vaultRead.generation===d.generation)
+  vaultSend('vaultPreviewSnapshot',{snapshot:vaultRead.snapshot})
+}
+
+function leaveVault(){
+ clearTimeout(snapshotTimer)
+ snapshotTimer=null
+ if(!vaultRead)return
+ clearTimeout(vaultRead.timer)
+ vaultRead.abandoned=true
+}
+
+const vaultSettingsKey=state=>`${state.keep}/${state.automatic}/${state.webDav}`
+function vaultVisiblePreview(state){
+ if((vaultRead&&!vaultRead.finished)||state?.preview?.token===vaultIgnoredPreview)return null
+ return state?.preview
 }
 
 function vaultCancelOperation(){
@@ -172,9 +238,23 @@ function vaultCancelOperation(){
 
 function vaultRefresh(){
  const state=d?.vault
- if(!state)return
- if(vaultPending&&(state.result?.request===vaultPending.request||
-    (!d.busy&&!state.running&&Date.now()-vaultPending.started>3500)))vaultPending=null
+ if(!state){
+  if(page==='vault'&&!snapshotTimer)waitForSnapshots()
+  return
+ }
+ clearTimeout(snapshotTimer)
+ snapshotTimer=null
+ if(vaultRead&&!vaultRead.finished&&state.result?.request===vaultRead.request){
+  clearTimeout(vaultRead.timer)
+  if(vaultRead.timedOut||vaultRead.abandoned||vaultRead.generation!==d.generation){
+   vaultRead.finished=true
+   vaultIgnoredResult=vaultRead.request
+   vaultIgnoredPreview=state.preview?.token
+  }else vaultRead=null
+ }
+ if(vaultPending&&(state.result?.request===vaultPending.request||(!d.busy&&!state.running&&
+    (vaultRead?.request===vaultPending.request?vaultRead.timedOut||vaultRead.abandoned:Date.now()-vaultPending.started>3500))))vaultPending=null
+ if(page!=='vault')return
  const root=$('vault')
  if(!root)return
  const update=(id,key,html)=>{
@@ -183,30 +263,33 @@ function vaultRefresh(){
   el.vaultKey=key
   el.innerHTML=html()
  }
- update('vaultPreview',state.preview?.token,()=>vaultPreviewHtml(state.preview))
- update('vaultSnapshots',JSON.stringify(state.snapshots),()=>vaultSnapshotsHtml(state))
+ const preview=vaultVisiblePreview(state)
+ update('vaultPreview',preview?.token,()=>vaultPreviewHtml(preview))
+ update('vaultSnapshots',state.warning||JSON.stringify(state.snapshots),()=>vaultSnapshotsHtml(state))
  update('vaultDav',state.webDav,()=>vaultDavHtml(state))
  const options=$('vaultOptions')
- const settingsKey=`${state.keep}/${state.automatic}/${state.webDav}`
- if(options.vaultKey!==settingsKey){
-  options.vaultKey=settingsKey
+ const settingsKey=vaultSettingsKey(state)
+ if(options.dataset.settings!==settingsKey){
+  options.dataset.settings=settingsKey
   $('vaultKeep').value=state.keep
   $('vaultAutomatic').checked=state.automatic
   $('vaultWebDav').checked=state.webDav
  }
  const status=$('vaultStatus')
- const message=vaultPending?(vaultPending.cancelling?'正在取消，等待当前步骤结束…':'正在处理保险库操作…'):
-  [state.result?.message,state.warning].filter(Boolean).join(' · ')
- if(status.textContent!==message)status.textContent=message
- status.dataset.status=vaultPending?'pending':state.result?.status||''
+ const timedOut=vaultRead?.timedOut&&!vaultRead.abandoned
+ const message=timedOut?'读取本机快照预览超时。':
+  vaultPending?(vaultPending.cancelling?'正在取消，等待当前步骤结束…':'正在处理保险库操作…'):
+  [state.result?.request!==vaultIgnoredResult?state.result?.message:'',state.warning].filter(Boolean).join(' · ')
+ if(status.vaultMessage!==message){
+  status.vaultMessage=message
+  status.textContent=message
+ }
+ status.dataset.status=timedOut?'error':vaultPending?'pending':state.result?.request!==vaultIgnoredResult?state.result?.status||'':''
+ const retry=$('vaultReadRetry')
+ retry.hidden=!timedOut
+ retry.disabled=!!(d.busy||state.running||vaultPending)
  const cancel=$('vaultCancel')
  cancel.hidden=!state.canCancel||state.running!==vaultPending?.request
  cancel.disabled=!!vaultPending?.cancelling
- root.querySelectorAll('[data-vault-action]').forEach(button=>{button.disabled=!!(d.busy||vaultPending)})
+ root.querySelectorAll('[data-vault-action]').forEach(button=>{button.disabled=!!(d.busy||state.running||vaultPending)})
 }
-
-window.chrome?.webview?.addEventListener('message',event=>{
- if(event.data?.kind==='conceal')vaultClearFields()
- if(!event.data?.vault||vaultFrame)return
- vaultFrame=requestAnimationFrame(()=>{vaultFrame=0;vaultRefresh()})
-})

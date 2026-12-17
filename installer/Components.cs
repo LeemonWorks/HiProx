@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32;
 
@@ -49,9 +50,10 @@ static partial class Setup {
   using var r=new StreamReader(Resource("legacy"));
   return r.ReadToEnd().Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
  }
- static void StageLegacy(string folder,string package){
-  using var zip=ZipFile.OpenRead(package);
-  foreach(var line in LegacyFiles()){
+  static void StageLegacy(string folder,string package,CancellationToken token=default){
+   using var zip=ZipFile.OpenRead(package);
+   foreach(var line in LegacyFiles()){
+    token.ThrowIfCancellationRequested();
    string name=line.Substring(65),dest=Path.Combine(folder,name);
    Directory.CreateDirectory(Path.GetDirectoryName(dest));
    if(name=="mihomo.exe"||name=="Country.mmdb"){

@@ -17,7 +17,10 @@ function appearance(){
 }
 function trafficWidget(){
  const max=Math.max(1,...rates.flat())
- return `<section class="panel between traffic"><div><h2>实时流量</h2><p>↓ ${esc(d.down)}　 ↑ ${esc(d.up)}</p><small>最近 ${rates.length} 次采样 · ${d.count??0} 个连接</small></div><svg width="54%" style="height:78px;max-height:none" height="78" viewBox="0 0 360 78" preserveAspectRatio="none">${['var(--accent)','#9984ef'].map((c,i)=>`<polyline points="${rates.map((a,k)=>`${360-(rates.length-k-1)*6},${73-68*a[i]/max}`).join(' ')}" fill="none" stroke="${c}" stroke-width="2"/>`).join('')}</svg></section>`
+ return `<section class="panel between traffic"><div><h2>实时流量</h2><p>${liveTraffic()}</p><small>最近 ${rates.length} 次采样 · ${d.dead?'—':d.count??'—'} 个连接</small></div><svg width="54%" style="height:78px;max-height:none" height="78" viewBox="0 0 360 78" preserveAspectRatio="none">${['var(--accent)','#9984ef'].map((c,i)=>`<polyline points="${rates.map((a,k)=>`${360-(rates.length-k-1)*6},${73-68*a[i]/max}`).join(' ')}" fill="none" stroke="${c}" stroke-width="2"/>`).join('')}</svg></section>`
+}
+function liveTraffic(){
+ return `<span class="route-traffic">全局实时流量 <bdi>↓ ${esc(d.dead?'—':d.down||'—')}</bdi> <bdi>↑ ${esc(d.dead?'—':d.up||'—')}</bdi></span>`
 }
 function composeHome(hero,route){
  const parts={traffic:trafficWidget,sites:websites,mode:modeBar,health:summary,route:()=>route,
@@ -31,17 +34,29 @@ function extraTabs(){
  return `<div class="row extras">${jump('diagnostics','诊断')}${jump('events','时间线')}${jump('tools','工具箱')}${btn('隐私与请求','privacyInfo()','link')}</div>`
 }
 function eventsPage(){return extraTabs()+`<section class="panel"><div class="between"><h2>网络事件</h2><input placeholder="筛选事件" id="eventQ" oninput="refreshEvents()"></div><div id="timeline">${eventRows('')}</div></section>`}
-function eventRows(q){return [...(d.log||[]),...(d.health.history||[]).map(a=>`${a.time}  ${a.host} ${a.kind} ${a.previous||''} → ${a.ip}`)].filter(s=>s.toLowerCase().includes(q.toLowerCase())).map(l=>`<p class="event">${esc(l)}</p>`).join('')||'暂无匹配事件'}
+function eventRows(q){
+ const query=q.trim().toLowerCase()
+ return [...(d.log||[]),...(d.health?.history||[]).map(a=>`${a.time}  ${a.host} ${a.kind} ${a.previous||''} → ${a.ip}`)]
+  .filter(s=>s.toLowerCase().includes(query)).map(l=>`<p class="log">${esc(l)}</p>`).join('')||
+  `<p class="note" role="status">${query?'暂无匹配事件':'本次启动尚无记录'}</p>`
+}
 function refreshEvents(){if($('eventQ'))$('timeline').innerHTML=eventRows($('eventQ').value)}
-function toolsPage(){return extraTabs()+`<section class="panel"><h2>网络工具箱</h2><p>系统 DNS 和 IPv4 / IPv6 证书检查通过系统网络直连目标 443 端口，可能暴露真实出口。HTTP 单独通过当前代理检测。只检查自己信任的域名。</p><div class="row"><input id="toolHost" value="example.org">${btn('开始检测',`send('toolCheck',{host:$('toolHost').value})`,'solid')}${btn('导出报告',`send('exportReport')`)}</div><pre>${esc(d.toolsResult||'尚未检测')}</pre>${jump('diagnostics','WebRTC、出口与 DNS 诊断')}</section>`}
-function privacyInfo(){panel('隐私与网络请求',`<p>本地保存订阅、配置快照和统计。活动连接详情仅驻留内存。导出诊断报告可能包含目标域名和解析地址。</p><h3>自动请求</h3><p>内核通过节点访问 ${esc(d.strategy?.TestUrl||'www.gstatic.com')} 与 cp.cloudflare.com 测试延迟。订阅更新访问各自的完整地址。可调整检测周期或关闭订阅更新。</p><p>已选网站只请求首页响应头。服务出口监测访问 claude.ai、api.anthropic.com 和可选 Cloudflare 参照。可在设置中关闭。</p><h3>手动请求</h3><p>诊断可能访问 Google、Gemini、ChatGPT、Claude 状态页、ipify、Google 和 Cloudflare STUN。工具箱可直接请求指定主机。WebDAV 仅按操作访问配置的地址。主线路出口查询通过该线路访问 www.cloudflare.com，默认仅手动。TUN DNS 使用策略中的解析器。</p>${btn('网站检测','siteSettings()')}${btn('出口检测','configureHealth()')}`)}
+function toolsPage(){return extraTabs()+`<section class="panel"><h2>网络工具箱</h2><p>Ctrl + Shift + D 智能 DNS　·　L 线路　·　N 诊断</p>${btn('智能 DNS','resolverPanel()','outline')}<p>系统 DNS 和 IPv4 / IPv6 证书检查通过系统网络直连目标 443 端口，可能暴露真实出口。HTTP 单独通过当前代理检测。只检查自己信任的域名。</p><div class="row"><input id="toolHost" value="example.org">${btn('开始检测',`send('toolCheck',{host:$('toolHost').value})`,'solid')}${btn('导出报告',`send('exportReport')`)}</div><pre>${esc(d.toolsResult||'尚未检测')}</pre>${jump('diagnostics','WebRTC、出口与 DNS 诊断')}</section>`}
+function privacyInfo(){
+ panel('隐私与网络请求',`<p>本地保存订阅、配置快照和统计。活动连接详情仅驻留内存。导出诊断报告可能包含目标域名和解析地址。</p>
+ <details><summary>自动请求</summary><p>内核通过节点访问默认或自定义测速地址。订阅更新访问各自的完整地址。可调整检测周期或关闭订阅更新。</p><p>已选网站只请求首页响应头。服务出口监测访问 claude.ai、api.anthropic.com 和可选 Cloudflare 参照。可在设置中关闭。</p></details>
+ <details><summary>手动请求</summary><p>诊断可能访问 Google、Gemini、ChatGPT、Claude 状态页、ipify、Google 和 Cloudflare STUN。工具箱可直接请求指定主机。WebDAV 仅按操作访问配置的地址。主线路出口查询通过该线路访问 www.cloudflare.com，默认仅手动。TUN DNS 使用策略中的解析器。</p></details>`,'privacy',
+ btn('网站检测','siteSettings()')+btn('出口检测','configureHealth()'))
+}
 function palette(){
  panel('搜索功能或线路',`<input id="cmdQ" placeholder="输入页面或节点名称" oninput="showCommands()"><div id="commands"></div>`)
  showCommands();$('cmdQ').focus()
 }
 function showCommands(){
  const q=$('cmdQ').value.trim().toLowerCase()
- $('commands').innerHTML=[...menu,['vault','备份与恢复'],['tools','工具箱'],['events','时间线']].filter(([k,t])=>(k+t).includes(q)).map(([p,t])=>jump(p,t)).join('')+lines.filter(x=>!x.excluded&&x.name.toLowerCase().includes(q)).slice(0,12).map(x=>btn(short(x),`details('${x.id}')`,'outline block')).join('')
+ const pages=[...menu,['vault','备份与恢复'],['tools','工具箱'],['events','时间线']].filter(([k,t])=>(k+t).includes(q)).map(([p,t])=>jump(p,t)).join('')
+ const matches=lines.filter(x=>!x.excluded&&x.name.toLowerCase().includes(q)).slice(0,12).map(x=>btn(short(x),`details('${x.id}')`,'outline block')).join('')
+ $('commands').innerHTML=pages+matches||'<p role="status">没有匹配的页面或线路。</p>'
 }
 document.addEventListener('keydown',e=>{if(d&&!activeDialog&&e.ctrlKey&&e.key.toLowerCase()===(d.ui?.Shortcut||'k')){e.preventDefault();palette()}})
 function dropdown(id,label,items,value){return `<label>${label}<select id="${id}">${Object.entries(items).map(([k,v])=>`<option value="${k}" ${k===value?'selected':''}>${v}</option>`).join('')}</select></label>`}
@@ -67,14 +82,18 @@ function saveLook(){
  saveUi(p)
 }
 function schedules(){
-  const fields=['Fast','Good','Slow','Quota','Days','History']
- const values={...d.ui,...latencyThresholds()}
- panel('检测与提醒',`<div class="deskForm">${fields.map((k,i)=>`<label>${['绿档上限 ms','蓝档上限 ms','橙档上限 ms','余量预警 %','到期预警天数','每站出口历史条数'][i]}<input type="number" id="${k}" value="${esc(values[k])}"></label>`).join('')}</div>
-  <p>默认上限：绿档 150 ms、蓝档 250 ms、橙档 400 ms；绿档内最多 80 ms 为深绿，超过橙档上限为红色。</p>
+  const fields=d.speed?.latencyColors?['Quota','Days','History']:['Fast','Good','Slow','Quota','Days','History']
+  const labels={Fast:'绿档上限 ms',Good:'蓝档上限 ms',Slow:'橙档上限 ms',Quota:'余量预警 %',Days:'到期预警天数',History:'每站出口历史条数'}
+  const values={...d.ui,...latencyThresholds()}
+  panel('检测与提醒',`<div class="deskForm">${fields.map(k=>`<label>${labels[k]}<input type="number" id="${k}" value="${esc(values[k])}"></label>`).join('')}</div>
+   ${d.speed?.latencyColors?'<p>节点延迟与下载颜色在设置 → 测速中配置。</p>':'<p>默认上限：绿档 150 ms、蓝档 250 ms、橙档 400 ms；绿档内最多 80 ms 为深绿，超过橙档上限为红色。</p>'}
  <h3>远程更新周期 · 小时，0 为手动</h3>${d.sources.map((s,i)=>s.remote?`<label>${esc(s.remark||s.name)}<input type="number" id="hours${i}" value="${s.hours}"></label>`:'').join('')}
  <p>仅在订阅自动更新开启时生效。按网卡和网关识别网络，相同网关可能重合。</p>${dropdown('sceneMode',esc(d.networkLabel),{standard:'默认',metered:'网站至少间隔约一分钟',pause:'暂停自动网站检测'},d.sceneMode)}
- ${btn('保存',`saveSchedules()`,'solid block')}`)
+  ${btn('保存',`saveSchedules(${!d.speed?.latencyColors})`,'solid block')}`)
 }
-function saveSchedules(){saveUi(Object.fromEntries(['Fast','Good','Slow','Quota','Days','History'].map(k=>[k,+$(k).value])),{hours:d.sources.map((s,i)=>s.remote?+$('hours'+i).value:0),scene:$('sceneMode').value})}
+function saveSchedules(legacyColors=true){
+ const fields=['Quota','Days','History',...(legacyColors?['Fast','Good','Slow']:[])]
+ saveUi(Object.fromEntries(fields.map(k=>[k,+$(k).value])),{hours:d.sources.map((s,i)=>s.remote?+$('hours'+i).value:0),scene:$('sceneMode').value})
+}
 
 

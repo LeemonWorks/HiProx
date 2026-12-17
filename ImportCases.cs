@@ -11,6 +11,168 @@ static class ImportCases
         Outbounds();
         Rejections();
         Limits();
+        SubscriptionCompatibility();
+        SubscriptionIdentity();
+        SubscriptionDownloads().GetAwaiter().GetResult();
+    }
+
+    static void SubscriptionCompatibility()
+    {
+        var hy = Read("""
+            proxies:
+              - {type: hysteria2, server: hy.example, port: 443, password: test, udp: true, mport: 1000-2000, ports: 1000-2000, fingerprint: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+              - {type: hysteria2, server: hy.example, port: 443, password: test, udp: true}
+              - {type: hy2, server: hy.example, port: 443, password: test, mport: 3000-4000}
+            """, 3);
+        Equal(hy[0], "ports", "1000-2000");
+        Equal(hy[0], "fingerprint", new string('a',64));
+        Equal(hy[2], "ports", "3000-4000");
+        Check(!hy[1].ContainsKey("ports") && !hy[0].ContainsKey("mport"), "Hysteria2 端口别名");
+        var rejected = new List<string>();
+        Check(ImportCodec.Parse("""
+            proxies:
+              - {type: hysteria2, server: hy.example, port: 443, password: test, udp: false}
+              - {type: hysteria2, server: hy.example, port: 443, password: test, ports: 1000-2000, mport: 3000-4000}
+              - {type: hysteria2, server: hy.example, port: 443, password: test, mport: 0-65536}
+            """, rejected).Count == 0 && rejected.Count == 3, "Hysteria2 冲突或非法选项");
+        var nodes = Read($$"""
+            profile-title: Example Provider
+            proxies:
+              - {name: 多宝, type: vless, server: vl.example, port: 443, uuid: {{Id}}, alterId: 0, cipher: auto, encryption: none}
+            """, 1);
+        Check(!nodes[0].ContainsKey("alterId") && !nodes[0].ContainsKey("cipher") && !nodes[0].ContainsKey("encryption"),
+            "VLESS 导出器的默认字段不写入内核配置");
+        Read($"vless://{Id}@vl.example:443?alterId=0&cipher=auto&encryption=none&global-padding=false", 1);
+        var errors = new List<string>();
+        nodes = ImportCodec.Parse($"""
+            vless://{Id}@vl.example:443?alterId=1
+            vless://{Id}@vl.example:443?cipher=aes-128-gcm
+            vless://{Id}@vl.example:443?aid=0&alterId=0
+            vless://{Id}@vl.example:443?alterId=0&detour=unsafe
+            vless://{Id}@vl.example:443?authenticated-length=true
+            """, errors);
+        Check(nodes.Count == 0 && errors.Count == 5, "VLESS 非默认字段、重复字段及链式依赖仍然拒绝");
+    }
+
+    static void SubscriptionIdentity()
+    {
+        var previous = new Source("旧名", "https://provider.example/list", """
+            proxies:
+              - {type: vless, name: 旧节点, server: VL.EXAMPLE, port: 443, uuid: 00000000-0000-4000-8000-000000000001, tls: true, network: ws, ws-opts: {path: /ws, headers: {Host: cdn.example, X-Test: sample}}}
+              - {type: socks5, name: 备用, server: p.example, port: 1080}
+            """, default);
+        var fresh = previous with { Name = "新名", Body = """
+            proxies:
+              - {type: vless, name: 新节点, server: vl.example, port: 443, uuid: 00000000-0000-4000-8000-000000000001, tls: true, network: ws, ws-opts: {headers: {x-test: sample, host: cdn.example}, path: /ws}}
+              - {type: vless, name: 副本, server: vl.example, port: 443, uuid: 00000000-0000-4000-8000-000000000001, tls: true, network: ws, ws-opts: {headers: {x-test: sample, host: cdn.example}, path: /ws}}
+            """ };
+        var oldPref = new Pref { Sources = { previous } };
+        var old = Line.Build(oldPref);
+        var next = new Pref { Sources = { fresh }, Favorites = { "节点/旧名/旧节点" } };
+        var lines = Line.Build(next);
+        Check(old[0].Signature == lines[0].Signature && old[0].LegacySignature != lines[0].LegacySignature,
+            "嵌套映射与头字段顺序、大小写不影响连接签名");
+        var record = new StabilityRecord { LastSeen = DateTime.UtcNow };
+        var journal = new Dictionary<string, StabilityRecord> { [old[0].LegacySignature] = record };
+        NodeIdentity.InheritJournal(journal, old.Concat(lines));
+        Check(ReferenceEquals(journal[lines[0].Signature], record), "迁移旧线路历史");
+        oldPref.Last = old[0].LegacySignature;
+        Check(Line.Build(oldPref)[0].Signature == oldPref.Last, "迁移旧线路选择");
+        var stats = SubscriptionIntegrity.Compare(old, lines, 1);
+        Check(stats is { Before: 2, Accepted: 2, Duplicates: 1, Removed: 1, Rejected: 1, Protected: true },
+            "重复节点不会掩盖异常突降");
+        Check(SubscriptionIntegrity.Compare(old, Array.Empty<Line>(), 0).Protected &&
+              !SubscriptionIntegrity.Compare(Array.Empty<Line>(), lines, 0).Protected, "清空缓存应受保护；首次导入无历史基线");
+        SubscriptionIntegrity.InheritLabels(next, old, lines.Take(1));
+        Check(next.Favorites.Single() == "节点/新名/新节点", "收藏继承到唯一的改名线路");
+        var changed = fresh with { Body = fresh.Body.Replace("path: /ws", "path: /different") };
+        Check(Line.Build(new() { Sources = { changed } })[0].Signature != old[0].Signature,
+            "传输值变化不会被视为重复");
+    }
+
+    sealed class SubscriptionHandler(Func<HttpRequestMessage, HttpResponseMessage> reply) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(reply(request));
+    }
+
+    static async Task SubscriptionDownloads()
+    {
+        var original = new Source("", "https://provider.example/list?token=secret-marker", "", default) { Remark = "手工备注" };
+        var origin = new Uri(original.Url);
+        Check(SubscriptionNames.Resolve(origin, "base64:" + B64("测试供应商"), "file.yaml", "", "", "").Name == "测试供应商",
+            "优先使用 Base64 标题");
+        Check(SubscriptionNames.Resolve(origin, original.Url, "name.yaml", "", "", "metadata").Name == "name",
+            "拒绝 URL 标题并回退到文件名");
+        Check(SubscriptionNames.Resolve(origin, "secret-marker", "", "", "", "Metadata").Name == "Metadata" &&
+              SubscriptionNames.Resolve(origin, "", "", "", "", "").Name == origin.Host, "标题不回显订阅密钥");
+        Check(SubscriptionNames.Resolve(origin, "", "", "", "", "cdn-marker",
+            new Uri("https://cdn.example/file?k=cdn-marker")).Name == origin.Host, "标题不回显跳转地址中的密钥");
+
+        var attempts = new List<(int Port, string Agent)>();
+        var fetched = await SubscriptionDownload.Fetch(original, 7890, handlerFactory: port => new SubscriptionHandler(request =>
+        {
+            string agent = request.Headers.GetValues("User-Agent").Single();
+            attempts.Add((port, agent));
+            if (port == 0) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(agent == "mihomo"
+                    ? "profile-title: Metadata\nproxies: [{type: http, server: node.example, port: 8080}]"
+                    : "<html>请使用其他客户端</html>")
+            };
+        }));
+        Check(attempts.SequenceEqual(new[] { (0, "clash-verge/2.5.10"), (0, "clash-verge/2.5.10"),
+            (7890, "clash-verge/2.5.10"), (7890, "mihomo") }) &&
+            fetched is { Name: "Metadata", Remark: "手工备注", DetectedAgent: "mihomo" },
+            "重试、直连回退、自动 UA 和备注继承");
+        int sticky = 0;
+        await SubscriptionDownload.Fetch(fetched, 0, handlerFactory: _ => new SubscriptionHandler(request =>
+        {
+            sticky++;
+            Check(request.Headers.GetValues("User-Agent").Single() == "mihomo", "优先使用该订阅已成功的 UA");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(fetched.Body) };
+        }));
+        Check(sticky == 1, "已有 UA 不重复探测");
+
+        var settings = new SubscriptionRequest
+        {
+            Mode = "direct", UserAgent = "custom", Headers = new() { ["X-Test"] = "custom", ["Authorization"] = "Bearer demo" }
+        };
+        int hops = 0;
+        HttpMessageHandler Redirect(int port) => new SubscriptionHandler(request =>
+        {
+            Check(port == 0, "仅直连模式不走本地代理");
+            hops++;
+            if (hops == 1)
+            {
+                Check(request.Headers.Contains("Authorization") && request.Headers.Contains("X-Test") &&
+                    request.Headers.GetValues("User-Agent").Single() == "custom", "初始请求使用自定义请求头");
+                return new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new("https://cdn.example/file") } };
+            }
+            Check(!request.Headers.Contains("Authorization") && !request.Headers.Contains("X-Test") &&
+                request.Headers.GetValues("User-Agent").Single() != "custom" && request.RequestUri.Query == "",
+                "跨源不转发自定义请求头、UA 或原始查询参数");
+            if (hops == 2)
+                return new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new("https://provider.example/new") } };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("http://node.example:8080") };
+        });
+        try
+        {
+            await SubscriptionDownload.Fetch(original with { Request = settings }, 7890, handlerFactory: Redirect);
+            Check(false, "默认阻止跨源跳转");
+        }
+        catch (InvalidDataException e) { Check(hops == 1 && e.Message.Contains("跨源"), "跨源默认阻止"); }
+        hops = 0;
+        await SubscriptionDownload.Fetch(original with { Request = settings with { CrossOrigin = true } }, 7890, handlerFactory: Redirect);
+        Check(hops == 3, "跳回原始域也不恢复凭据");
+
+        try
+        {
+            (settings with { Headers = new() { ["X-Test"] = "value\r\nInjected: 1" } }).Validate();
+            Check(false, "带换行的请求头应被拒绝");
+        }
+        catch (InvalidDataException) { }
     }
 
     static void Clash()

@@ -2,7 +2,9 @@
  const modes={
   manual:['固定使用','故障时手动换线','保留已选主线。没有已选线路时可自动初选。'],
   stable:['稳定优先','默认 · 仅故障切换','连续失败达到阈值后复测备用，通过才切换。原主线恢复后不自动切回。'],
-  performance:['智能优选','持续改善才切换','依据历史评分选线，候选持续改善并通过复测才切换；保护期内仅故障切换。']
+   performance:['综合优选','按综合质量','综合分持续领先至少 8 分且复核通过才切换。故障恢复不自动回切。'],
+   speed:['速度优先','按实测下载','有效下载速度持续领先至少 25% 且快 0.1 MB/s 以上，复核通过才切换。不自动开启下载测速，故障恢复不回切。'],
+   latency:['延迟优先','按代理延迟','后台延迟持续降低至少 20% 且快 20 ms 以上，复核通过才切换。故障恢复不自动回切。']
  }
  const failureField=['FailoverFailures','触发故障切换的连续失败次数',1,10,3]
  const fields=[
@@ -28,12 +30,14 @@
  const field=key=>$('strategy-'+key)
  let request=0,current=null
 
- window.policyLabel=()=>{
+  window.strategyModeLabel=mode=>(Object.hasOwn(modes,mode)?modes[mode]:modes.stable)[0]
+  window.policyLabel=()=>{
   const failures=d.strategy?.FailoverFailures??3
   if(d.pinned)return '主线已固定 · 故障时需手动换线'
   switch(d.strategy?.Mode){
    case 'manual':return '固定使用 · 故障时需手动换线'
-   case 'performance':return `智能优选 · 持续改善后换线 · 保护期内仅故障切换`
+    case 'performance':case 'speed':case 'latency':
+     return `${strategyModeLabel(d.strategy.Mode)} · 持续改善后换线 · 保护期内仅故障切换`
    default:return `稳定优先 · 连续 ${failures} 次失败才验证备用 · 不自动切回`
   }
  }
@@ -42,7 +46,8 @@
  window.refreshStrategy=()=>{
   if(activeDialog!=='strategy')return
   const routeIds=[d.active,d.preferred,d.secondary,...(d.backups||[])]
-   const key=JSON.stringify([routeIds.map(id=>[id,node(id)?.name]),d.pinned,d.paused,d.dead,d.changing,node(d.active)?.fail,node(d.active)?.confirmed,d.strategy])
+   const active=node(d.active)
+   const key=JSON.stringify([routeIds.map(id=>[id,node(id)?.name]),d.pinned,d.paused,d.dead,d.changing,d.missing1,d.missing2,active?.fail,active?.confirmed,active?.testing,d.strategy])
   if(key!==lastStatus){lastStatus=key;showStatus()}
  }
  function showStatus(reply){
@@ -50,16 +55,18 @@
   const active=d.dead?null:node(d.active)
   const savedMode=Object.hasOwn(modes,d.strategy?.Mode)?d.strategy.Mode:'stable'
   const mode=field('form').elements.Mode.value
-  const fixed=mode==='manual'||!!d.pinned
-  const failures=fixed?(active?.fail??0):(active?.confirmed??0)
+   const fixed=savedMode==='manual'||!!d.pinned
+   const failures=fixed?active?.fail:active?.confirmed
   const threshold=field('FailoverFailures')
   threshold.disabled=mode==='manual'
   field('minus').disabled=threshold.disabled||+threshold.value<=1
   field('plus').disabled=threshold.disabled||+threshold.value>=10
-  const limit=threshold.validity.valid&&threshold.value?Number(threshold.value):d.strategy?.FailoverFailures??3
+   const limit=d.strategy?.FailoverFailures??3
    const network=online==null?'':online?' · 本机网络可用':' · 本机断网，探测与计数暂停'
   const downloadChanged=Number(field('DownloadMinutes').value)!==(d.strategy?.DownloadMinutes??0)
-  field('status').textContent=`生效中 · ${modes[savedMode][0]}${mode!==savedMode||limit!==(d.strategy?.FailoverFailures??3)||downloadChanged?' · 修改待保存':''}${d.changing?' · 正在验证或切换':''}${network}`
+   field('status').textContent=`生效中 · ${modes[savedMode][0]}${mode!==savedMode||Number(threshold.value)!==limit||downloadChanged?' · 修改待保存':''}${network}`
+   field('probe').textContent=d.changing?'正在验证或切换':active?.testing?'主线路正在探测':!active?'等待主线探测':''
+   field('policy').textContent=policyLabel()
   field('paused').hidden=d.paused!==true
   const routeName=id=>node(id)?.name||'线路信息暂不可用'
   function route(label,name,tag){
@@ -74,11 +81,11 @@
    return `<li><span title="${name}">${name}</span></li>`
   }).join('')
   field('noBackups').hidden=!!backups.length
-  field('failureCount').textContent=!active?'等待主线探测':fixed?`连续失败 ${failures} 次 · 手动换线`:`多目标连续失败 ${failures} / ${limit} 次`
+   field('failureCount').textContent=!Number.isFinite(failures)?'暂无主线失败计数':fixed?`连续失败 ${failures} 次 · 手动换线`:`多目标连续失败 ${failures} / ${limit} 次`
   const progress=field('progress')
-  progress.hidden=!active||fixed
+   progress.hidden=!Number.isFinite(failures)||fixed
   progress.max=limit
-  progress.value=Math.min(failures,limit)
+   progress.value=Number.isFinite(failures)?Math.min(failures,limit):0
   progress.setAttribute('aria-valuetext',field('failureCount').textContent)
  }
 
@@ -174,7 +181,9 @@
       <button type="button" class="link" id="strategy-refresh">刷新状态</button>
      </div>
      <div aria-live="polite">
-      <p id="strategy-status"></p>
+       <p id="strategy-status"></p>
+       <p id="strategy-policy"></p>
+       <p id="strategy-probe"></p>
       <p id="strategy-paused" hidden>当前组流量已暂停</p>
       <dl id="strategy-routes"></dl>
       <p id="strategy-orderLabel">可接管顺序</p>
@@ -191,16 +200,16 @@
       <p id="strategy-failureCount" role="status"></p>
       <progress id="strategy-progress" aria-label="主线连续失败进度"></progress>
      </div>
-     <div class="strategy-threshold"><label for="strategy-FailoverFailures">连续失败次数</label>
+     <div class="strategy-threshold"><label for="strategy-FailoverFailures">连续失败阈值</label>
       <button type="button" id="strategy-minus" aria-label="减少一次">−</button><input id="strategy-FailoverFailures" type="number" min="1" max="10" step="1" value="${esc(settings.FailoverFailures??3)}"><button type="button" id="strategy-plus" aria-label="增加一次">+</button></div>
     </div>
      <p class="strategy-routing">${d.global?'全局模式已暂停服务分流和自定义规则。':'规则模式下，自定义规则优先于服务分流。'}</p>
     <div class="strategy-surface strategy-download">
      <div class="strategy-row">
-      <label for="strategy-DownloadMinutes">定时下载测速 · 仅当前主线</label>
+       <label for="strategy-DownloadMinutes">定时下载测速周期</label>
       <select id="strategy-DownloadMinutes" aria-describedby="strategy-downloadHint">${downloadIntervals.map(minutes=>`<option value="${minutes}"${minutes===downloadMinutes?' selected':''}>${minutes?`每 ${minutes} 分钟`:'关闭（默认）'}</option>`).join('')}</select>
      </div>
-     <small id="strategy-downloadHint">每次最多下载 8 MiB 正文，另有协议开销，可能计入订阅流量。关闭后仍可在节点详情手动测试。</small>
+      <small id="strategy-downloadHint">每次最多下载 ${d.speed?.budgetMiB??8} MiB 正文，受每日自动预算约束；另有协议开销。${d.speed?.autoCandidates?'候选自动下载已开启。':'候选自动下载未开启。'}关闭周期后仍可手动测试。</small>
     </div>
     <details id="strategy-stability">
      <summary tabindex="0">稳定性选项</summary>
@@ -231,9 +240,8 @@
       <p class="hint">修改内核参数会重新验证并切换内核，已有连接可能中断。</p>
      </div>
     </details>
-    <p id="strategy-error" role="alert"></p>
-    <button type="submit" id="strategy-save" class="solid">保存策略</button>
-   </form>`,'strategy')
+    </form>`,'strategy',`<p id="strategy-error" role="alert"></p>${btn('取消','hide()')}
+     <button type="submit" id="strategy-save" class="solid" form="strategy-form">保存策略</button>`)
   const form=field('form')
   online=undefined
   lastStatus=''

@@ -1,0 +1,16 @@
+.resolverPair{display:flex;gap:12px;justify-content:space-between;padding:7px 0}
+.resolverPair b,.resolverGrid td:first-child{overflow-wrap:anywhere}
+.dnsChoices,.auditBox pre{padding:12px 16px;border-radius:16px;background:color-mix(in srgb,currentColor 4%,transparent);margin:12px 0}
+.auditBox pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.85}
+[data-dialog=resolver]{width:min(660px,96vw)}
+[data-dialog=resolver] summary{cursor:pointer;padding:14px 0;font-weight:650}
+[data-dialog=resolver] textarea{width:100%;font:inherit;color:inherit;background:transparent;border:1px solid #9996;padding:8px;border-radius:12px;resize:vertical}
+.resolverGrid{overflow:auto}
+.resolverGrid table{font-size:12px;text-align:left;width:100%;border-collapse:collapse}
+.resolverGrid :is(td,th){padding:7px 4px;border-bottom:1px solid #8883;min-width:42px}
+.resolverGrid td:first-child{max-width:200px}
+.dnsSummary{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:6px 0 16px}
+.dnsSummary strong:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;background:#949993}
+.dnsSummary .ready:before{background:#339269}
+.dnsSummary .pending:before{background:#ce8e25}
+.auditBox summary{cursor:pointer}

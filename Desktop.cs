@@ -34,6 +34,7 @@ partial class Shell {
  string toolsResult="",networkId="",networkLabel="未识别";
  volatile bool netChanged=true;
  void InitDesktop(){
+  InstallLineTray();
   tray.ContextMenuStrip.Items.Insert(1,new System.Windows.Forms.ToolStripMenuItem("显示 / 隐藏迷你窗",null,(_,_)=>{if(!busy){pref.Ui.Mini=!pref.Ui.Mini;try{Store.Save("settings.bin",pref);}catch(Exception ex){Log(Explain(ex));}DesktopTick();}}));
   if(smoke)return;
   NetworkChange.NetworkAddressChanged+=OnAddress;
@@ -41,7 +42,7 @@ partial class Shell {
  }
  void OnAddress(object s,EventArgs e)=>netChanged=true;
  void OnPower(object s,PowerModeChangedEventArgs e){
-  if(e.Mode==PowerModes.Resume)Dispatcher.InvokeAsync(()=>{if(!quitting){netChanged=true;Log("从休眠恢复 · 重新验证当前线路");live?.ResetNetwork();ResetSites();ResetMainExit();CancelHealth();}});
+  if(e.Mode==PowerModes.Resume)Dispatcher.InvokeAsync(()=>{if(!quitting){netChanged=true;DnsNetworkChanged();Log("从休眠恢复 · 重新验证当前线路");live?.ResetNetwork();ResetSites();ResetMainExit();CancelHealth();}});
  }
  void StopDesktop(){
   ResetMainExit();
@@ -58,16 +59,45 @@ partial class Shell {
   var b=System.Windows.Forms.Screen.FromHandle(handle).Bounds;
   return r.Left==b.Left&&r.Top==b.Top&&r.Right==b.Right&&r.Bottom==b.Bottom;
  }
+ // A Wi-Fi adapter and gateway address may be shared by many unrelated networks.
+ static string ProfileKey(NetworkInterface adapter){
+  var ip=adapter.GetIPProperties();
+  string basis=adapter.Id+"|"+ip.GatewayAddresses.First().Address;
+  if(adapter.NetworkInterfaceType==NetworkInterfaceType.Wireless80211){
+   try{
+    var type=Type.GetTypeFromCLSID(new Guid("DCB00C01-570F-4A9B-8D69-199FDBA5723B"),true);
+    dynamic manager=Activator.CreateInstance(type);
+    var names=new List<string>();
+    foreach(dynamic network in manager.GetNetworks(1))names.Add((string)network.GetName());
+    if(names.Count>0)return NetworkHash(basis+"|"+JsonSerializer.Serialize(names.OrderBy(n=>n,StringComparer.Ordinal)));
+   }catch(Exception ex)when(ex is System.Runtime.InteropServices.COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or InvalidCastException or NotSupportedException or UnauthorizedAccessException){}
+   // Without a profile, avoid persisting a Wi-Fi selection against an ambiguous gateway.
+   return "";
+  }
+  return NetworkHash(basis);
+ }
+ internal static string NetworkHash(string basis)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(basis)));
+ bool readingProfile;
+ async Task RefreshProfile(){
+  readingProfile=true;
+  try{
+   var (id,label)=await Task.Run(()=>{
+    var n=NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(a=>a.OperationalStatus==OperationalStatus.Up&&a.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211&&a.GetIPProperties().GatewayAddresses.Any());
+    return (n==null?"":ProfileKey(n),n?.Name??"未识别");
+   });
+   if(quitting||netChanged)return;
+   networkLabel=label;
+   if(id!=networkId||id==""){
+    DnsNetworkChanged();live?.ResetNetwork();ResetSites();ResetMainExit();CancelHealth();networkId=id;
+    Log("网络环境变化 · "+(Scene=="metered"?"节流模式":Scene=="pause"?"暂停网站轮询":"保持当前配置"));
+   }
+  }catch(Exception ex){
+   if(!quitting){networkId="";networkLabel="无法识别";DnsNetworkChanged();Log("网络识别失败 · "+ErrorHint(ex));}
+  }finally{readingProfile=false;}
+ }
  void DesktopTick(){
   ExitTick();
-  if(netChanged){
-   netChanged=false;
-   try{
-    var n=NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(a=>a.OperationalStatus==OperationalStatus.Up&&a.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211&&a.GetIPProperties().GatewayAddresses.Any());
-    var id=n==null?"":Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(n.Id+"|"+n.GetIPProperties().GatewayAddresses.First().Address)));
-    if(id!=networkId){live?.ResetNetwork();ResetSites();ResetMainExit();CancelHealth();networkId=id;networkLabel=n?.Name??"未识别";Log("网络环境变化 · "+(Scene=="metered"?"节流模式":Scene=="pause"?"暂停网站轮询":"保持当前配置"));}
-   }catch(NetworkInformationException){networkId="";networkLabel="无法识别";}
-  }
+  if(netChanged&&!readingProfile){netChanged=false;_=RefreshProfile();}
   string rate="↓ "+dRate+"   ↑ "+uRate;
    bool connected=live is {Dead:false}&&(owned||live.TunOn);
    string status=connected?"已连接":"未接管";
@@ -92,8 +122,8 @@ partial class Shell {
    Log("偏好设置已保存");return true;
   }
   if(op=="exportReport"){
-   var file=new SaveFileDialog{FileName="HiProx-report.txt",Filter="文本|*.txt"};
-    if(file.ShowDialog(this)==true)File.WriteAllText(file.FileName,"HiProx "+typeof(Shell).Assembly.GetName().Version.ToString(2)+" · "+DateTime.Now+"\n"+toolsResult+"\n系统代理接管 "+owned+" · TUN "+(live?.TunOn==true));
+   var file=new SaveFileDialog{Title="导出 HiProx 网络诊断报告",FileName=$"HiProx-report-{DateTime.Now:yyyyMMdd-HHmmss}.txt",Filter="文本|*.txt"};
+    if(file.ShowDialog(this)==true){File.WriteAllText(file.FileName,"HiProx "+typeof(Shell).Assembly.GetName().Version.ToString(2)+" · "+DateTime.Now+"\n"+toolsResult+"\n系统代理接管 "+owned+" · TUN "+(live?.TunOn==true));Log("诊断报告已保存到 "+file.FileName);}
    return true;
   }
   if(op!="toolCheck")return false;

@@ -4,7 +4,8 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Media.Imaging;
 partial class Shell{
- async Task Apply(Pref p,bool startup=false,bool updating=false,bool? tun=null,string editedId=null){
+ async Task Apply(Pref p,bool startup=false,bool updating=false,bool? tun=null,string editedId=null,bool verifyDns=false){
+  int dnsEpoch=networkGeneration;
   Log("正在校验配置并测试候选线路，旧线路保持运行…");
   p=p.Copy();
   live?.Remember(p);
@@ -13,7 +14,7 @@ partial class Shell{
   if(p.AI!=pref.AI)p.Selections.Remove("AI");
   bool wantTun=tun??live?.TunOn??false;
   if(wantTun&&(smoke||!elevated))throw new InvalidDataException("请以管理员身份运行后手动开启 TUN。");
-  var newCore=new Engine(p,Log){PrepareTun=wantTun};
+  var newCore=new Engine(p,Log){PrepareTun=wantTun,SpeedBudgetMiB=SpeedBudget.Normalize(p.SpeedBudgetMiB)};
   if(!string.IsNullOrEmpty(editedId)){
    var before=live.Lines.Single(x=>x.Id==editedId);
    var after=newCore.Lines.Single(x=>x.Id==editedId);
@@ -27,10 +28,15 @@ partial class Shell{
    }
    if(p.Favorites.Remove(Key(before)))p.Favorites.Add(Key(after));
   }
-  AttachJournal(newCore);
+  PrepareJournal(newCore);
   newCore.Sampled=(line,ms)=>{if(live==newCore)MonitorSample(line,ms);};starting=newCore;
   try{
     await newCore.Start(live);await newCore.Warm();
+   if(verifyDns){
+    await VerifyResolvers(newCore);
+    if(dnsEpoch!=networkGeneration)
+     throw new InvalidDataException("内核 DNS 复核失败，保留原配置");
+   }
    if(quitting)return;
     var old=live;
     newCore.VerifyPortHandoff(old);
@@ -39,7 +45,7 @@ partial class Shell{
     throw new InvalidDataException("候选线路未通过验证，保留原配置");
    newCore.Remember(p);
    bool oldTun=old is {TunOn:true,Dead:false};
-   bool saved=false;
+   bool saved=false,proxyChanged=false;
    try{
     if(!startup&&!smoke&&pref.Sources.Count>0)CaptureSnapshot(pref,updating?"订阅更新":"配置变更");
     if(oldTun)await old.SetTun(false);
@@ -47,7 +53,7 @@ partial class Shell{
      if(quitting)return;
      newCore.VerifyPortHandoff(old);
      Store.Save("settings.bin",p);saved=true;
-     if(owned&&!smoke&&old.Port!=newCore.Port)ProxyState.Change(old.Port,newCore.Port);
+     if(owned&&!smoke&&old.Port!=newCore.Port){ProxyState.Change(old.Port,newCore.Port);proxyChanged=true;}
      await newCore.CommitPortHandoff(old);
      if(quitting)return;
     }catch(Exception error){
@@ -58,17 +64,23 @@ partial class Shell{
       try{Store.Save("settings.bin",pref);}
       catch(Exception recovery){settingsRecovery=recovery;}
      }
+     if(proxyChanged){
+      try{if(ProxyState.Own(newCore.Port))ProxyState.Change(newCore.Port,old.Port);}
+      catch(Exception rollback){settingsRecovery=new InvalidDataException("系统代理端口未能恢复 · "+Explain(rollback),rollback);}
+     }
      if(oldTun&&!old.TunOn){
       try{await old.SetTun(true);}
       catch(Exception recovery){
-       string detail=settingsRecovery==null?"":"；旧设置也未能写回 · "+Explain(settingsRecovery);
+       string detail=settingsRecovery==null?"":"；回滚异常 · "+Explain(settingsRecovery);
        throw new InvalidDataException("切换失败，旧 TUN 恢复失败 · "+Explain(recovery)+detail,error);
       }
      }
-     if(settingsRecovery!=null)throw new InvalidDataException("切换失败，旧设置未能写回 · "+Explain(settingsRecovery),error);
+     if(settingsRecovery!=null)throw new InvalidDataException("切换失败，回滚异常 · "+Explain(settingsRecovery),error);
      throw;
    }
    ResetMainExit();ResetSites();CancelHealth();pref=p;live=newCore;starting=null;
+   AttachJournal(newCore);
+   DnsCoreStarted(verifyDns);
    newCore.SelectionChanged=()=>{
     if(newCore!=live||quitting)return;
     try{live.Remember(pref);Store.Save("settings.bin",pref);}
@@ -98,6 +110,8 @@ partial class Shell{
  void Pulse(){
   if(quitting)return;
   if(!smoke){SaveJournal();MonitorTick();DesktopTick();}
+  PollRemoteRules();
+  DnsTick();
   if(!smoke&&!busy&&pref.Auto&&DateTime.UtcNow>=refresh)Work(()=>UpdateSources(false),true);
   var e=live;
   if(e==null){Render();if(pref.Sources.Count>0&&!busy&&DateTime.UtcNow>=nextStart){nextStart=DateTime.UtcNow.AddMinutes(1);Work(()=>Apply(pref,true),true);}return;}
@@ -148,6 +162,7 @@ partial class Shell{
    try{
     using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(2));
     using var reply=await e.Api.GetAsync("version",timeout.Token);
+    reply.EnsureSuccessStatusCode();
     if(live==e)failures=0;
    }catch(Exception fault) when(fault is HttpRequestException or OperationCanceledException or ObjectDisposedException or IOException){
     if(live==e&&!quitting)failures++;
@@ -163,39 +178,59 @@ partial class Shell{
    .ThenBy(x=>x.Name,StringComparer.Ordinal).ThenBy(x=>x.Signature,StringComparer.Ordinal).ThenBy(x=>x.Filtered);
   return Keys(Line.Build(next)).SequenceEqual(Keys(current));
  }
- async Task UpdateSources(bool force,int? only=null){
-  if(only!=null&&(only<0||only>=pref.Sources.Count||pref.Sources[only.Value].Url==""))throw new InvalidDataException("请选择远程订阅");
-  if(only==null)refresh=DateTime.UtcNow.AddMinutes(5);
-  int updated=0,failed=0;
-  var p=pref.Copy();
-  var changed=new List<string>();
-  for(int i=0;i<pref.Sources.Count;i++){
-   if(only!=null&&only!=i)continue;
-   var sub=pref.Sources[i];
-   if(sub.Url==""||!force&&(sub.Hours==0||DateTime.UtcNow-sub.Updated<TimeSpan.FromHours(sub.Hours)))continue;
-   try{
-    var raw=await Store.Fetch(sub.Url,sub.Name);
+  async Task UpdateSources(bool force,int? only=null){
+   if(only!=null&&(only<0||only>=pref.Sources.Count||pref.Sources[only.Value].Url==""))throw new InvalidDataException("请选择远程订阅");
+   if(only==null)refresh=DateTime.UtcNow.AddMinutes(5);
+   if(!force&&pendingImport is { } open&&open.Until>DateTime.UtcNow&&open.Gen==generation)return;
+   if(force)pendingImport=null;
+   int failed=0,held=0;
+   bool protectedDrop=false;
+   var basis=pref.Sources.ToArray();
+   var p=pref.Copy();
+   var changed=new List<string>();
+   var reports=new List<object>();
+   for(int i=0;i<basis.Length&&!quitting;i++){
+    if(only!=null&&only!=i)continue;
+    var sub=basis[i];
+    if(sub.Url==""||!force&&(sub.Hours==0||DateTime.UtcNow-sub.Updated<TimeSpan.FromHours(sub.Hours)))continue;
     var issues=new List<string>();
-    var s=await Task.Run(()=>Normalize(raw,issues));
-    if(issues.Count>0)Log(sub.Name+" · 更新时跳过 "+issues.Count+" 项，"+issues.First());
-    if(Line.Build(new(){Sources={s}}).Count==0)throw new InvalidDataException("无有效节点");
-    p.Sources[i]=s with{Remark=sub.Remark,Hours=sub.Hours};
-    changed.Add(sub.Url);
-   }catch(Exception e){updateErrors[sub.Url]=Explain(e);Log(sub.Name+" 更新失败，保留缓存 · "+Explain(e));failed++;}
-  }
-  if(changed.Count>0&&!quitting){
-   try{
-    live?.Remember(p);
-    if(live!=null&&!live.Dead&&UnchangedRoutes(p,live.Lines)){
-     Store.Save("settings.bin",p);pref=p;live.Pref=p;
-    }else await Apply(p,false,true);
-    foreach(var url in changed)updateErrors.Remove(url);
-    updated=changed.Count;
-   }catch(Exception e){
-    foreach(var url in changed)updateErrors[url]=Explain(e);
-    failed+=changed.Count;Log("合并验证失败，保留原配置 · "+Explain(e));
+    try{
+     var raw=await SubscriptionDownload.Fetch(sub,SubscriptionProxyPort);
+     var s=await Task.Run(()=>Normalize(raw,issues));
+     s=s with{Name=SubscriptionNames.Unique(s.Name,p.Sources.Where((_,j)=>j!=i))};
+     var stats=SubscriptionIntegrity.Compare(SubscriptionLines(sub),SubscriptionLines(s),issues.Count,pref);
+     reports.Add(new{index=i,name=DisplaySubscription(sub),nextName=DisplaySubscription(s),stats,issues});
+     if(!force&&stats.Protected){
+      const string reason="线路骤减、关键节点缺失或协议整体变更，缓存已保留；请手动更新并预览";
+      updateErrors[sub.Url]=reason;Log(DisplaySubscription(sub)+" · "+reason);held++;continue;
+     }
+     protectedDrop|=stats.Protected;
+     p.Sources[i]=s with{Integrity=stats};
+     changed.Add(sub.Url);
+    }catch(Exception e){
+     string error=Explain(e);
+     reports.Add(new{index=i,name=DisplaySubscription(sub),error,issues});
+     updateErrors[sub.Url]=error;Log(DisplaySubscription(sub)+" 更新失败，保留缓存 · "+error);failed++;
+    }
    }
+   if(quitting)return;
+   if(force){
+    string token=changed.Count==0?null:Guid.NewGuid().ToString("N");
+    string error="";
+    if(token!=null){
+     try{
+      Line.Build(p); // Check combined limits before offering confirmation.
+      pendingImport=new(token,generation,basis,p.Sources,DateTime.UtcNow.AddMinutes(10),null,protectedDrop,changed.ToArray());
+     }catch(InvalidDataException e){token=null;error=e.Message;}
+    }
+    view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new{kind="intake",
+     data=new{subscriptionPreview=true,token,protectedDrop,reports,failed,error}}));
+    return;
+   }
+   if(changed.Count>0){
+    InheritSubscriptions(p,basis);
+    await ApplySubscriptionUpdate(p,changed.ToArray());
+   }
+   if(failed+held>0)Log($"订阅更新 {changed.Count} 份，失败 {failed} 份，保护 {held} 份");
   }
-  if(force||updated+failed>0)Log("订阅更新 "+updated+" 份，失败 "+failed+" 份");
- }
 }

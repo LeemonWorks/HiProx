@@ -19,24 +19,33 @@ static class ImportCodec
     sealed record Plain(string Text);
     enum Format { Auto, Clash, Outbound }
 
-    public static List<Map> Parse(string text, List<string> errors)
+    public static List<Map> Parse(string text, List<string> errors) =>
+        Parse(text, errors, out _, out _);
+
+    internal static List<Map> Parse(string text, List<string> errors, out string title, out bool complete)
     {
         ArgumentNullException.ThrowIfNull(errors);
         var importer = new Reader(errors);
+        complete = true;
         try
         {
             importer.Text(text ?? "", "输入", 0);
         }
         catch (ImportLimit ex)
         {
+            complete = false;
             errors.Add($"输入：{ex.Message}");
         }
+        complete &= !importer.Incomplete;
+        title = importer.Title;
         return importer.Nodes;
     }
 
     sealed class Reader(List<string> errors)
     {
         public readonly List<Map> Nodes = new();
+        public string Title;
+        public bool Incomplete;
         int entries, values, textSize;
 
         public void Text(string text, string at, int depth)
@@ -48,6 +57,15 @@ static class ImportCodec
                 throw new ImportLimit("文本大小超过限制");
             text = text.TrimStart('\uFEFF');
             var trimmed = text.Trim();
+            using (var comments = new StringReader(trimmed))
+            {
+                string comment;
+                while ((comment = comments.ReadLine()) != null && (comment.TrimStart().StartsWith('#') || string.IsNullOrWhiteSpace(comment)))
+                {
+                    var match = Regex.Match(comment, @"^\s*#\s*(?:profile-title|subscription-name|title)\s*:\s*(.+)$", RegexOptions.IgnoreCase);
+                    if (match.Success) Title ??= match.Groups[1].Value.Trim();
+                }
+            }
             string first = FirstContent(trimmed);
             if (first.Length == 0)
             {
@@ -82,7 +100,10 @@ static class ImportCodec
         void Decode(string decoded, string at, int depth)
         {
             if (depth >= MaxDecodes)
+            {
+                Incomplete = true;
                 Reject(at, "Base64 嵌套过深");
+            }
             else
                 Text(decoded, $"{at}的 Base64 内容", depth + 1);
         }
@@ -122,14 +143,19 @@ static class ImportCodec
             }
             catch (YamlException ex)
             {
+                Incomplete = true;
                 Reject($"{at}第 {ex.Start.Line} 行", "JSON 或 YAML 结构无效");
             }
         }
 
         void Root(object value, string at, int depth)
         {
+            if (value is BadValue) Incomplete = true;
             if (value is Map root && (root.ContainsKey("proxies") || root.ContainsKey("outbounds")))
             {
+                Title ??= MetadataTitle(root);
+                if (Title == null && root.GetValueOrDefault("metadata") is Map metadata)
+                    Title = MetadataTitle(metadata);
                 if (root.TryGetValue("proxies", out var proxies))
                     Entries(proxies, $"{at}的 proxies", Format.Clash, depth);
                 if (root.TryGetValue("outbounds", out var outbounds))
@@ -139,10 +165,21 @@ static class ImportCodec
             else Item(value, at, Format.Auto, depth);
         }
 
+        static string MetadataTitle(Map values)
+        {
+            foreach (var key in new[] { "profile-title", "subscription-name", "name", "title" })
+            {
+                string title = values.GetValueOrDefault(key) switch { Plain p => p.Text, string s => s, _ => null };
+                if (!string.IsNullOrWhiteSpace(title)) return title;
+            }
+            return null;
+        }
+
         void Entries(object value, string at, Format format, int depth)
         {
             if (value is not List<object> list || list.Count == 0)
             {
+                Incomplete |= value is not List<object>;
                 Reject(at, value is BadValue bad ? bad.Reason : "需要非空节点数组");
                 return;
             }
@@ -413,7 +450,7 @@ static class ImportCodec
         }
     }
 
-    static bool TryBase64(string text, out string decoded)
+    internal static bool TryBase64(string text, out string decoded)
     {
         decoded = "";
         var clean = new StringBuilder(text.Length);
@@ -455,6 +492,20 @@ static class ImportCodec
         }
         else if (type == "hy2") type = "hysteria2";
         else if (type == "socks") type = "socks5";
+        if (type == "vless") RemoveVlessDefaults(node);
+        if (type == "hysteria2")
+        {
+            // The bundled Hysteria2 outbound always enables UDP.
+            if (node.Remove("udp", out var udp) && !Boolean(udp, "udp"))
+                throw new InvalidNode("Hysteria2 内核不支持关闭 UDP");
+            if (node.Remove("mport", out var alias))
+            {
+                string ports = PortList(Scalar(alias)).Text;
+                if (node.ContainsKey("ports") && PortList(Get(node, "ports")).Text != ports)
+                    throw new InvalidNode("Hysteria2 的 mport 与 ports 端口范围冲突");
+                node["ports"] = ports;
+            }
+        }
         var fields = type switch
         {
             "wireguard" => "ip ipv6 private-key public-key pre-shared-key mtu udp reserved remote-dns-resolve dns persistent-keepalive",
@@ -624,6 +675,22 @@ static class ImportCodec
 
         ValidateOptions(node, type);
         return node;
+    }
+
+    static void RemoveVlessDefaults(Map node)
+    {
+        bool foundAid = false;
+        foreach (string key in new[] { "alterId", "alter-id", "alter_id", "aid" })
+        {
+            if (!node.Remove(key, out var aid)) continue;
+            if (foundAid) throw new InvalidNode("VLESS 含重复的 alterId");
+            Integer(aid, key, 0, 0);
+            foundAid = true;
+        }
+        if (node.Remove("cipher", out var cipher)) Choice(Scalar(cipher).ToLowerInvariant(), "cipher", "auto none");
+        foreach (string key in new[] { "global-padding", "authenticated-length" })
+            if (node.Remove(key, out var flag) && Boolean(flag, key))
+                throw new InvalidNode("VLESS 不支持 VMess 的填充或长度校验");
     }
 
     static string Need(Map map, string key) => Required(Get(map, key), key);
@@ -879,7 +946,9 @@ static class ImportCodec
             }
         }
 
-        public string Take(params string[] names)
+        public string Take(params string[] names) => TakeOptional(names) ?? "";
+
+        public string TakeOptional(params string[] names)
         {
             string result = null;
             foreach (var name in names)
@@ -888,10 +957,8 @@ static class ImportCodec
                     if (result != null) throw new InvalidNode("链接有含义重复的参数");
                     result = value;
                 }
-            return result ?? "";
+            return result;
         }
-
-        public string TakeOptional(string name) => fields.Remove(name, out var value) ? value : null;
 
         public void Set(Map target, string key, params string[] names) => Put(target, key, Take(names));
 
@@ -1017,13 +1084,17 @@ static class ImportCodec
                 {
                     query.Set(node, "encryption", "encryption");
                     query.Set(node, "flow", "flow");
+                    if (query.TakeOptional("alterId", "alter-id", "alter_id", "aid") is string zero) node["alterId"] = zero;
+                    if (query.TakeOptional("cipher") is string defaultCipher) node["cipher"] = defaultCipher;
+                    foreach (string flag in new[] { "global-padding", "authenticated-length" })
+                        if (query.TakeOptional(flag) is string value) node[flag] = value;
                 }
                 else
                 {
                     node["cipher"] = query.Take("encryption", "scy") is { Length: > 0 } cipher ? cipher : "auto";
                     query.Set(node, "alterId", "aid");
                 }
-                query.Set(node, "packet-encoding", "packetEncoding");
+                query.Set(node, "packet-encoding", "packetEncoding", "packet-encoding");
                 query.Set(node, "udp", "udp");
                 ShareTransport(node, query);
                 ShareTls(node, query, false, "");
@@ -1332,7 +1403,7 @@ static class ImportCodec
             "ss" => "method password plugin plugin_opts udp_over_tcp multiplex network",
             "ssr" => "method password protocol protocol_param obfs obfs_param network",
             "vmess" => "uuid security alter_id global_padding authenticated_length packet_encoding transport tls multiplex network",
-            "vless" => "uuid flow packet_encoding transport tls multiplex network",
+            "vless" => "uuid flow alter_id cipher packet_encoding transport tls multiplex network",
             "trojan" => "password transport tls multiplex network",
             "http" => "username password headers path tls",
             "socks5" => "version username password network udp_over_tcp",
@@ -1381,6 +1452,11 @@ static class ImportCodec
             Copy(node, source, "alter_id", "alterId");
             Copy(node, source, "global_padding", "global-padding");
             Copy(node, source, "authenticated_length", "authenticated-length");
+        }
+        if (type == "vless")
+        {
+            Copy(node, source, "alter_id", "alterId");
+            Copy(node, source, "cipher");
         }
         if (type is "vmess" or "vless")
         {
@@ -1648,12 +1724,14 @@ static class ImportCodec
         {
             Only(server, "address port users", "Xray 服务器");
             var user = Object(One(server, "users"));
-            Only(user, type == "vless" ? "id flow encryption level email" : "id security alterId level email", "Xray 用户");
+            Only(user, type == "vless" ? "id flow encryption alterId cipher level email" : "id security alterId level email", "Xray 用户");
             node["uuid"] = Need(user, "id");
             if (type == "vless")
             {
                 Copy(node, user, "flow");
                 Copy(node, user, "encryption");
+                Copy(node, user, "alterId");
+                Copy(node, user, "cipher");
                 node["packet-encoding"] = "xudp";
             }
             else

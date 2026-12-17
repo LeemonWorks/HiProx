@@ -1,8 +1,20 @@
 function subKey(state){
- return JSON.stringify([state?.active,state?.backups,state?.webLine,state?.apiLine,state?.dead,state?.lines?.filter(x=>x.ready&&!x.excluded).map(x=>x.id)])
+ return JSON.stringify([state?.active,state?.backups,state?.webLine,state?.apiLine,state?.dead,
+  state?.lines?.filter(x=>!x.excluded).map(x=>[x.id,x.sourceIndex,x.ready,measuredMs(x),measuredSpeed(x)])])
 }
 function openSource(i){
- sourcePick=i;area=-3;search='';go('lines')
+ sourcePick=i;area=-3;search='';quickFilter='全部';go('lines')
+}
+function sourceQuality(pool){
+ const ready=pool.filter(x=>!d.dead&&x.ready).length
+ const delays=pool.map(measuredMs).filter(positive),speeds=pool.map(measuredSpeed).filter(positive)
+ const best=(values,format)=>values.length?' · '+format(values):''
+ const available=d.dead||!pool.length?'—':Math.round(100*ready/pool.length)+'%'
+ return `<dl class="source-quality">
+  <div><dt>近期可用率</dt><dd>${available}${d.dead?' · 内核未运行':` · ${ready} / ${pool.length} 候选`}</dd></div>
+  <div><dt>实测延迟</dt><dd>${delays.length} 条${best(delays,values=>'最低 '+Math.min(...values)+' ms')}</dd></div>
+  <div><dt>实测下载</dt><dd>${speeds.length} 条${best(speeds,values=>'最高 '+speedText(Math.max(...values)))}</dd></div>
+ </dl>`
 }
 function allowance(s){
  const value=s.percent,has=value!=null&&Number.isFinite(value)
@@ -28,8 +40,8 @@ function subs(){
  <h2 title="${esc(s.name)}">${esc(s.name)}</h2><small>${s.remote?'远程订阅':'本地节点'} · ${esc(s.time)}</small>
  ${allowance(s)}
  ${s.error?`<p class="updatefail">更新失败，沿用缓存 · ${esc(s.error)}</p>`:''}
- <div class="between subjump"><span>${pool.filter(x=>!d.dead&&x.ready).length} 近期响应 / ${pool.length} 候选</span>${btn('查看线路'+ico('right',14),`openSource(${i})`,'link')}</div>
- <div class="subactions">${s.remote?btn(ico('refresh',14)+'更新',`send('updateOne',{index:${i}})`,'outline',d.busy?'disabled':'')+btn('查看与分享',`showShare(${i})`,'link'):''}${btn('编辑备注',`editRemark(${i})`,'link')}${btn('移除',`send('remove',{index:${i}})`,'link danger')}</div></section>`
+  <div class="between subjump">${sourceQuality(pool)}${btn('查看线路'+ico('right',14),`openSource(${i})`,'link')}</div>
+ <div class="subactions">${s.remote?btn(ico('refresh',14)+'更新',`send('updateOne',{index:${i}})`,'outline',d.busy?'disabled':'')+btn('下载设置',`subscriptionSettings(${i})`,'link')+btn('查看与分享',`showShare(${i})`,'link'):''}${btn('编辑备注',`editRemark(${i})`,'link')}${btn('移除',`send('remove',{index:${i}})`,'link danger')}</div></section>`
  }).join('')}</div><p class="note">订阅地址与缓存由当前 Windows 账户加密保存。更新失败会保留旧配置。流量和到期信息来自最近一次成功更新。</p>`
 }
 let prefTab=0
@@ -90,7 +102,10 @@ function settings(){
  const tabs=[
  ['常规',check('boot','登录 Windows 后启动',d.boot)+check('connect','启动时线路可用则开启系统代理',p.Connect)+`<div class="hint">关闭窗口后继续在系统托盘运行。退出程序时恢复此前由本程序接管的系统代理。启动选项下次启动生效。</div>`],
  ['代理',`<div class="between"><b>${captureLabel()}</b>${btn(d.system?'关闭系统代理':'开启系统代理',"send('power')",'outline',d.dead?'disabled':'')}</div>${modeBar()}<p>路由模式和 TUN 单独确认，切换可能重载内核。请避免多个客户端同时接管系统代理。</p>${localPortEntry()}`],
- ['测速',select('普通节点并发数','parallel',Array.from({length:23},(_,i)=>i+2),p.Parallel||12)+select('普通节点首次探测超时（秒）','timeout',[2,3,4,5,6,7,8],p.TimeoutSeconds||3)+select('主线路检测周期（秒）','interval',[10,15,30,60],p.Interval)+`<p>备用周期、主线超时及策略可在高级策略中设置。</p><small>增加并发或缩短周期会增加资源和流量消耗。保存后新探测生效。</small>`],
+  ['测速',select('普通节点并发数','parallel',Array.from({length:23},(_,i)=>i+2),p.Parallel||12)+select('普通节点首次探测超时（秒）','timeout',[2,3,4,5,6,7,8],p.TimeoutSeconds||3)+select('主线路检测周期（秒）','interval',[10,15,30,60],p.Interval)+
+   link('备用、普通节点与定时下载周期',d.strategy?.DownloadMinutes?`下载每 ${d.strategy.DownloadMinutes} 分钟`:'定时下载关闭','strategyDialog()')+
+   (d.speed?link('测速颜色、流量预算与自动候选','配置','speedBudgetPanel()')+`<p id="speed-pref-budget">${speedBudgetSummary()}</p>`:'')+
+   '<small>增加并发或缩短周期会增加资源和流量消耗。保存后新探测生效。</small>'],
  ['稳定性',`<div class="hint">${policyLabel()}。网站响应和出口 IP 变化只提醒。</div>`+link('主线路与备用',shortName(node(d.active)||{name:'等待线路'}),"go('lines')")+link('地区偏好与服务分流',p.Region||'自动选择','routing()')+link('地区、协议与节点排除',(p.Exclude||[]).length+' 项','filters()')+link('自定义规则',d.global?'全局模式已暂停':(d.rules||[]).filter(x=>x.Enabled).length+' 条启用',"go('rules')")],
  ['订阅',check('auto','按各订阅周期自动更新',p.Auto)+check('warn','在订阅页提醒余量不足或即将到期',p.WarnUsage!==false)+`<small>剩余不超过 ${d.ui?.Quota??15}% 或 ${d.ui?.Days??7} 天内到期时提示。缺少数据时不估算。</small>`+link('订阅管理',d.sources.length+' 份来源',"go('subs')")],
  ['出口监测',link('主线路出口',d.mainExit?.period?d.mainExit.period+' 秒':'手动','exitDialog()')+check('notify','最小化时提醒出口变化及服务检测中断',p.NotifyExit!==false)+link('服务出口监测',secs(d.health.interval),'configureHealth()')+link('网站连通性',secs(d.websites.interval),'siteSettings()')+link('网络诊断与出口历史','查看详情',"go('diagnostics')")+`<small>监测周期在各自面板单独保存。检测将向对应服务发送不带登录信息的请求。</small>`],

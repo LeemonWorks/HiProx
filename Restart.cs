@@ -41,8 +41,9 @@ static class InstalledApp {
   try{
    if(purge){
     var data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HiProx","data");
-    if(!string.Equals(data,Store.Root,StringComparison.OrdinalIgnoreCase)||new DirectoryInfo(data).LinkTarget!=null||
-       Directory.GetParent(data).LinkTarget!=null||!File.Exists(Path.Combine(data,".hiprox-data")))
+     if(!string.Equals(data,Store.Root,StringComparison.OrdinalIgnoreCase)||!File.Exists(Path.Combine(data,".hiprox-data"))||
+        (File.GetAttributes(data)&FileAttributes.ReparsePoint)!=0||
+        (File.GetAttributes(Path.GetDirectoryName(data))&FileAttributes.ReparsePoint)!=0)
      throw new InvalidDataException("无法确认数据目录，未清除。");
     // The user explicitly selected removal. WebView2 may need a moment to release its cache.
     for(int attempt=0;;attempt++){
@@ -94,12 +95,28 @@ partial class Shell {
     catch(UnauthorizedAccessException){return;}
    }
   }
-  void SignalSetupReady(){
-   if(SetupReady==Guid.Empty)return;
-   if(EventWaitHandle.TryOpenExisting("HiProx.Started."+SetupReady.ToString("N"),out var signal)){
-    using(signal)signal.Set();
+   async void SignalSetupReady(){
+    if(SetupReady==Guid.Empty)return;
+    var resume=Resume;
+    var token=updateStop.Token;
+    try{
+     // The caller schedules initial engine startup in the same WebView event.
+     await Task.Yield();
+     while(busy)await Task.Delay(100,token);
+     if(quitting)return;
+     if(pref.Sources.Count>0&&live is not {Dead:false}||
+        resume?.Tun==true&&live is not {Dead:false,TunOn:true}||
+        resume?.Proxy==true&&(live is not {Dead:false}||!ProxyState.Own(live.Port))){
+      Environment.ExitCode=1;
+      Quit();
+      return;
+     }
+     if(EventWaitHandle.TryOpenExisting("HiProx.Started."+SetupReady.ToString("N"),out var signal)){
+      using(signal)signal.Set();
+     }
+    }catch(OperationCanceledException)when(token.IsCancellationRequested){}
+    catch(Exception ex){Debug.WriteLine(ex);}
    }
-  }
  async Task ListenUpdates(){
   var ct=updateStop.Token;
   try{

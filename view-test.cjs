@@ -1,23 +1,36 @@
 const assert=require('node:assert/strict'),vm=require('node:vm')
 const script=require('./bundle.cjs')().split('<script>')[1].split('</script>')[0]
 const elements={},sent=[],keyHandlers=[]
+const handlers={},timers=new Map()
+let timerId=0,randomByte=0
 const ctx=vm.createContext({
- MutationObserver:class{disconnect(){}observe(){}},Node:{TEXT_NODE:3},setTimeout:()=>1,clearTimeout(){},scrollTo(){},
+ MutationObserver:class{disconnect(){}observe(){}},Node:{TEXT_NODE:3},scrollTo(){},
+ setTimeout(fn,ms){timers.set(++timerId,{fn,ms});return timerId},clearTimeout(id){timers.delete(id)},
+ fireReadTimeout(){
+  const [id,{fn}]=[...timers].reverse().find(([,timer])=>timer.ms===5000)
+  timers.delete(id)
+  fn()
+ },
+ crypto:{getRandomValues:bytes=>bytes.fill(++randomByte)},
+ Option:class{constructor(label,value){this.value=value;this.outerHTML='<option>'+label+'</option>'}},
  document:{
   body:{style:{}},
   getElementById(id){
    const doc=this
     return elements[id]??={value:'',dataset:{},attributes:{},isConnected:true,focus(){doc.activeElement=this},
      getAttribute(name){return this.attributes[name]??null},setAttribute(name,value){this.attributes[name]=value},
-     select(){},replaceChildren(node){this.data=node}}
+      select(){},querySelectorAll(){return []},replaceChildren(node){this.data=node}}
   },
   querySelectorAll(){return Object.keys(elements).filter(k=>/^website\d+$/.test(k)&&elements[k].checked).map(id=>({id}))},
    querySelector(selector){return selector==='.app-update-entry'?null:{focus(){}}},
   createElement(){return {setAttribute(){}}},
-  addEventListener(type,handler){if(type==='keydown')keyHandlers.push(handler)}
+   addEventListener(type,handler){
+    if(type==='keydown')keyHandlers.push(handler)
+    ;(handlers[type]??=[]).push(handler)
+   }
  },
  window:{addEventListener(){},chrome:{webview:{addEventListener(){},postMessage(m){sent.push(m)}}}},
- assert,sent,keyHandlers
+ assert,sent,keyHandlers,handlers
 })
 ctx.window=Object.assign(ctx,ctx.window);vm.runInContext(script,ctx)
 vm.runInContext(`
@@ -34,7 +47,10 @@ d.websites.interval=30;testSite.age=60;assert.doesNotMatch(websites(),/结果已
 testSite.age=61;siteDetail(testSite.host);assert.match($('modal').innerHTML,/结果已过期/)
 testSite.age=3;testSite.pending=true;d.websites.running=true;d.websites.single=testSite.host
 updateSiteDetail();assert.equal($('siteRetry').disabled,true);assert.match($('siteReport').innerHTML,/检测中 · 上次/);assert.match(websites(),/单站复测中/)
-d.websites.running=false;testSite.pending=false;d.websites.single=null
+ d.websites.running=false;testSite.pending=false;d.websites.single=null
+ assert.match(claySites(),/上次检测<\\/span> 08:30:01/)
+ assert.match(websites(),/上次检测<\\/span> 08:30:01/)
+ assert.doesNotMatch(siteLastCheck(siteReading({age:-1}).stamp),/undefined|NaN/)
 testSite.result={Code:302,Ms:1205,State:'跳转'};updateSiteDetail();assert.equal($('siteRetry').disabled,false);assert.match($('siteReport').innerHTML,/HTTP 302/)
 assert.match(websites(),/8 成功 · 1 跳转 · 1 需关注/);assert.match(websites(),/medium">1205 ms/)
 testSite.result={Code:200,Ms:167,State:'已响应'};hide()
@@ -55,7 +71,59 @@ rulesChanged();assert.match(rulesView(),/abc.example.com/);moveRule(1,-1);assert
 ruleHost='abc.example.com';requestRules('check');receive({kind:'rulePreview',id:ruleId,warnings:['覆盖'],current:'未匹配',result:'命中第 1 条'})
 assert.equal($('ruleCurrent').textContent,'未匹配');assert.match($('ruleDraft').textContent,/第 1 条/);assert.match($('ruleAlerts').innerHTML,/覆盖/)
 editRule(-1);assert.match($('modal').innerHTML,/匹配方式/);hide();restoreRules();assert.equal(ruleDirty,false);page='home'
-assert.match(linesView(),/400/)
+ assert.match(linesView(),/400/)
+ routing();assert.match($('modal').innerHTML,/dialog-footer[^]*取消[^]*保存并验证/);hide()
+ filters();assert.match($('modal').innerHTML,/dialog-footer[^]*clearExPrompt/)
+ draft.add('地区/日本');$('words').value='test'
+ reviewClearEx(true);assert.equal(document.activeElement,$('clearExCancel'))
+ for(const handler of keyHandlers)handler({key:'Escape',preventDefault(){}})
+ assert.equal(activeDialog,'filters');assert.equal(draft.size,1);assert.equal($('words').value,'test')
+ reviewClearEx(true);clearEx();assert.equal(draft.size,0);assert.equal($('words').value,'');hide()
+ const beforeClear=sent.length
+ clearHistory();assert.equal(document.activeElement,$('dialogCancel'));hide()
+ assert.equal(sent.length,beforeClear)
+ clearHistory();hide(true);assert.equal(sent.at(-1).op,'clearHistory')
+  showLineReport('L1')
+  const report={id:'L1',request:sent.at(-1).request,generation:d.generation,entries:[],observations:2,n:0,sites:0}
+  const reportBody=$('lineReportBody'),lineReadStart=sent.length
+  fireReadTimeout()
+  assert.match(reportBody.innerHTML,/读取线路稳定性本地记录超时/)
+  reportResult({...report,day:0})
+  assert.match(reportBody.innerHTML,/重试读取/)
+  readLineReport();readLineReport()
+  assert.deepEqual(Array.from(sent.slice(lineReadStart),m=>m.op),['stability'])
+  assert.doesNotMatch(reportBody.innerHTML,/超时/)
+  reportResult({...report,day:9})
+  assert.match(reportBody.innerHTML,/正在读取/)
+  report.request=sent.at(-1).request
+  reportResult({...report,id:'L2'})
+  reportResult({...report,generation:-1})
+  assert.match(reportBody.innerHTML,/正在读取/)
+  reportResult({...report,day:0})
+  assert.match(reportBody.innerHTML,/24 小时内变化 0 次/)
+  assert.doesNotMatch(reportBody.innerHTML,/undefined|7 天内|频繁变化|超时/)
+  hide();showLineReport('L1')
+  reportResult({...report,request:sent.at(-1).request,week:0})
+  assert.match(reportBody.innerHTML,/7 天内 0 次/)
+  assert.doesNotMatch(reportBody.innerHTML,/24 小时内/)
+  hide();showLineReport('L1');hide()
+  reportResult({...report,day:0})
+  assert.equal(activeDialog,'')
+  assert.equal($('modal').innerHTML,'')
+ const strategyForm=$('strategy-form'),strategyThreshold=$('strategy-FailoverFailures')
+ strategyForm.elements={Mode:{value:'manual'}}
+ strategyThreshold.value='1'
+ $('strategy-DownloadMinutes').value='0'
+ d.strategy={Mode:'stable',FailoverFailures:3}
+ lines[0].confirmed=2;lines[0].testing=true
+ strategyDialog()
+ assert.match($('strategy-status').textContent,/稳定优先 · 修改待保存/)
+ assert.equal($('strategy-progress').max,3)
+ assert.match($('strategy-failureCount').textContent,/2 \\/ 3/)
+ assert.equal($('strategy-probe').textContent,'主线路正在探测')
+ d.changing=true;refreshStrategy()
+ assert.equal($('strategy-probe').textContent,'正在验证或切换')
+ d.changing=false;delete d.strategy;delete lines[0].confirmed;delete lines[0].testing;hide()
 const initialUi=d.ui
 d.ui={Fast:200,Good:500,Slow:800}
 assert.match(latency({ms:190}),/rank4/)
@@ -118,7 +186,7 @@ assert.doesNotMatch(sourceChip(1),/<B>/)
 // A fresh install has no live engine and no subscriptions. Use the dock's
 // actual click handler so the test exercises the same entry point as WebView.
 const demoSupportUrl='https://afdian.com/a/HiProx_fictional-test_381'
-assert.equal(downloadValue({speed:0.018}),'18.0 KB/s')
+assert.equal(downloadValue({speed:0.018}),'0.018 MB/s')
 assert.equal(downloadValue({downloadState:'中断',speed:1}),'中断')
 assert.equal(downloadValue({speedTest:'download'}),'采样中')
 const startupMessages=sent.length
@@ -129,7 +197,8 @@ receive({...d,generation:11,dead:true,on:false,system:false,sources:[],lines:nul
  assert.equal($('foot-core-name').textContent,'HiProx Core')
  assert.equal($('foot-status').textContent,'未运行')
  assert.equal($('foot-port').getAttribute('aria-disabled'),'true')
-assert.doesNotMatch($('app').innerHTML,/支持作者/)
+ assert.doesNotMatch($('app').innerHTML,/支持作者/)
+ assert.match($('app').innerHTML,/添加来源[^]*等待线路验证[^]*开启流量接管/)
 assert.equal(sent.length,startupMessages)
 delete d.supportUrl
 const dockClick=$('hdr').innerHTML.match(/<nav[^>]*>.*?<button[^>]*onclick="([^"]+)"[^>]*aria-label="订阅"/)?.[1]
@@ -141,12 +210,12 @@ for(const action of ["addSource()"]){
 }
 assert.match($('hdr').innerHTML,/aria-label="订阅" aria-current="page"/)
 addSource();assert.match($('modal').innerHTML,/HTTPS 订阅地址/);hide()
- assert.match(settings(),/HiProx 4\\.5\\.1 · Windows/)
+ assert.match(settings(),/HiProx 5\\.0\\.0 · Windows/)
 
 const settingsApp=$('app')
 go('settings')
 const settingsHtml=settingsApp.innerHTML
- assert.match(settingsHtml,/当前版本：HiProx 4\\.5\\.1/)
+ assert.match(settingsHtml,/当前版本：HiProx 5\\.0\\.0/)
 assert.ok(settingsHtml.indexOf('设置</h1>')<settingsHtml.indexOf('软件更新'))
 assert.ok(settingsHtml.indexOf('软件更新')<settingsHtml.indexOf('备份与恢复'))
 assert.match(settingsHtml,/GitHub Releases/)
@@ -182,7 +251,7 @@ for(const handler of keyHandlers)handler({key:'Escape',preventDefault(){}})
 assert.equal(activeDialog,'')
 assert.equal(sent.length,supportStart)
 eval(supportClick)
-const supportLater=$('modal').innerHTML.match(/<div class="dialog-actions"><button[^>]*class="outline" onclick="([^"]+)"[^>]*>下次一定/)[1]
+ const supportLater=$('modal').innerHTML.match(/<div class="dialog-actions dialog-footer"><button[^>]*class="outline" onclick="([^"]+)"[^>]*>下次一定/)[1]
 eval(supportLater)
 assert.equal(activeDialog,'')
 assert.equal(sent.length,supportStart)
@@ -208,7 +277,7 @@ assert.equal(sent.length,supportStart+2)
  Object.defineProperty(updateEntry,'outerHTML',{set(){throw Error('Update controls were replaced')}})
  const queryBeforeUpdate=document.querySelector,createBeforeUpdate=document.createElement
  document.querySelector=selector=>selector==='.app-update-entry'?updateEntry:queryBeforeUpdate()
- document.createElement=tag=>tag==='div'?{
+ document.createElement=tag=>tag==='div'?{setAttribute(){},
   get innerHTML(){return this.firstElementChild?.innerHTML},
   set innerHTML(html){this.firstElementChild={innerHTML:html}}
  }:createBeforeUpdate()
@@ -247,9 +316,9 @@ assert.equal(sent.length,supportStart+2)
  eval(updateClick(legacyEntry,'检查更新'))
  receive({...d,downloading:true})
  assert.match(appUpdateEntry(),/aria-disabled="true"[^>]*>检查中…/)
- receive({...d,downloading:false,updateReady:true,updateStatus:'发现新版本 4.5.2，请前往 GitHub 下载统一安装包 HiProx-Setup.exe，运行安装包即可升级。'})
+ receive({...d,downloading:false,updateReady:true,updateStatus:'发现新版本 5.0.1，请前往 GitHub 下载统一安装包 HiProx-Setup.exe，运行安装包即可升级。'})
  const legacyReady=appUpdateEntry()
- assert.match(legacyReady,/发现新版本 4\\.5\\.2.*统一安装包 HiProx-Setup\\.exe/)
+ assert.match(legacyReady,/发现新版本 5\\.0\\.1.*统一安装包 HiProx-Setup\\.exe/)
  assert.doesNotMatch(legacyReady,/安装并重启/)
  assert.equal(activeDialog,'')
  assert.equal(sent.length,legacyStart+1)
@@ -288,11 +357,11 @@ assert.equal(sent.length,supportStart+2)
  pickButton.focus()
  eval(updateClick(appUpdateEntry(),'安装并重启'))
  const snapshot=d
- const offer={kind:'appUpdateOffer',current:'4.5.1',version:'4.5.2',path:'https://github.com/LeemonWorks/HiProx/releases',hash:'0123456789abcdef'.repeat(4),token:'token<&"'}
+ const offer={kind:'appUpdateOffer',current:'5.0.0',version:'5.0.1',path:'https://github.com/LeemonWorks/HiProx/releases',hash:'0123456789abcdef'.repeat(4),token:'token<&"'}
 receive(offer)
 assert.equal(d,snapshot)
 const updateDialog=$('modal').innerHTML
- assert.match(updateDialog,/当前版本：<b>4\\.5\\.1<\\/b> → 新版本：<b>4\\.5\\.2<\\/b>/)
+ assert.match(updateDialog,/当前版本：<b>5\\.0\\.0<\\/b> → 新版本：<b>5\\.0\\.1<\\/b>/)
 assert.ok(updateDialog.includes(offer.path))
 assert.ok(updateDialog.includes(offer.hash))
 assert.match(updateDialog,/<details><summary[^>]*>查看 SHA-256 哈希<\\/summary>/)
@@ -352,12 +421,19 @@ d.vault={snapshots:[{},{}]}
 $('vaultKeep').valueAsNumber=1
 $('vaultAutomatic').checked=true
 $('vaultWebDav').checked=false
-const savedOptions=[]
+ const savedOptions=[],sendVault=vaultSend
 vaultSend=(op,args)=>savedOptions.push({op,...args})
 vaultSaveOptions();hide()
 assert.equal(savedOptions.length,0)
-vaultSaveOptions();hide(true)
- assert.equal(JSON.stringify(savedOptions[0]),JSON.stringify({op:'vaultOptions',keep:1,automatic:true,webDav:false}))
+ vaultSaveOptions();hide(true)
+  assert.equal(JSON.stringify(savedOptions[0]),JSON.stringify({op:'vaultOptions',keep:1,automatic:true,webDav:false}))
+ d.vault.preview={token:'test-restore',empty:true,source:'本机快照',changes:[]}
+ assert.match(vaultPreviewHtml(d.vault.preview),/停止内核/)
+ vaultConfirmRestore('test-restore');assert.equal(document.activeElement,$('dialogCancel'));hide()
+ assert.equal(savedOptions.length,1)
+ vaultConfirmRestore('test-restore');hide(true)
+  assert.equal(savedOptions.at(-1).op,'vaultRestore')
+  vaultSend=sendVault
 
  go('home')
  const footer=$('foot'),footerHtml=footer.innerHTML
@@ -422,14 +498,195 @@ vaultSaveOptions();hide(true)
  d.monitor.error='无法读取内核连接快照'
  assert.match(monitorPage(),/无法读取内核连接快照<\\/small>/)
  d.monitor.asOf='2026-12-17T12:00:00Z'
- d.monitor.error='无法读取内核连接快照，显示上次快照'
- assert.match(monitorPage(),/无法读取内核连接快照，显示上次快照/)
+  d.monitor.error='无法读取内核连接快照，显示上次快照'
+  assert.match(monitorPage(),/无法读取内核连接快照，显示上次快照/)
 
+  const qualityView=$('monitor-quality'),statsRetry={dataset:{monitor:'retryStats'}}
+  qualityView.querySelector=()=>qualityView.innerHTML?.includes('retryStats')?statsRetry:null
+  const statsData={days:1,key:'',catalog:1,points:[]}
+  d.monitor.stats=statsData
+  $('monitor-stat-line').dataset.catalog='1'
+  $('monitor-days').value='7'
+  go('stats')
+  for(const handler of handlers.change)handler({target:{id:'monitor-days',closest:()=>null}})
+  const statsStart=sent.length,oldRequest=sent.at(-1).request
+  assert.equal(sent.at(-1).op,'monitorStats')
+  assert.equal(sent.at(-1).days,7)
+  monitorRefresh()
+  assert.equal(sent.length,statsStart)
+  fireReadTimeout()
+  assert.match(qualityView.innerHTML,/读取质量统计超时/)
+  d.monitor.stats={...statsData,days:7};monitorRefresh()
+  assert.match(qualityView.innerHTML,/读取质量统计超时/)
+  const retryStats=()=>handlers.click.forEach(handler=>handler({target:{closest:s=>s==='button[data-monitor]'?statsRetry:null}}))
+  retryStats();retryStats()
+  assert.equal(sent.length,statsStart+1)
+  assert.equal(sent.at(-1).days,7)
+  $('monitor-days').value='30'
+  for(const handler of handlers.change)handler({target:{id:'monitor-days',closest:()=>null}})
+  assert.equal(sent.at(-1).days,30)
+  d.monitor.stats={...statsData,days:7};monitorRefresh()
+  assert.match(qualityView.innerHTML,/正在读取质量统计/)
+  d.monitor.stats={...statsData,days:7,request:oldRequest};monitorRefresh()
+  assert.match(qualityView.innerHTML,/正在读取质量统计/)
+  statsData.request=sent.at(-1).request
+  d.monitor.stats={...statsData,days:30};monitorRefresh()
+  assert.match(qualityView.innerHTML,/等待线路样本/)
+  assert.doesNotMatch(qualityView.innerHTML,/超时/)
+
+  $('vault').querySelectorAll=()=>[]
+  d.vault=null
+  go('vault')
+  fireReadTimeout()
+  assert.match($('vaultSnapshots').innerHTML,/读取快照列表超时/)
+  const snapshotStart=sent.length
+  retrySnapshots();retrySnapshots()
+  assert.deepEqual(Array.from(sent.slice(snapshotStart),m=>m.op),['vaultRefresh'])
+  assert.match($('vaultSnapshots').innerHTML,/正在读取快照/)
+  d.vault={warning:'无法读取本机保险库设置或快照',snapshots:[]}
+  vaultRefresh()
+  assert.match($('vaultSnapshots').innerHTML,/重试读取/)
+  assert.doesNotMatch($('vaultSnapshots').innerHTML,/暂无快照/)
+  retrySnapshots()
+  d.vault={keep:10,automatic:false,webDav:false,snapshots:[]}
+  vaultRefresh()
+  assert.match($('vaultSnapshots').innerHTML,/暂无快照/)
+  assert.equal(snapshotTimer,null)
+  go('home')
+  const previewFixture={token:'vault-preview',source:'本机快照',changes:[]}
+  d.vault={keep:10,automatic:false,webDav:false,snapshots:[{id:'S1',kind:'manual',time:'2026-12-17'}]}
+  $('vault').querySelectorAll=()=>[]
+  $('vaultOptions').dataset.settings='10/false/false'
+  go('vault')
+  $('vaultKeep').value='17'
+  vaultSend('vaultPreviewSnapshot',{snapshot:'S1'})
+  const firstRead=sent.at(-1),vaultStart=sent.length
+  fireReadTimeout()
+  assert.match($('vaultStatus').textContent,/读取本机快照预览超时/)
+  d.busy=true;d.vault.running=firstRead.request;vaultRefresh();vaultRetryRead()
+  assert.equal($('vaultReadRetry').disabled,true)
+  assert.equal(sent.length,vaultStart)
+  d.busy=false;delete d.vault.running
+  d.vault.result={request:firstRead.request,status:'ok',message:'旧响应'}
+  d.vault.preview=previewFixture;vaultRefresh()
+  assert.doesNotMatch($('vaultPreview').innerHTML??'',/配置差异预览/)
+  vaultRetryRead();vaultRetryRead()
+  const nextRead=sent.at(-1)
+  assert.equal(sent.length,vaultStart+1)
+  assert.equal(nextRead.op,'vaultPreviewSnapshot')
+  assert.equal(nextRead.snapshot,'S1')
+  assert.notEqual(nextRead.request,firstRead.request)
+  d.vault.preview={...previewFixture,token:'fresh'}
+  d.vault.result={request:nextRead.request,status:'ok',message:'已生成快照回滚预览'}
+  vaultRefresh()
+  assert.equal($('vaultReadRetry').hidden,true)
+  assert.match($('vaultPreview').innerHTML,/配置差异预览/)
+  assert.doesNotMatch($('vaultStatus').textContent,/超时/)
+  assert.equal($('vaultKeep').value,'17')
+  vaultSend('vaultPreviewSnapshot',{snapshot:'S1'})
+  const departedRead=sent.at(-1)
+  go('home')
+  d.vault.preview={...previewFixture,token:'departed'}
+  d.vault.result={request:departedRead.request,status:'ok',message:'离开后的响应'}
+  vaultRefresh();go('vault')
+  assert.doesNotMatch($('vaultPreview').innerHTML??'',/配置差异预览/)
+  assert.equal($('vaultReadRetry').hidden,true)
+
+   // Exercise the bundled view against the speed snapshot and the WebView messages.
+   const daily=[{day:'2026-12-15',ms:65,speed:2.4,success:100},{day:'2026-12-17',ms:null,speed:null,success:0}]
+   const healthy={id:'T1',name:'节点 <测速>',region:'日本',type:'ss',sourceIndex:0,ready:true,ms:224,age:10,
+    rank:87,success:99,jitter:12,history:[210,224],favorite:true,tcpSupported:true,tcp:40,tcpAge:22,
+    speed:2.4,speedAge:70,first:101,firstAge:31,downloadFirst:130,downloadBytes:2097152,
+    bench:{attempts:3,passed:3,median:75,age:4,lowConfidence:false,lastSpeed:2.4,lastAge:70,failed:false,history:daily}}
+   const untested={id:'T2',name:'未测节点',region:'日本',type:'ss',sourceIndex:1,ready:true,ms:220,age:1,
+    rank:null,success:null,jitter:null,bench:{attempts:0,passed:0,median:null,lastSpeed:null,history:[]}}
+   const slow={...healthy,id:'T3',region:'美国',favorite:false,rank:50,fail:3,speed:null,downloadState:'失败',bench:{...healthy.bench,failed:true}}
+   assert.equal(measuredSpeed(slow),null);assert.equal(measuredSpeed({...healthy,speed:null}),null)
+   lines=[healthy,untested,slow]
+   index=Object.fromEntries(lines.map(x=>[x.id,x]))
+   d={...d,lines,dead:false,busy:false,active:'T1',backups:['T3'],speedBusy:false,down:'12 KB/s',up:'2 KB/s',
+    sources:[{name:'A'},{name:'B'}],areas:['日本','美国'],speed:{budgetMiB:8,minMiB:1,maxMiB:32,maxSelection:32,
+     autoBudgetMiB:50,autoCandidates:false,autoUsedBytes:1048576,latencyColors:[70,160,260,420],
+     downloadColors:[0.4,1,2,2.3,10],history:daily.map(row=>({...row,id:'T1'}))}}
+   sourcePick=-1;area=-3;search='';quickFilter='全部'
+   assert.equal(latencyLevel(75),4)
+   assert.equal(downloadLevel(2.4),5)
+   for(const [label,id] of [['综合','T1'],['速度','T1'],['延迟','T1'],['稳定','T3'],['成功率','T3'],['最近','T2'],['默认顺序','T2']]){
+    const value=lineSorts[label]
+    assert.equal([untested,slow,healthy].sort((a,b)=>value(a)-value(b))[0].id,id)
+   }
+   for(const [filter,ids] of [['推荐','T1'],['收藏','T1'],['高速','T1'],['低延迟','T1'],['稳定','T1'],['异常','T3'],['未测速','T2']]){
+    quickFilter=filter;assert.equal(visibleLines().map(x=>x.id).join(),ids)
+   }
+   quickFilter='高速';area=0;sourcePick=0;assert.equal(visibleLines().map(x=>x.id).join(),'T1')
+   sourcePick=1;assert.equal(visibleLines().length,0);sourcePick=-1;area=-3;quickFilter='全部'
+   for(const compact of [false,true]){
+    const card=lineCard(healthy,compact)
+    assert.match(card,/lag level4[^]*75<[^]*手测 · 4 秒前/)
+    assert.match(card,/download level5[^]*2\\.40<[^]*MB\\/s/)
+    assert.match(card,/87 分[^]*99%[^]*12 ms/)
+    assert.match(card,/主线路/)
+    assert.match(card,/aria-pressed="true"/)
+    assert.match(lineCard(untested,compact),/评分依据不完整/)
+   }
+   assert.match(home(),/全局实时流量[^]*12/)
+   assert.match(linesView(),/全局实时流量[^]*12 KB\\/s/)
+   assert.match(subs(),/近期可用率[^]*实测延迟[^]*最低 75 ms/)
+   assert.match(diagnostics(),/主线路分项测速[^]*入口[^]*40 ms[^]*代理[^]*75 ms[^]*下载[^]*首块 130 ms/)
+   assert.match(statsPage(),/主动测速历史[^]*2026-12-15[^]*2\\.40 MB\\/s/)
+   assert.match(dailyBenchHistory(daily),/2026-12-17[^]*0%/)
+   assert.match(benchmarkReadings(healthy),/手测代理延迟[^]*75 ms[^]*首块响应[^]*130 ms/)
+   assert.doesNotMatch(benchmarkReadings(healthy),/224 ms/)
+   details('T1')
+   assert.match($('modal').innerHTML,/后台健康[^]*224 ms[^]*主动测速[^]*完整首次请求[^]*主动测速历史[^]*推荐原因/)
+   hide()
+
+   let messageCount=sent.length
+   startSpeedQueue('快速',['T1','T2'])
+   assert.equal(sent.length,messageCount)
+   startSpeedQueue('快速',['T1'])
+   assert.equal(sent.at(-1).op,'benchmark');assert.equal(sent.at(-1).mode,'standard')
+   pendingBenchmark=null;startSpeedQueue('智能',['T1','T3'])
+   assert.equal(JSON.stringify(sent.at(-1)),JSON.stringify({op:'speedQueue',generation:d.generation,ids:['T1','T3'],smart:true}))
+   pendingBenchmark=null;startSpeedQueue('深度',['T1'])
+   assert.equal(JSON.stringify(sent.at(-1)),JSON.stringify({op:'speedQueue',generation:d.generation,ids:['T1']}))
+   pendingBenchmark=null;d.speed.queue={running:true,smart:true,active:'T1',total:2,done:1,failed:0,bytes:1572864}
+   assert.match(speedQueueBar(),/<progress[^]*value="1" max="2"[^]*智能测速队列 1\\/2[^]*1\\.50 MiB/)
+   cancelSpeedQueue();cancelSpeedQueue()
+   assert.equal(sent.at(-1).op,'speedCancel')
+   assert.equal(sent.slice(messageCount).filter(m=>m.op==='speedCancel').length,1)
+   pendingBenchmark=null;delete d.speed.queue
+
+   speedBudgetPanel()
+   assert.match($('modal').innerHTML,/每日自动下载预算[^]*1\\.00 MiB[^]*允许候选线路自动下载测速/)
+   for(const [id,n] of Object.entries({speedBudgetMiB:12,speedAutoBudget:50,latencyColors0:70,latencyColors1:160,
+    latencyColors2:260,latencyColors3:420,downloadColors0:0.4,downloadColors1:1,downloadColors2:2,downloadColors3:2.3,downloadColors4:10})){
+    Object.assign($(id),{valueAsNumber:n,reportValidity:()=>true})
+   }
+   $('speedAutoCandidates').checked=true
+   messageCount=sent.length
+   $('latencyColors1').valueAsNumber=65
+   saveSpeedBudget()
+   assert.equal(sent.length,messageCount);assert.equal(activeDialog,'speedBudget')
+   $('latencyColors1').valueAsNumber=160
+   saveSpeedBudget()
+   assert.equal(JSON.stringify(sent.at(-1)),JSON.stringify({op:'speedBudget',generation:d.generation,mib:12,
+    autoBudgetMiB:50,autoCandidates:true,latencyColors:[70,160,260,420],downloadColors:[0.4,1,2,2.3,10]}))
+
+   let historyReply
+   readSpeedHistory(['T1'],history=>historyReply=history)
+   assert.equal(sent.at(-1).op,'speedHistory')
+   receive({kind:'speedHistory',generation:d.generation-1,history:[]})
+   receive({kind:'speedHistory',generation:d.generation,history:[{...daily[0],id:'T2'}]})
+   assert.equal(historyReply,undefined)
+   receive({kind:'speedHistory',generation:d.generation,history:d.speed.history})
+   assert.equal(historyReply,d.speed.history)
+   for(const [Mode,label] of [['stable','稳定'],['manual','固定'],['performance','综合'],['speed','速度'],['latency','延迟']]){
+    d.strategy={Mode};assert.ok(policyLabel().includes(label))
+   }
 `,ctx)
 assert.deepEqual(Array.from(sent.find(x=>x.op==='siteSettings').hosts),['claude.ai'])
 assert.equal(sent.filter(x=>x.op==='share').at(-1).action,'copy')
 assert.ok(!JSON.stringify(sent).includes('example.invalid'))
 assert.equal(sent.find(x=>x.op==='remark').remark,'工作')
-console.log('PASS bundled views, runtime footer, connections, author support, local app updates, empty subscriptions, confirmation defaults, diagnostics and source controls')
-
-
+console.log('PASS bundled views, source controls, speed filters and sorting, benchmark messages, budget validation, history, strategy modes and existing desktop flows')

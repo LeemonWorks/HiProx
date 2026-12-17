@@ -4,13 +4,13 @@
 
 截图使用示例数据。Screenshots show example data.
 
-**4.5.0 转发短句** · 想固定一条线路，又想知道出口 IP 为什么变了？HiProx 支持固定线路、并发测延迟和出口变化记录。免费开源，Windows x64 可用，需自备线路。欢迎分享 https://github.com/LeemonWorks/HiProx
+**5.0.0 转发短句** · 延迟偶尔波动，线路不用跟着切。HiProx 5.0.0 新增深度测速队列、30 天本地测速历史和可选智能 DNS，改进订阅兼容性。Windows x64 开源工具，需自备线路。欢迎分享 https://github.com/LeemonWorks/HiProx
 
-**Share 4.5.0** · Pin a route, compare latency across proxies and see when your exit IP changes. HiProx is free and open source for Windows x64. Bring your own proxies. https://github.com/LeemonWorks/HiProx
+**Share 5.0.0** · Keep your route through latency spikes. HiProx 5.0.0 adds queued in-depth tests, 30 days of local test history, and optional Smart DNS, plus better subscription compatibility. Open source for Windows x64. Bring your own proxies. https://github.com/LeemonWorks/HiProx
 
 ## 中文短帖
 
-开着会，线路因为延迟抖了一下就自动切走？我做了 HiProx，一款开源的 Windows 代理管理工具。默认连续三次探测失败，且备用线路验证通过，才会自动切换。也可以完全手动。支持并发测延迟、按需测下载速度，需自备订阅或线路。
+开着会，线路因为延迟抖了一下就自动切走？我做了 HiProx，一款开源的 Windows 代理管理工具。默认连续三轮确认失败后先复测原线路，再验证备用；切换后不因原线路恢复而自动切回。也可以完全手动。支持并发测延迟、按需测下载速度，需自备订阅或线路。
 
 https://github.com/LeemonWorks/HiProx
 
@@ -20,7 +20,7 @@ https://github.com/LeemonWorks/HiProx
 
 选线路时，我想快速找出延迟低的几条。选好之后，我更希望它能保持连接，别因为另一条线路突然快了几十毫秒就切过去。
 
-HiProx 把这两件事分开了。在线路页可以并发测延迟，再对候选线路单独测下载速度。连接后，默认策略会等到连续三次探测失败，再检查备用线路。备用线路通过验证才切换。想自己决定何时切换，也可以选手动模式。
+HiProx 把这两件事分开了。在线路页可以并发测延迟，再用深度测速队列比较候选线路，或查看最近 30 天的本地测速历史。定时下载默认关闭，启用后有独立的每日正文预算。连接后，默认策略会在连续三轮确认失败后复测原线路，仍失败才验证备用；切换后不会因为旧线路恢复就切回。想自己决定何时切换，也可以选手动模式。
 
 如果你经常给开发工具配置代理，可以固定本机端口，直接复制 HTTP 或 SOCKS5 地址。遇到分流问题，可以查看每条连接的实际去向和出口 IP。同一线路的服务商仍可能轮换 IP。
 
@@ -30,7 +30,7 @@ HiProx 基于 Mihomo，面向 Windows x64，自有代码采用 GPL-3.0-only。�
 
 ## English short post
 
-A latency spike shouldn’t switch your proxy mid-call. HiProx for Windows checks a backup after three failed probes by default and switches only if it passes. Open source, powered by Mihomo. Bring your own proxy config.
+A latency spike shouldn’t switch your proxy mid-call. After three consecutive confirmed failures, HiProx for Windows retests the current route before checking a backup. It stays on the backup when the old route recovers. Open source, powered by Mihomo. Bring your own proxy config.
 
 https://github.com/LeemonWorks/HiProx
 
@@ -40,7 +40,7 @@ https://github.com/LeemonWorks/HiProx
 
 When choosing a route, I want to compare several at once. Once I’m connected, I’d like to stay on that route even if another one gets a little faster.
 
-HiProx checks latency in parallel and lets you run a separate download test on any promising route. By default, it waits for three consecutive failed probes, checks a backup, and switches only if the backup passes. You can also switch manually. Your provider may still rotate the exit IP on the same route.
+HiProx checks latency in parallel, queues in-depth tests for promising routes, and keeps up to 30 days of local test history. Scheduled download tests are off by default and have a separate daily download body budget when enabled. After three consecutive confirmed failures, the default mode retests the current route and switches only if it still fails and a backup passes. It doesn’t switch back on recovery. You can also switch manually. Your provider may still rotate the exit IP on the same route.
 
 For developer tools, you can pin a local port and copy the HTTP or SOCKS5 address. If a routing rule behaves unexpectedly, inspect the route each connection took and check the exit IP.
 

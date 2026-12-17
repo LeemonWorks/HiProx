@@ -6,6 +6,11 @@ using Effects = System.Windows.Media.Effects;
 
 partial class Shell {
   MiniWindow mini;
+  static string CurrentDelayLabel(Line line){
+    if(line.Q.Failures>0)return "复核中";
+    if(line.Q.DisplayMs<=0)return "延迟待测";
+    return line.Q.Ready(DateTime.UtcNow)?$"{line.Q.DisplayMs} ms":"待复测";
+  }
 
   void UpdateMini(bool connected,string status){
     var ui=pref.Ui;
@@ -25,7 +30,7 @@ partial class Shell {
     }
 
     var active=!ui.Private&&live is {Dead:false} ? live.Routes.FirstOrDefault()?.Active : null;
-    mini.Refresh(ui,connected,status,active,dRate,uRate);
+    mini.Refresh(ui,connected,status+(live is {Dead:false}?(pref.Global?" · 全局":" · 规则")+(live.TunOn?" · TUN":""):""),active,dRate,uRate);
     if(!mini.IsVisible)mini.Show();
   }
 
@@ -56,8 +61,8 @@ partial class Shell {
       nodeText.TextTrimming=Wpf.TextTrimming.CharacterEllipsis;
       delayText=Label(11,Wpf.FontWeights.SemiBold);
       delayText.Margin=new Wpf.Thickness(8,0,0,0);
-      downLabel=Label(11,Wpf.FontWeights.SemiBold,"↓ 下行");
-      upLabel=Label(11,Wpf.FontWeights.SemiBold,"↑ 上行");
+      downLabel=Label(11,Wpf.FontWeights.SemiBold,"↓ 实时");
+      upLabel=Label(11,Wpf.FontWeights.SemiBold,"↑ 实时");
       downText=Label(12,Wpf.FontWeights.SemiBold);
       upText=Label(12,Wpf.FontWeights.SemiBold);
       downText.TextAlignment=upText.TextAlignment=Wpf.TextAlignment.Right;
@@ -154,11 +159,11 @@ partial class Shell {
       nodeText.ToolTip=hasName?node:null;
 
       int ms=active?.Q.DisplayMs??0;
-      var delay=ms<=0?palette.Neutral:
+      var delay=ms<=0||!active.Q.Ready(DateTime.UtcNow)?palette.Neutral:
         ms<=ui.Fast?palette.Fast:ms<=ui.Good?palette.Good:ms<=ui.Slow?palette.Slow:palette.High;
       delayText.Visibility=active==null?Wpf.Visibility.Collapsed:Wpf.Visibility.Visible;
       delayText.Foreground=delay;
-      SetText(delayText,active==null?"":ms>0?$"{ms} ms":"待测");
+      SetText(delayText,active==null?"":CurrentDelayLabel(active));
 
       SetText(downText,down);
       SetText(upText,up);

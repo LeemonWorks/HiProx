@@ -32,8 +32,9 @@ partial class Shell{
   if(!quitting){
    var e=live;
    var status=JsonSerializer.Serialize(new{
-    request,error,saved=op=="strategySave"&&error==null,
-    online=e==null||e.Dead?(bool?)null:e.StrategyOnline
+     request,error,saved=op=="strategySave"&&error==null,
+     strategy=pref.Strategy,
+     online=e==null||e.Dead?(bool?)null:e.StrategyOnline
    });
    await view.CoreWebView2.ExecuteScriptAsync("window.strategyReply?.("+status+")");
   }

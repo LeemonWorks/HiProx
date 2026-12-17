@@ -76,7 +76,7 @@ func (c *Client) CreateStream(ctx context.Context) (net.Conn, error) {
 		session = c.getIdleSession()
 	}
 	if session != nil {
-		stream, err = session.OpenStream()
+		stream, err = session.openStream(c.recycle)
 		if err != nil {
 			// Reconnect only before a stream has been handed to the caller.
 			session.Close()
@@ -93,37 +93,37 @@ func (c *Client) CreateStream(ctx context.Context) (net.Conn, error) {
 		return nil, fmt.Errorf("failed to create session: %w", err)
 	}
 	if stream == nil {
-		stream, err = session.OpenStream()
+		stream, err = session.openStream(c.recycle)
 	}
 	if err != nil {
 		session.Close()
 		return nil, fmt.Errorf("failed to create stream: %w", err)
 	}
 
-	stream.dieHook = func() {
-		// If Session is not closed, put this Stream to pool
-		if !session.IsClosed() {
-			if c.disableReuse {
-				session.Close()
-				return
-			}
+	return stream, nil
+}
 
-			select {
-			case <-c.die.Done():
-				// Now client has been closed
-				session.Close()
-			default:
-				c.idleSessionLock.Lock()
-				if !session.IsClosed() {
-					session.idleSince = time.Now()
-					c.idleSession.Insert(math.MaxUint64-session.seq, session)
-				}
-				c.idleSessionLock.Unlock()
+func (c *Client) recycle(session *Session) {
+	// If Session is not closed, put this Stream to pool
+	if !session.IsClosed() {
+		if c.disableReuse {
+			session.Close()
+			return
+		}
+
+		select {
+		case <-c.die.Done():
+			// Now client has been closed
+			session.Close()
+		default:
+			c.idleSessionLock.Lock()
+			if !session.IsClosed() {
+				session.idleSince = time.Now()
+				c.idleSession.Insert(math.MaxUint64-session.seq, session)
 			}
+			c.idleSessionLock.Unlock()
 		}
 	}
-
-	return stream, nil
 }
 
 func (c *Client) getIdleSession() (idle *Session) {
@@ -158,6 +158,11 @@ func (c *Client) createSession(ctx context.Context) (*Session, error) {
 	}
 
 	c.sessionsLock.Lock()
+	if c.die.Err() != nil {
+		c.sessionsLock.Unlock()
+		session.Close()
+		return nil, io.ErrClosedPipe
+	}
 	c.sessions[session.seq] = session
 	c.sessionsLock.Unlock()
 

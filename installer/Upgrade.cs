@@ -56,7 +56,7 @@ static partial class Setup {
  static void PreventDowngrade(Version installed){
   if(installed>TargetVersion)throw new IOException("本机已有更新版本，已阻止降级。");
  }
- static void StageModern(string stage,string package,CancellationToken token){
+  static void StageModern(string stage,string package,CancellationToken token){
   using var zip=ZipFile.OpenRead(package);
   const string prefix="lib/app/";
   var entries=zip.Entries.Where(e=>e.FullName.StartsWith(prefix,StringComparison.Ordinal)&&e.Name!="").ToArray();
@@ -70,16 +70,23 @@ static partial class Setup {
    if(name.EndsWith("_ExecutionStub.exe",StringComparison.OrdinalIgnoreCase)||SamePath(name,"Squirrel.exe"))continue;
    if(name.Contains('\\')||name.EndsWith(".__symlink",StringComparison.OrdinalIgnoreCase)||
       ((entry.ExternalAttributes>>16)&0xF000)==0xA000||
-      name.Split('/').Any(s=>s.Length==0||s.IndexOfAny(InvalidNameChars)>=0||s.EndsWith(".")||s.EndsWith(" ")))
+       name.Split('/').Any(s=>s.Length==0||s.IndexOfAny(InvalidNameChars)>=0||s.EndsWith(".")||s.EndsWith(" ")||
+        IsDeviceName(s)))
     throw new InvalidDataException("更新包包含无效文件路径。");
    var target=Path.Combine(stage,name);
    Directory.CreateDirectory(Path.GetDirectoryName(target));
    entry.ExtractToFile(target);
   }
-  var version=Path.Combine(stage,"sq.version");
+   var version=Path.Combine(stage,"sq.version");
   if(!File.Exists(version))manifest.ExtractToFile(version);
   if(ManifestVersion(version)!=TargetVersion)throw new InvalidDataException("更新包清单版本不匹配。");
  }
+  static bool IsDeviceName(string segment){
+   var stem=segment.Split('.')[0].TrimEnd().ToUpperInvariant();
+   return stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$"||
+    stem.Length==4&&(stem.StartsWith("COM",StringComparison.Ordinal)||stem.StartsWith("LPT",StringComparison.Ordinal))&&
+     stem[3] is (>= '0' and <= '9') or '¹' or '²' or '³';
+  }
  static void ValidateStaged(string current){
   foreach(var name in new[]{"HiProx.exe","mihomo.exe","Country.mmdb"})
    if(new FileInfo(Path.Combine(current,name)).Length==0)throw new InvalidDataException("更新包缺少有效文件："+name);
@@ -195,7 +202,7 @@ static partial class Setup {
  }
  static async Task WaitForStartup(Process app,EventWaitHandle ready){
   var watch=Stopwatch.StartNew();
-  while(watch.Elapsed<TimeSpan.FromSeconds(40)){
+   while(watch.Elapsed<TimeSpan.FromSeconds(90)){
    if(app.HasExited)throw new IOException("新版本启动失败，错误码 "+app.ExitCode+"。");
    if(ready.WaitOne(0))return;
    await Task.Delay(200);
@@ -243,7 +250,7 @@ static partial class Setup {
    progress.Report("正在准备并校验新版本文件…");
    await Task.Run(()=>{
     if(Legacy){
-     StageLegacy(files.Stage,package);
+     StageLegacy(files.Stage,package,token);
      File.Copy(Path.Combine(AppContext.BaseDirectory,"Uninstall.exe"),stagedUninstall);
     }else StageModern(files.Stage,package,token);
     ValidateStaged(files.Stage);

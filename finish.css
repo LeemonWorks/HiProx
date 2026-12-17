@@ -7,7 +7,7 @@ body .wrap{padding-inline:var(--gutter);max-width:1330px;margin:auto}#hdr{paddin
 body #app{gap:23px;padding-top:30px}#app>.clayScope{margin:0;min-width:0}#app .clayScope .c{--accent:var(--accent-main,#7452ca);--muted:#655e65}#app .clayScope .c .row{flex-wrap:nowrap}#app .clayScope .c .tiles{display:grid;align-items:stretch;grid-template-columns:minmax(0,36.5%) minmax(0,1fr)}#app .clayScope .c .route{width:55%;min-width:0;position:relative;z-index:1;padding:0;background:none;border:0;box-shadow:none;display:block}
 #app .clayScope .c .name{width:max-content;max-width:100%;padding:0;display:flex;justify-content:start;min-width:0;text-align:left;white-space:nowrap}#app .clayScope .c .name strong{font-size:clamp(24px,3vw,36px);line-height:1.3;overflow:hidden;text-overflow:ellipsis;color:inherit;max-width:100%}#app .clayScope .c .name .flag{background:#fff;box-shadow:0 1px 5px #752c221a;width:34px;height:24px;border-radius:6px}#app .clayScope .c .sub{font-size:13px;white-space:nowrap;margin:0;display:flex}#app .clayScope .sourcechip{max-width:136px;min-width:0;overflow:hidden;text-overflow:ellipsis;display:block;margin:0}
 #app .clayScope .c .mainActions{position:absolute;bottom:24px;z-index:1;gap:12px}#app .clayScope .c .change{margin:0}#app .clayScope .c .glyph{padding:7px;min-width:30px}#app .clayScope .c .mainActions .glyph{background:#fff7e6ab;color:#71400c}#app .clayScope .c .rates{background:none;padding:0;margin:0;text-align:left}#app .clayScope .c .rates strong{font-size:clamp(19px,1.95vw,24px);line-height:1.2}#app .clayScope .c .rates em{font-size:11px}#app .clayScope .c .state{white-space:nowrap}#app .clayScope .c .planet{position:absolute;inset:0 1% auto auto;width:53%;height:100%;z-index:0}
-#app .clayScope .c .services{display:block;background:none;padding:0;margin:0;box-shadow:none}#app .clayScope .c .services h2{font-size:18px;white-space:nowrap;color:inherit}#app .clayScope .c .grid{display:grid;width:calc(100% + 16px);margin:0 -8px -15px;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:calc((100% - 75px)/6);overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:thin;scrollbar-color:#c7b7a9 transparent;gap:15px;padding:14px 8px 17px;scroll-padding:8px}
+#app .clayScope .c .services{display:block;background:none;padding:0;margin:0;box-shadow:none}#app .clayScope .c .services h2{font-size:18px;white-space:nowrap;color:inherit}#app .clayScope .c .grid{display:grid;width:100%;margin:0 0 -15px;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:calc((100% - 75px)/6);overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:thin;scrollbar-color:#c7b7a9 transparent;gap:15px;padding:14px 8px 17px;scroll-padding:8px}
 #app .clayScope .c button.service{scroll-snap-align:start;display:flex;align-items:center;min-width:0;justify-content:center;height:113px;border:none;margin:0;position:relative}#app .clayScope .serviceName{max-width:95%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#app .clayScope .service .mark{height:27px;background:none;padding:0}#app .clayScope .mark img{display:block;height:26px;width:26px;object-fit:contain}#app .clayScope .service b{font-size:12px;color:#24755c}#app .clayScope .service b.bad{color:#af223b}#app .clayScope .service b.normal{color:#355bb9}#app .clayScope .service b.amber{color:#94510c}#app .clayScope .service b.idle{color:#716a79}#app .clayScope .service b.testing{animation:pulse .65s infinite alternate}#app .prev svg{transform:rotate(180deg)}
 #app .clayScope .c .under{display:flex;justify-content:space-between;gap:12px}#app .clayScope .c .modes{border:none;box-shadow:none;margin:0;padding:0;display:flex;flex-wrap:nowrap;gap:15px;background:none;width:auto}#app .clayScope .c .modes .seg{display:flex;gap:2px;align-items:center}#app .clayScope .c .modes button{white-space:nowrap;height:auto}#app .clayScope .c .exit{overflow:hidden;min-width:0;width:44%;text-align:left}#app .clayScope .c .addr{min-width:0}#app .clayScope .addr strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#app .clayScope .world,#app .clayScope .ok{flex:none}
 body .panel,#modal aside,#app .group{border-radius:21px;border-color:var(--line);box-shadow:var(--relief)}
@@ -267,6 +267,16 @@ body[data-dark=yes] #app .clayScope .c .planet {opacity:.32}
 #modal .dialog-heading .smallbtn {display:grid;place-items:center;width:36px;height:36px;background:var(--subtle)}
 #modal .dialog-actions {display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:20px}
 #modal .dialog-actions button {min-height:38px;padding-inline:16px}
+#modal aside:has(> .dialog-footer) {display:flex;flex-direction:column;overflow:hidden}
+#modal .dialog-body {min-height:0;overflow:auto;padding:3px;scroll-padding-block:8px}
+#modal .dialog-footer {flex:none;border-top:1px solid var(--line);margin-top:8px;padding-top:10px}
+#modal .dialog-footer-controls {display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
+#modal .dialog-footer-controls[hidden] {display:none}
+#modal .dialog-footer :is(small,#strategy-error) {flex-basis:100%;margin:0}
+#modal .dialog-footer #strategy-error:empty {display:none}
+#modal [data-dialog=strategy] .dialog-footer {border-color:var(--strategy-line)}
+#modal :is([data-dialog=privacy],[data-dialog=filters],[data-dialog=siteSettings]) summary {cursor:pointer;margin-block:8px}
+#modal .report-period {display:block}
 #modal .dialog-message {white-space:pre-line;overflow-wrap:anywhere}
 #modal aside .solid {color:var(--surface)}
 #modal aside .solid:not(.dialog-danger):hover:not(:disabled) {background:var(--accent-hover)}
@@ -887,6 +897,22 @@ body[data-dark=yes] #hdr .c nav {background:var(--surface);color:var(--ink)}
 }
 .homeSetup h1 {font-size:clamp(22px,3vw,30px);margin:0}
 .homeSetup p {margin:6px 0 0;color:var(--muted)}
+#app .homeSetup ol {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));
+  gap:10px 24px;
+  flex-basis:100%;
+  margin:0;
+  padding-inline-start:22px;
+}
+#app .homeSetup li::marker {color:var(--accent);font-weight:700}
+#app .clayScope .homeSetup .change {margin:0}
+#app .site-last-check,#modal .site-last-check {color:var(--muted);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}
+#app .site .site-last-check {display:block;margin-top:3px}
+#app .clayScope .c button.service {height:auto;min-height:113px}
+body[data-dark=yes] #app :is(.ipbox span,.last,.axis,.legend,.origin),
+body[data-dark=yes] #app .delay.rank0,
+body[data-dark=yes] #modal :is(.axis,.origin,.quiet) {color:var(--muted)}
 #app .clayScope .c .rates {gap:8px}
 #app .clayScope .c .rateTrend {width:96px;max-width:100%;height:20px}
 .rateTrend polyline {fill:none;stroke:var(--accent);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}

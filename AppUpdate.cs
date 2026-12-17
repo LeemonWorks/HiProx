@@ -1,6 +1,5 @@
 using Velopack;
 using Velopack.Sources;
-using Microsoft.Win32;
 
 static class AppUpdate {
  internal const string Repo="https://github.com/LeemonWorks/HiProx";
@@ -22,7 +21,7 @@ static class AppUpdate {
   if(cause is HttpRequestException {StatusCode:System.Net.HttpStatusCode.Forbidden})return "GitHub 拒绝请求，可能已限流。请稍后重试或手动下载。";
   if(cause is HttpRequestException {StatusCode:System.Net.HttpStatusCode.NotFound})return "发布文件暂不可用，请稍后重试。";
   if(cause is UnauthorizedAccessException)return "无法写入更新目录，请检查文件夹权限。";
-  if(cause is JsonException or FormatException)return "无法读取更新清单，请稍后重试。";
+   if(cause is JsonException or FormatException)return "无法读取更新清单，请稍后重试。";
   if(e is HttpRequestException||cause is System.Net.Sockets.SocketException or System.Security.Authentication.AuthenticationException)
    return "无法连接 GitHub，请检查网络或手动下载。";
   if(cause is IOException)return "更新文件读写失败，请检查磁盘空间和文件占用。";
@@ -41,38 +40,35 @@ static class AppUpdate {
  });
  #else
  internal static async Task<Version> LatestVersion(bool api,CancellationToken token){
-  using var http=new HttpClient{Timeout=TimeSpan.FromSeconds(20)};
+   using var http=new HttpClient{Timeout=TimeSpan.FromSeconds(20),MaxResponseContentBufferSize=2*1024*1024};
   http.DefaultRequestHeaders.UserAgent.ParseAdd("HiProx/4");
   var url=api?"https://api.github.com/repos/LeemonWorks/HiProx/releases/latest":Feed+"releases.win.json";
   using var doc=JsonDocument.Parse(await http.GetStringAsync(url,token));
-  var info=doc.RootElement;
-  if(api){
-   var tag=info.GetProperty("tag_name").GetString();
-   if(tag?.StartsWith('v')==true&&Version.TryParse(tag.Substring(1),out var v)&&v.Build>=0&&v.Revision<0&&
-      info.GetProperty("assets").EnumerateArray().Any(x=>x.GetProperty("name").GetString()=="HiProx-Setup.exe"))return v;
-  }else{
-   foreach(var item in info.GetProperty("Assets").EnumerateArray()){
-    if(item.GetProperty("Type").GetString()=="Full")
-     return Validate(item.GetProperty("PackageId").GetString(),item.GetProperty("Version").GetString(),item.GetProperty("FileName").GetString(),item.GetProperty("SHA256").GetString());
+   var info=doc.RootElement;
+   static JsonElement Property(JsonElement value,string name,JsonValueKind kind){
+    if(value.ValueKind!=JsonValueKind.Object||!value.TryGetProperty(name,out var field)||field.ValueKind!=kind)
+     throw new JsonException("更新清单字段无效。");
+    return field;
    }
+   static string Text(JsonElement value,string name)=>Property(value,name,JsonValueKind.String).GetString();
+   if(api){
+    var tag=Text(info,"tag_name");
+    if(tag?.StartsWith('v')==true&&Version.TryParse(tag.Substring(1),out var v)&&v.Build>=0&&v.Revision<0&&
+       Property(info,"assets",JsonValueKind.Array).EnumerateArray().Any(x=>Text(x,"name")=="HiProx-Setup.exe"))return v;
+   }else{
+    Version newest=null;
+    foreach(var item in Property(info,"Assets",JsonValueKind.Array).EnumerateArray()){
+     if(Text(item,"Type")!="Full")continue;
+     var version=Validate(Text(item,"PackageId"),Text(item,"Version"),Text(item,"FileName"),Text(item,"SHA256"));
+     if(newest==null||version>newest)newest=version;
+    }
+    if(newest!=null)return newest;
   }
   throw new InvalidDataException("未找到适用的安装包，请查看发布页。");
  }
  #endif
- internal static Pref ReadLegacy(string folder){
-  var dir=Directory.Exists(Path.Combine(folder,"data"))?Path.Combine(folder,"data"):folder;
-  var file=new FileInfo(Path.Combine(dir,"settings.bin"));
-  if(!file.Exists||file.Length<=0||file.Length>128*1024*1024)throw new InvalidDataException("请选择旧版 HiProx 的 data 文件夹。");
-  if(string.Equals(file.FullName,Store.FileOf("settings.bin"),StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("请选择旧版的配置目录。");
-  var bytes=ProtectedData.Unprotect(File.ReadAllBytes(file.FullName),null,DataProtectionScope.CurrentUser);
-  try{
-   var p=JsonSerializer.Deserialize<Pref>(bytes);
-   if(p?.Sources==null||p.Ui==null||p.Strategy==null||p.Rules==null||p.Sources.Any(x=>x==null||string.IsNullOrWhiteSpace(x.Body)))
-    throw new InvalidDataException("旧配置内容不完整。");
-   p.Ui.Validate();p.Strategy.Validate();
-   if(p.Ui is {Fast:300,Good:900,Slow:1800}){p.Ui.Fast=150;p.Ui.Good=250;p.Ui.Slow=400;}
-   return p;
-  }finally{CryptographicOperations.ZeroMemory(bytes);}
+  internal static Pref ReadLegacy(string folder){
+   return Shell.ReadLegacyConfig(folder);
  }
 }
 
@@ -90,10 +86,14 @@ partial class Shell {
  string updateStatus="";
  bool downloading;
  bool updateFailed;
- async Task CheckRelease(bool background){
-  if(smoke||quitting||downloading)return;
-  downloading=true;updateFailed=false;readyRelease=null;updateStatus="正在检查更新…";Render();
-  try{
+  async Task CheckRelease(bool background){
+   if(smoke||quitting||downloading)return;
+   #if !NET6_0
+   updateToken="";
+   #endif
+   downloading=true;updateFailed=false;readyRelease=null;updateStatus="正在检查更新…";
+   try{
+    Render();
    #if NET6_0
    var version=await AppUpdate.WithFallback(api=>AppUpdate.LatestVersion(api,updateStop.Token),updateStop.Token);
    readyRelease=version>AppUpdate.Current?version:null;
@@ -141,27 +141,13 @@ partial class Shell {
   #endif
  }
  async Task UpdateCommand(string op,JsonElement msg){
-  if(smoke||!IsVisible)return;
+   if(smoke||quitting||!IsVisible)return;
   if(op=="appUpdateManual"){
    using var browser=Process.Start(new ProcessStartInfo(AppUpdate.Latest){UseShellExecute=true});
    return;
   }
-  if(op=="legacyImport"){
-   if(pref.Sources.Count!=0)throw new InvalidDataException("已有订阅，请先备份并使用备份恢复功能。");
-   #if NET6_0
-   using var picker=new System.Windows.Forms.FolderBrowserDialog{Description="选择旧版 HiProx 的 data 文件夹",ShowNewFolderButton=false};
-   if(picker.ShowDialog()!=System.Windows.Forms.DialogResult.OK)return;
-   var folder=picker.SelectedPath;
-   #else
-   var picker=new OpenFolderDialog{Title="选择旧版 HiProx 的 data 文件夹"};
-   if(picker.ShowDialog(this)!=true)return;
-   var folder=picker.FolderName;
-   #endif
-   var p=await Task.Run(()=>AppUpdate.ReadLegacy(folder));
-   if(quitting)return;
-   if(p.Sources.Count==0){Store.Save("settings.bin",p);pref=p;generation++;}
-   else await Apply(p);
-   Log("已导入旧版设置和 "+p.Sources.Count+" 份订阅，原文件已保留");
+   if(op=="legacyImport"){
+    await ImportLegacy(msg);
    return;
   }
   if(op=="toggleUpdates"){
@@ -182,9 +168,9 @@ partial class Shell {
    return;
   }
   #if !NET6_0
-  if(readyRelease==null||updateToken==""||msg.GetProperty("token").GetString()!=updateToken)throw new InvalidDataException("请重新检查更新。");
-   if(!Version.TryParse(readyRelease.Version.ToString(),out var target)||target.Build<0||
-      new Version(target.Major,target.Minor,target.Build)<=new Version(typeof(Program).Assembly.GetName().Version.ToString(3)))
+   if(op!="appUpdateInstall"||downloading||readyRelease==null||updateToken==""||msg.GetProperty("token").GetString()!=updateToken)
+    throw new InvalidDataException("请重新检查更新。");
+    if(AppUpdate.Validate(readyRelease.PackageId,readyRelease.Version.ToString(),readyRelease.FileName,readyRelease.SHA256)<=AppUpdate.Current)
     throw new InvalidDataException("更新包不是更新的版本，请重新检查。");
    updater.WaitExitThenApplyUpdates(readyRelease,false,true,CaptureRestart().Arguments().ToArray());
   updateToken="";Quit();

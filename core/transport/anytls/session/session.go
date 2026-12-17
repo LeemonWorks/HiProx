@@ -190,12 +190,20 @@ func (s *Session) confirmOpen(sid uint32) {
 
 // OpenStream is used to create a new stream for CLIENT
 func (s *Session) OpenStream() (*Stream, error) {
+	return s.openStream(nil)
+}
+
+func (s *Session) openStream(onClose func(*Session)) (*Stream, error) {
 	if s.IsClosed() {
 		return nil, io.ErrClosedPipe
 	}
 
 	sid := s.streamId.Add(1)
 	stream := newStream(sid, s)
+	// A peer FIN may close the stream as soon as it enters the session map.
+	if onClose != nil {
+		stream.dieHook = func() { onClose(s) }
+	}
 
 	if sid >= 2 && s.peerVersion.Load() >= 2 {
 		s.watchOpen(sid)
@@ -205,7 +213,9 @@ func (s *Session) OpenStream() (*Stream, error) {
 		return nil, err
 	}
 
-	s.buffering = false // proxy Write it's SocksAddr to flush the buffer
+	s.connLock.Lock()
+	s.buffering = false // the next write flushes the buffered address
+	s.connLock.Unlock()
 
 	s.streamLock.Lock()
 	defer s.streamLock.Unlock()

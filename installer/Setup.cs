@@ -33,7 +33,7 @@ static partial class Setup {
  static bool IsLocalAbsolute(string path)=>path.Length>=3&&
   ((path[0]>='A'&&path[0]<='Z')||(path[0]>='a'&&path[0]<='z'))&&
   path[1]==':'&&(path[2]=='\\'||path[2]=='/');
- static string NormalizeDirectory(string path){
+  internal static string NormalizeDirectory(string path){
   var full=Path.GetFullPath(path.Replace('/','\\'));
   return full==Path.GetPathRoot(full)?full:full.TrimEnd('\\');
  }
@@ -96,12 +96,12 @@ static partial class Setup {
    if(new DriveInfo(Path.GetPathRoot(output)).AvailableFreeSpace<(upgrade?asset.Size:stream.Length))
     throw new IOException("解包磁盘空间不足。");
   var checksum=upgrade?asset.SHA256:typeof(Setup).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(a=>a.Key=="PayloadHash").Value;
-  if(upgrade)stream.Seek(-asset.Size,SeekOrigin.End);
+   if(upgrade)stream.Seek(-asset.Size,SeekOrigin.End);
   const int bufferSize=128*1024;
   using var target=new FileStream(output,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,bufferSize);
   stream.CopyTo(target,bufferSize);
   target.Position=0;
-  using var sha256=SHA256.Create();
+   using var sha256=SHA256.Create();
    if(!string.Equals(Convert.ToHexString(sha256.ComputeHash(target)),checksum,StringComparison.OrdinalIgnoreCase))
    throw new InvalidDataException("安装文件校验失败，请重新下载。");
  }
@@ -174,8 +174,9 @@ static partial class Setup {
      await Upgrade(path,payload,progress,token);
      return;
     }
-    using var guard=new Mutex(false,AppMutex,out bool available);
-    if(!available)throw new IOException("HiProx 正在运行。请先从托盘退出，再点击重试。");
+     using var guard=new Mutex(false,AppMutex,out bool available);
+     if(!available)throw new IOException("HiProx 正在运行。请先从托盘退出，再点击重试。");
+     token.ThrowIfCancellationRequested();
     if(Legacy){
      progress.Report("正在安装兼容版并校验文件…");
      await Task.Run(()=>InstallLegacy(path,payload,false));

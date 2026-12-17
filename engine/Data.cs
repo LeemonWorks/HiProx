@@ -20,9 +20,13 @@ record Source(string Name,string Url,string Body,DateTime Updated){ public int H
  public double? RemainingPercent {get;init;}
  public DateTimeOffset? Expires {get;init;}
  public string Usage {get;init;}="";
- public string Remark {get;init;}="";
+  public string Remark {get;init;}="";
+  public SubscriptionRequest Request {get;init;}=new();
+  public string DetectedAgent {get;init;}="";
+  public string AutomaticTitle {get;init;}="";
+  public SubscriptionStats Integrity {get;init;}
 }
-class Pref { public bool CheckUpdates {get;set;}
+partial class Pref { public bool CheckUpdates {get;set;}
  public DesktopPrefs Ui {get;set;}=new();
   public StrategySettings Strategy {get;set;}=new();
  public List<Source> Sources {get;set;}=new();
@@ -39,7 +43,9 @@ class Pref { public bool CheckUpdates {get;set;}
  public bool Connect {get;set;}
  public string ManualPrimary {get;set;}="";
  public string Last {get;set;}="";
- public Dictionary<string,string> Selections {get;set;}=new();
+  public Dictionary<string,string> Selections {get;set;}=new();
+  public Dictionary<string,string[]> StandbySelections {get;set;}=new();
+  public Dictionary<string,string[]> FailedPrimaries {get;set;}=new();
  public string Backup2 {get;set;}="";
  public string Backup {get;set;}="";
  public bool ReferenceCheck {get;set;}
@@ -77,9 +83,9 @@ sealed record StrategySettings {
  public string AlternateUrl {get;init;}="";
  public int MainTimeoutSeconds {get;init;}=8;
  public int FailoverFailures {get;init;}=3;
- public int Backup1Seconds {get;init;}=30;
+  public int Backup1Seconds {get;init;}=60;
  public int Backup2Seconds {get;init;}=60;
- public int OrdinarySeconds {get;init;}=600;
+  public int OrdinarySeconds {get;init;}=900;
  public string TestUrl {get;init;}="";
  public string Dns {get;init;}="";
   public int Port {get;init;}
@@ -99,7 +105,7 @@ sealed record StrategySettings {
    &&(url.HostNameType is UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6)
    &&url.UserInfo==""&&!value.Any(char.IsWhiteSpace)&&!value.Contains('#')&&!value.Contains('\\');
 
-  if(Mode is not ("manual" or "stable" or "performance"))throw new InvalidDataException("无效的线路策略");
+   if(Mode is not ("manual" or "stable" or "performance" or "speed" or "latency"))throw new InvalidDataException("无效的线路策略");
   Range(MainTimeoutSeconds,1,8,"主线路超时（秒）");
   Range(FailoverFailures,1,10,"连续失败次数");
   Range(Backup1Seconds,5,80,"第一备用周期（秒）");
@@ -136,42 +142,73 @@ static class Store {
  public static string FileOf(string name)=>Path.Combine(Root,name);
  public static void Save<T>(string name,T data){
   Directory.CreateDirectory(Root);
-  var path=FileOf(name);
-  File.WriteAllBytes(path+".tmp",ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(data),null,DataProtectionScope.CurrentUser));
-  File.Move(path+".tmp",path,true);
+  SaveEncrypted(FileOf(name),data);
  }
- public static T Load<T>(string name) where T:new()=> File.Exists(FileOf(name))?JsonSerializer.Deserialize<T>(ProtectedData.Unprotect(File.ReadAllBytes(FileOf(name)),null,DataProtectionScope.CurrentUser)):new();
+ public static void SaveEncrypted<T>(string path,T data){
+   var json=JsonSerializer.SerializeToUtf8Bytes(data);
+   byte[] encrypted;
+   try{encrypted=ProtectedData.Protect(json,null,DataProtectionScope.CurrentUser);}
+   finally{CryptographicOperations.ZeroMemory(json);}
+   var temporary=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+   try{
+    using(var file=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+     file.Write(encrypted);
+     file.Flush(true);
+    }
+    File.Move(temporary,path,true);
+   }finally{
+    try{File.Delete(temporary);}catch(IOException){}catch(UnauthorizedAccessException){}
+   }
+  }
+  public static T Load<T>(string name) where T:new(){
+   byte[] encrypted;
+   try{encrypted=File.ReadAllBytes(FileOf(name));}
+   catch(FileNotFoundException){return new();}
+   catch(DirectoryNotFoundException){return new();}
+   var json=ProtectedData.Unprotect(encrypted,null,DataProtectionScope.CurrentUser);
+   try{
+    var value=JsonSerializer.Deserialize<T>(json);
+    if(value is null)throw new InvalidDataException("本机保存的数据为空");
+    return value;
+   }finally{CryptographicOperations.ZeroMemory(json);}
+  }
  public static Dictionary<object,object> Parse(string s){
   if(s.Length>8000000) throw new InvalidDataException("订阅超过 8 MB");
   try{return new DeserializerBuilder().WithAttemptingUnquotedStringTypeDeserialization().Build().Deserialize<Dictionary<object,object>>(s)??throw new Exception();}
   catch{throw new InvalidDataException("需要 Clash YAML 配置，无法读取此内容");}
  }
- public static List<Source> Local(){
-  string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"io.github.clash-verge-rev.clash-verge-rev");
-  var p=Parse(File.ReadAllText(Path.Combine(dir,"profiles.yaml")));
-  var list=new List<Source>();
-  foreach(var item in ((List<object>)p["items"]).OfType<Dictionary<object,object>>().OrderByDescending(x=>Equals(x.GetValueOrDefault("uid"),p["current"]))){
-   if(item["type"].ToString()!="remote")continue;
-   string f=Path.Combine(dir,"profiles",Path.GetFileName(item["file"].ToString()));
-   if(File.Exists(f))list.Add(new("Verge "+(list.Count+1),item.GetValueOrDefault("url")?.ToString()??"",File.ReadAllText(f),DateTime.UtcNow));
+  public static List<Source> Local(){
+   static string Read(string path){
+    using var file=File.OpenRead(path);
+    if(file.Length>8_000_000)throw new InvalidDataException("本机订阅文件超过 8 MB");
+    using var reader=new StreamReader(file);
+    return reader.ReadToEnd();
+   }
+   string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"io.github.clash-verge-rev.clash-verge-rev");
+   var p=Parse(Read(Path.Combine(dir,"profiles.yaml")));
+   var list=new List<Source>();
+   if(p.GetValueOrDefault("items") is not List<object> items)throw new InvalidDataException("本机订阅索引格式无效");
+   long total=0;
+   foreach(var item in items.OfType<Dictionary<object,object>>().OrderByDescending(x=>Equals(x.GetValueOrDefault("uid"),p.GetValueOrDefault("current")))){
+    if(!Equals(item.GetValueOrDefault("type"),"remote"))continue;
+    var name=Path.GetFileName(item.GetValueOrDefault("file")?.ToString());
+    if(string.IsNullOrEmpty(name)||name is "." or ".."||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0)continue;
+    string f=Path.Combine(dir,"profiles",name);
+    if(!File.Exists(f))continue;
+    var body=Read(f);
+    total+=body.Length;
+    if(total>32*1024*1024||list.Count>=3000)throw new InvalidDataException("本机已缓存的订阅总量超出导入限制");
+    list.Add(new("Verge "+(list.Count+1),item.GetValueOrDefault("url")?.ToString()??"",body,DateTime.UtcNow));
   }
   if(list.Count==0) throw new InvalidDataException("未找到本机已缓存的订阅");
   return list;
  }
- public static async Task<Source> Fetch(string url,string name){
-  if(!Uri.TryCreate(url,UriKind.Absolute,out var uri)||uri.Scheme!="https")throw new InvalidDataException("请使用 HTTPS 订阅地址");
-  using var client=new HttpClient(){Timeout=TimeSpan.FromSeconds(22),MaxResponseContentBufferSize=8000000};
-  client.DefaultRequestHeaders.UserAgent.ParseAdd("clash-verge/2.5.10");
-  using var resp=await client.GetAsync(uri);
-  if(!resp.IsSuccessStatusCode)throw new InvalidDataException("订阅返回 HTTP "+(int)resp.StatusCode);
-  string header=resp.Headers.TryGetValues("Subscription-Userinfo",out var info)?string.Join(";",info):"";
-  string usage=SubscriptionUsage.Describe(header,out var remaining,out var expires);
-  return new(name,url,await resp.Content.ReadAsStringAsync(),DateTime.UtcNow){Usage=usage,RemainingPercent=remaining,Expires=expires};
- }
+ public static Task<Source> Fetch(string url,string name,int localPort=0)=>
+  SubscriptionDownload.Fetch(new(name,url,"",default),localPort);
 }
 class Line {
  public readonly BenchReading Bench=new();
- public string Id,Name,Region,Type,Source,Signature;
+ public string Id,Name,Region,Type,Source,Signature,LegacySignature;
  public int SourceIndex;
  public bool IsNotice=>Regex.IsMatch(Name??"","流量|重置|到期|更新订阅|剩余|过期|官网");
  public Map Def;
@@ -199,22 +236,25 @@ class Line {
    var sub=pref.Sources[sourceIndex];
    var doc=Store.Parse(sub.Body);
    if(doc.GetValueOrDefault("proxies") is not List<object> nodes || nodes.Count==0)throw new InvalidDataException(sub.Name+" 没有 proxies 节点");
-   foreach(var raw in nodes.OfType<Dictionary<object,object>>()){
-    if(++n>3000)throw new InvalidDataException("节点总数超过 3000");
-    var d=raw.ToDictionary(k=>k.Key.ToString(),k=>k.Value);
-    if(!d.ContainsKey("server")||!d.ContainsKey("type")||!d.ContainsKey("name"))throw new InvalidDataException("节点缺少服务器、类型或名称");
+    foreach(var node in nodes){
+     if(++n>3000)throw new InvalidDataException("节点总数超过 3000");
+     if(node is not Dictionary<object,object> raw)throw new InvalidDataException("节点必须是配置对象");
+     var d=raw.ToDictionary(k=>k.Key.ToString(),k=>k.Value);
+     if(d.GetValueOrDefault("server")==null||d.GetValueOrDefault("type")==null||d.GetValueOrDefault("name")==null)
+      throw new InvalidDataException("节点缺少服务器、类型或名称");
     string name=d["name"].ToString(),type=d["type"].ToString().ToLowerInvariant();
     if(d.ContainsKey("dialer-proxy")||d.ContainsKey("interface-name")||d.ContainsKey("private-key-file")||d.ContainsKey("certificate")||d.ContainsKey("ca"))throw new InvalidDataException("不支持依赖其他节点或本地文件的配置");
     d.Remove("name");
-    string signature=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(d.OrderBy(k=>k.Key))));
+     var (signature,legacy)=NodeIdentity.Signatures(d);
     string id="L"+n;
     d["name"]=id;
     // A separate timeout lets sing-quic share the pending handshake across callers.
     if(type=="hysteria2")d.TryAdd("handshake-timeout",10);
-    lines.Add(new(){Name=name,Source=sub.Name,SourceIndex=sourceIndex,Entry=d["server"]+"|"+d.GetValueOrDefault("port"),Type=type,Signature=signature,Def=d,Id=id,Region=Areas.FirstOrDefault(x=>Regex.IsMatch(name,x.Value,RegexOptions.IgnoreCase)).Key??"其他"});
+     lines.Add(new(){Name=name,Source=sub.Name,SourceIndex=sourceIndex,Entry=NodeIdentity.Entry(d),Type=type,Signature=signature,LegacySignature=legacy,Def=d,Id=id,Region=Areas.FirstOrDefault(x=>Regex.IsMatch(name,x.Value,RegexOptions.IgnoreCase)).Key??"其他"});
    }
   }
-  var blocked=lines.Where(x=>pref.Exclude.Contains("地区/"+x.Region)).Select(x=>x.Signature).ToHashSet();
+   NodeIdentity.InheritSelections(pref,lines);
+   var blocked=lines.Where(x=>pref.Exclude.Contains("地区/"+x.Region)).Select(x=>x.Signature).ToHashSet();
   foreach(var l in lines){
    l.Filtered=blocked.Contains(l.Signature)||pref.Exclude.Contains("协议/"+l.Type)||pref.Exclude.Contains("节点/"+l.Source+"/"+l.Name)||keys.Any(k=>l.Name.Contains(k,StringComparison.OrdinalIgnoreCase))||
    (pref.Exclude.Contains("提示信息")&&l.IsNotice)||

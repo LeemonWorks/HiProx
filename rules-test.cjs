@@ -17,6 +17,8 @@ const harness=`
  const btn=(label,fn,cls='outline',attr='')=>'<button class="'+cls+'" onclick="'+fn+'" '+attr+'>'+label+'</button>'
  const check=(id,label,value)=>'<label><input id="'+id+'" '+(value?'checked':'')+'>'+label+'</label>'
  const panel=(title,content,type)=>{activeDialog=type;dialog=title+content}
+ let confirmAnswer
+ const confirmPanel=(title,content,label,answer)=>{panel(title,content,'confirmation');confirmAnswer=answer}
  const hide=()=>{activeDialog='';dialog=''}
  const send=(op,args)=>sent.push({op,...args})
  const render=()=>{html=rulesView()}
@@ -28,7 +30,7 @@ const harness=`
  function enter(rows=[]){
   d.rules=rows
   editingRules=rows.map(r=>({...r}))
-  ruleDirty=false;ruleHost=''
+  ruleDirty=false;ruleHost='';ruleProcess=''
   resetRuleTools();render()
  }
  function preview(fields={}){
@@ -225,4 +227,75 @@ scenario('全局模式或无订阅时保留原确认分支和页面重置行为'
  setRuleEnabled(0,true);requestRules('save');preview({warnings:['覆盖']})
  assert.equal(saves().length,1)
  assert.match(dialog,/添加订阅后生效/)
+`)
+
+scenario('进程和域名关键词参与预览，显示同一连接的规则冲突',`
+ enter([row('Test App.EXE','DIRECT',true,'PROCESS-NAME'),
+  row('test app.exe','REJECT',true,'PROCESS-NAME'),
+  row('EXAMPLE','REJECT',true,'DOMAIN-KEYWORD'),
+  row('example','MAIN',true,'DOMAIN-KEYWORD')])
+ assert.match(html,/域名关键词/)
+ assert.match(html,/应用进程/)
+ assert.match(html,/第 2 条与第 1 条/)
+ assert.match(html,/第 4 条与第 3 条/)
+ editRule(0);$('ruleType').value='PROCESS-NAME';ruleExample()
+ assert.match($('exampleTip').textContent,/不带路径/)
+ $('ruleType').value='DOMAIN-KEYWORD';ruleExample()
+ assert.match($('exampleTip').textContent,/字面关键词/)
+ hide()
+ ruleProcess='Test App.EXE';requestRules('check')
+ assert.equal(last().host,'')
+ assert.equal(last().process,'Test App.EXE')
+ ruleHost='www.example.org';requestRules('check')
+ assert.equal(last().host,'www.example.org')
+ preview({current:'第 1 条',result:'第 1 条',conflict:'远程 <冲突>',currentConflict:'当前冲突'})
+ assert.equal($('ruleConflict').textContent,'远程 <冲突>')
+ assert.equal($('ruleCurrentConflict').textContent,'当前冲突')
+ assert.match(rulesView(),/远程 &lt;冲突&gt;/)
+ moveRule(2,-1)
+ assert.equal(last().host,'www.example.org')
+ assert.equal(last().process,'Test App.EXE')
+`)
+
+scenario('远程规则集独立管理，变更触发重新检查并保留草稿',`
+ enter([row('example.org')]);setRuleEnabled(0,false)
+ addRemoteRules()
+ $('remoteRuleName').value=' 例子 '
+ $('remoteRuleUrl').value='http://example.test/rules'
+ $('remoteRuleAction').value='DIRECT'
+ changeRemoteRules('add')
+ assert.match(toastMessage,/HTTPS/)
+ assert.equal(activeDialog,'remoteRulesAdd')
+ $('remoteRuleUrl').value='https://example.test/rules'
+ changeRemoteRules('add')
+ assert.deepEqual(last(),{op:'remoteRules',command:'add',name:'例子',url:'https://example.test/rules',action:'DIRECT'})
+ assert.equal(activeDialog,'')
+ ruleProcess='test.exe';requestRules('check')
+ const stale=last().id
+ const old=d
+ const set={id:'fixture-id',name:'<远程>',enabled:true,count:3,action:'DIRECT',updated:'2026-12-01T00:00:00Z'}
+ d={...old,remoteRuleSets:[set],generation:2,busy:true}
+ syncRuleContext(old)
+ assert.match(html,/&lt;远程&gt;/)
+ assert.doesNotMatch(html,/<远程>/)
+ ruleReply({kind:'rulePreview',id:stale,result:'过期',warnings:[]})
+ assert.equal(ruleMatch,null)
+ const busy=d;d={...d,busy:false};syncRuleContext(busy)
+ assert.equal(last().process,'test.exe')
+ preview({result:'命中远程规则'})
+ assert.equal($('ruleDraft').textContent,'命中远程规则')
+ changeRemoteRules('update',0)
+ assert.deepEqual(last(),{op:'remoteRules',command:'update',id:'fixture-id'})
+ changeRemoteRules('enable',0)
+ assert.deepEqual(last(),{op:'remoteRules',command:'enable',id:'fixture-id',enabled:false})
+ removeRemoteRules(0)
+ assert.match(dialog,/&lt;远程&gt;/)
+ confirmAnswer(false)
+ assert.equal(last().command,'enable')
+ removeRemoteRules(0)
+ confirmAnswer(true)
+ assert.deepEqual(last(),{op:'remoteRules',command:'remove',id:'fixture-id'})
+ assert.equal(ruleDirty,true)
+ assert.equal(editingRules[0].Enabled,false)
+ assert.equal(saves().length,0)
 `)

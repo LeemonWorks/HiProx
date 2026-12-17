@@ -52,7 +52,7 @@ class Smoke {
     return new(HttpStatusCode.OK){Content=JsonContent.Create(new{now=Selected[id]})};
   }
  }
- static Engine FixtureEngine(Pref p,Action<string> log,FixtureApi api,Func<DateTime> now=null)=>new(p,log){
+ static Engine FixtureEngine(Pref p,Action<string> log,FixtureApi api,Func<DateTime> now=null,Func<Line,double?> speed=null)=>new(p,log,speed){
   Api=new HttpClient(api){BaseAddress=new Uri("http://fixture.invalid/")},
   TestUrl="http://first.invalid/delay",Alternate="http://second.invalid/delay",
   UtcNow=now??(()=>DateTime.UtcNow),NetworkAvailable=()=>true
@@ -64,8 +64,13 @@ class Smoke {
   foreach(int ms in measurements.TakeLast(20))recent.Add(ms,now);
   var history=q.History;
   Check(history.SequenceEqual(measurements.TakeLast(40).Select(ms=>Math.Max(0,ms))),"wrong history window or failure sample");
-  history[0]=999;
-  Check(q.History[0]==6&&q.Score==recent.Score&&q.Failures==1,"history changed score or internal state");
+   history[0]=999;
+   Check(q.History[0]==6&&q.Score==recent.Score&&q.Failures==1,"history changed score or internal state");
+   var active=new Quality();
+   active.Add(42,now);
+   active.SetManualMedian(0,now.AddSeconds(1));
+   Check(active.DisplayMs==0&&active.LastMs==42&&active.Failures==0&&active.SampleCount==1,"diagnostic altered route evidence");
+   Check(active.Ready(now.AddSeconds(90))&&!active.Ready(now.AddSeconds(91)),"health freshness changed");
  }
  static void PolicyFixture(){
   var now=new DateTime(2026,1,1,0,0,0,DateTimeKind.Utc);
@@ -133,10 +138,24 @@ class Smoke {
    mock.Delay[a.Id]=50;mock.Delay[b.Id]=20;mock.Delay[c.Id]=200;
    await sticky.Manual(a,false);await sticky.Probe(b);await sticky.Probe(c);
    Check(route.Backups.SequenceEqual(new[]{b,c}),"initial backup order");
-   for(int i=0;i<21;i++){b.Q.Add(800,DateTime.UtcNow);c.Q.Add(10,DateTime.UtcNow);}
-   Check(c.Q.Score>b.Q.Score&&route.Backups.SequenceEqual(new[]{b,c}),"backup order churned on latency");
+    for(int i=0;i<21;i++){b.Q.Add(800,DateTime.UtcNow);c.Q.Add(10,DateTime.UtcNow);}
+    Check(c.Q.Score>b.Q.Score&&route.Backups.SequenceEqual(new[]{b,c}),"backup order churned on latency");
     sticky.ResumeAuto();
-    mock.Delay[a.Id]=0;
+    var refreshedPref=p.Copy();
+    sticky.Remember(refreshedPref);
+    var refreshedApi=new FixtureApi();
+    using(var refreshed=FixtureEngine(refreshedPref,log,refreshedApi)){
+     foreach(var line in refreshed.Lines)refreshedApi.Delay[line.Id]=line.Signature==b.Signature?800:20;
+     await refreshed.Warm();
+     var restored=refreshed.Routes[0];
+     Check(restored.Active.Signature==a.Signature&&restored.Backups.Select(l=>l.Signature).SequenceEqual(new[]{b.Signature,c.Signature}),
+      "refresh reordered remembered standbys");
+     refreshed.ResetNetwork();
+     await refreshed.Probe(restored.Active);
+     await refreshed.Probe(refreshed.Lines[2]);await refreshed.Probe(refreshed.Lines[1]);
+     Check(restored.Backups.Select(l=>l.Signature).SequenceEqual(new[]{b.Signature,c.Signature}),"recovery reordered standbys");
+    }
+     mock.Delay[a.Id]=0;
     for(int i=0;i<3;i++)await sticky.Probe(a);
    await sticky.Decide(route);
    Check(route.Active==b,"failover ignored displayed standby");
@@ -177,8 +196,9 @@ class Smoke {
   }
   var fallbackPref=p.Copy();
   fallbackPref.Strategy=new(){TestUrl="http://fail-target.invalid/",AlternateUrl="http://second.invalid/",Mode="performance"};
-  var fallbackApi=new FixtureApi();
-   using(var test=FixtureEngine(fallbackPref,log,fallbackApi)){
+   var fallbackApi=new FixtureApi();
+   var optimizationClock=DateTime.UtcNow;
+    using(var test=FixtureEngine(fallbackPref,log,fallbackApi,()=>optimizationClock)){
    var route=test.Routes[0];var a=test.Lines[0];var b=test.Lines[1];
    fallbackApi.Delay[a.Id]=800;fallbackApi.Delay[b.Id]=40;
    await test.Manual(a,false);test.ResumeAuto();
@@ -188,7 +208,10 @@ class Smoke {
    Check(route.Active==a,"protection lost");
    var unlocked=fallbackPref.Copy();unlocked.Strategy=unlocked.Strategy with{ProtectionMinutes=0};
    test.UpdateStrategy(unlocked);
-   for(int i=0;i<3;i++){await test.Probe(a);await test.Probe(b);await test.Decide(route);}
+    for(int i=0;i<3;i++){
+     optimizationClock=optimizationClock.AddSeconds(5);
+     await test.Probe(a);await test.Probe(b);await test.Decide(route);
+    }
     Check(route.Active==b,"performance mode ignored sustained improvement");
     log("alternate target and protected performance switch PASS");
   }
@@ -226,7 +249,7 @@ class Smoke {
   await Reject(e.Manual(e.Lines[5],false),"过滤");
   Check(r.Pinned==main&&r.Backups.First()==preferred,"manual selections not applied");
   var now=DateTime.UtcNow;
-  preferred.Q.Add(0,now.AddSeconds(-31));
+   preferred.Q.Add(0,now.AddSeconds(-61));
   Check(r.DueBackups(now).FirstOrDefault()==preferred,"failed preferred backup was not scheduled for warming");
   await e.Probe(preferred);
 
@@ -279,6 +302,89 @@ class Smoke {
   await Reject(strictEngine.Manual(strictEngine.Lines[3],false),"地区");
   await Reject(strictEngine.Manual(strictEngine.Lines[3],true),"地区");
    log("manual, backup and quality fixture passed");
+  }
+  static async Task StrategyModesFixture(Action<string> log){
+   var at=new DateTime(2026,1,1,0,0,0,DateTimeKind.Utc);
+   var defaults=JsonSerializer.Deserialize<Pref>("{}");
+   Check(defaults.Interval==15&&defaults.Strategy is {Mode:"stable",Backup1Seconds:60,Backup2Seconds:60,OrdinarySeconds:900},
+    "strategy polling defaults");
+   foreach(string mode in new[]{"stable","manual","performance","speed","latency"}){
+    var now=at;
+    var p=new Pref{Global=true,Strategy=new(){Mode=mode,ProtectionMinutes=1,CooldownMinutes=0,RecoverySuccesses=1},
+     Sources={new("fixture","","""
+      proxies:
+       - {name: first, type: http, server: 127.0.0.1, port: 20401}
+       - {name: second, type: http, server: 127.0.0.1, port: 20402}
+      """,at)}};
+    var api=new FixtureApi();
+    var speeds=new Dictionary<Line,double?>();
+    using var e=FixtureEngine(p,log,api,()=>now,line=>speeds.GetValueOrDefault(line));
+    var route=e.Routes[0];var a=e.Lines[0];var b=e.Lines[1];
+    api.Delay[a.Id]=3000;api.Delay[b.Id]=20;
+    Check(e.QualityRank(a)==null,"unmeasured rank");
+    await e.Manual(a,false);e.ResumeAuto();
+    Check(e.QualityRank(a) is >0 and <20,"one sample earned excessive points");
+    await e.Manual(b,true);
+    for(int i=0;i<4;i++){
+     now=now.AddSeconds(5);
+     await e.Probe(a);await e.Probe(b);await e.Decide(route);
+    }
+    Check(route.Active==a,mode+" ignored protection");
+    Check(e.QualityRank(b)>e.QualityRank(a)&&e.QualityRank(b)<=65,"quality without speed or prior days");
+    a.Q.SetManualMedian(1,now);b.Q.SetManualMedian(5000,now);
+    a.Track.Observe(new(now,"192.0.2.1","JP","",""));
+    a.Track.Observe(new(now,"192.0.2.2","JP","",""));
+    a.Bench.DownloadFailed=true;
+    await e.Decide(route);
+    Check(route.Active==a,mode+" migrated on a diagnostic or exit change");
+    now=now.AddSeconds(40);
+    if(mode=="speed"){
+     api.Delay[a.Id]=20;api.Delay[b.Id]=3000;
+     speeds[b]=20;
+     for(int i=0;i<3;i++){
+      now=now.AddSeconds(5);
+      await e.Probe(a);await e.Probe(b);await e.Decide(route);
+     }
+     Check(route.Active==a,"speed optimized with only one measured line");
+     speeds[a]=2;
+    }
+    bool optimize=mode is "performance" or "speed" or "latency";
+    for(int i=0;i<3;i++){
+     now=now.AddSeconds(5);
+     await e.Probe(a);await e.Probe(b);await e.Decide(route);
+     await e.Decide(route);
+     Check(route.Active==(optimize&&i==2?b:a),mode+" used the wrong metric or reused comparison evidence");
+    }
+    var original=route.Active;
+    var backup=original==a?b:a;
+    api.Delay[original.Id]=0;
+    for(int i=0;i<3;i++)await e.Probe(original);
+    api.DelayReply=(id,url)=>id==original.Id&&url.Query.Contains("second.invalid")
+     ?new(HttpStatusCode.OK){Content=JsonContent.Create(new{delay=900})}:null;
+    await e.Decide(route);
+    Check(route.Active==original&&(mode=="manual"||original.Q.Failures==0),mode+" ignored recovery during independent review");
+    api.DelayReply=null;
+    for(int i=0;i<3;i++){
+     await e.Probe(original);await e.Decide(route);
+     Check(route.Active==(i==2&&mode!="manual"?backup:original),mode+" wrong confirmed failover");
+    }
+    if(mode=="manual")continue;
+    api.Delay[original.Id]=10;
+    api.Delay[backup.Id]=3000;
+    speeds[original]=20;
+    speeds[backup]=2;
+    now=now.AddMinutes(1);
+    for(int i=0;i<5;i++){
+     now=now.AddSeconds(5);
+     await e.Probe(original);await e.Probe(backup);await e.Decide(route);
+    }
+    Check(route.Active==backup&&route.FailedPrimaries.Contains(original.Signature),mode+" automatically returned to the failed primary");
+    e.Remember(p);
+    Check(p.Copy().FailedPrimaries[route.Key].Contains(original.Signature),"failover history did not round-trip");
+   }
+   Check(Engine.SpeedGain(null,10)==null&&Engine.SpeedGain(10,null)==null&&
+    Engine.SpeedGain(10,12)==null&&Engine.SpeedGain(10,13)==3,"speed requires fresh values on both lines and a meaningful gain");
+   log("polling defaults, overall quality, five modes, independent review and no failback PASS");
   }
   static async Task StabilityFixture(Action<string> log){
    var p=new Pref{Global=true,Sources={new("fixture","","""
@@ -495,7 +601,7 @@ class Smoke {
   Check(settings.Copy() is {Parallel:4,TimeoutSeconds:5,Compact:true},"saved tuning");
   Check(!settings.ReferenceCheck&&settings.MonitorSeconds==0,"legacy consent");
  }
- static async Task Reply(TcpListener t,CancellationToken stop){
+ internal static async Task Reply(TcpListener t,CancellationToken stop){
   try{while(!stop.IsCancellationRequested){
    using var conn=await t.AcceptTcpClientAsync(stop);
    // A cancelled probe may close this socket. Keep serving the next request.
@@ -645,7 +751,7 @@ class Smoke {
      MainExitFixture();file.WriteLine("offline main exit classification PASS");
      if(stabilityOnly){
      QualityFixture();PolicyFixture();
-     await ManualFixture(file.WriteLine);await StabilityFixture(file.WriteLine);
+      await ManualFixture(file.WriteLine);await StabilityFixture(file.WriteLine);await StrategyModesFixture(file.WriteLine);
      file.WriteLine("PASS");
      return;
     }
@@ -667,6 +773,23 @@ class Smoke {
     Check(AuthorSupport.Profile(invalid)=="","reject invalid profile");
    file.WriteLine("support profile and URL boundaries PASS "+AuthorSupport.Url);
    ImportCases.Run();
+   await SpeedChecks.Run();file.WriteLine("speed QA PASS");
+   var h=new DnsHistory();
+   var primaryDns=h.Add(new DnsReading("国内","223.5.5.5",35,140,""));
+   var altDns=new DnsHistory().Add(new DnsReading("国内","119.29.29.29",33,138,""));
+   Check(DnsHistory.Choose(new[]{primaryDns,altDns},primaryDns.Server,0)==primaryDns.Server,"DNS hysteresis");
+   for(int j=1;j<=3;j++){
+    var lost=h.Add(primaryDns with{Error="timeout"});
+    Check(DnsHistory.Choose(new[]{lost,altDns},primaryDns.Server,h.Failures)==(j<3?primaryDns.Server:altDns.Server),"DNS failure threshold");
+   }
+   Check(!DnsProbe.Public(IPAddress.Parse("198.18.0.1"))&&!DnsProbe.Public(IPAddress.Loopback),"reject fake answers");
+   Check(DnsHistory.Choose(new[]{primaryDns with{Error="timeout"}},primaryDns.Server,3)==null,"DNS all failed");
+   Check(Shell.NetworkHash("wifi|same gateway|network A")!=Shell.NetworkHash("wifi|same gateway|network B"),"network fingerprint");
+   var resolverFixture=new ResolverPlan{Enabled=true,Picks=new[]{"223.5.5.5","tls://9.9.9.9","119.29.29.29"}};
+   var resolverConfig=new Map();resolverFixture.Configure(resolverConfig,false,false);
+   var resolverPolicy=(Map)resolverConfig["dns"];
+   Check(((string[])resolverPolicy["proxy-server-nameserver"]).Single()==resolverFixture.Picks[2],"node resolver binding");
+   file.WriteLine("DNS ranking, profile identity and resolver bindings PASS");
    var sampleQuality=new Quality();var now=DateTime.UtcNow;
    foreach(var ms in new[]{72,83,700})sampleQuality.Add(ms,now);
    Check(sampleQuality.DisplayMs==83&&sampleQuality.LastMs==700,"median");
@@ -706,8 +829,9 @@ class Smoke {
    await SiteChecks.Run();await CheckSiteBatch();file.WriteLine("website status, selection, concurrency and cancellation PASS");
    QualityFixture();
    PolicyFixture();
-    await ManualFixture(file.WriteLine);
-    await StabilityFixture(file.WriteLine);
+     await ManualFixture(file.WriteLine);
+     await StabilityFixture(file.WriteLine);
+     await StrategyModesFixture(file.WriteLine);
    using var primary=new TcpListener(IPAddress.Loopback,0);primary.Start();
    using var backup=new TcpListener(IPAddress.Loopback,0);backup.Start();
    using var cancel=new CancellationTokenSource();
@@ -723,9 +847,34 @@ class Smoke {
    Check(p.Copy().Rules.SequenceEqual(p.Rules)&&UserRule.Policy(p,"claude.ai")=="MAIN"&&UserRule.Policy(p,"api.anthropic.com")=="AI","saved custom routing");
    var global=p.Copy();global.Global=true;
    global.Strategy=new(){KeepAliveSeconds=30,Dns="1.1.1.1",StopOnExhaustion=true};global.Google="美国";
+   global.SmartDns=new(){Enabled=true,Picks=new[]{"223.5.5.5","tls://9.9.9.9","119.29.29.29"}};
    using(var all=new Engine(global,file.WriteLine){TestUrl="http://192.0.2.1/generate_204",Alternate="http://192.0.2.1/generate_204"}){
     Check(all.Routes.Count==1&&Engine.BuildRules(global).Last()=="MATCH,MAIN","global selection");
     await all.Start();await all.Warm();
+    Check(all.SiteReady&&await all.BindSite(Engine.SiteCompareGroup,all.Lines.First(),CancellationToken.None)!=null,"site group unavailable");
+    file.WriteLine("smart DNS core + web group PASS");
+    if(Environment.GetEnvironmentVariable("HIPROX_DNS_PUBLIC_QA")=="1"){
+     using var limit=new CancellationTokenSource(30000);
+     var readings=await Task.WhenAll(Enumerable.Range(0,3).SelectMany(i=>DnsProbe.Servers(DnsProbe.Defaults[i]).Select(s=>DnsProbe.Measure(i,s,limit.Token))));
+     foreach(var row in readings)file.WriteLine($"public {row.Group} {row.Server} dns={row.Ms} tls={row.Connect} {row.Error}");
+     foreach(var dnsGroup in DnsProbe.Groups)file.WriteLine(dnsGroup+" validated "+readings.Count(r=>r.Group==dnsGroup&&r.Error==""));
+     var selection=DnsProbe.Groups.Select(g=>readings.FirstOrDefault(r=>r.Group==g&&r.Error=="")?.Server).ToArray();
+     if(selection.All(s=>s!=null)){
+      var plan=global.Copy();plan.SmartDns.Picks=selection;
+      using var testDns=new Engine(plan,file.WriteLine);
+      await testDns.Start();
+      for(int g=0;g<ResolverPlan.Scopes.Length;g++){
+       try{await Shell.VerifyResolver(testDns,g);file.WriteLine("core DNS verified "+DnsProbe.Hosts[g]);}
+       catch(ResolverCheckFailed){
+        using var reply=await testDns.Api.GetAsync("dns/query?name="+DnsProbe.Hosts[g]+"&type=A&hiprox-resolver="+ResolverPlan.Scopes[g]);
+        file.WriteLine("DNS first failed "+reply.StatusCode+" "+(await reply.Content.ReadAsStringAsync()).Split('}')[0].Substring(0,Math.Min(90,(await reply.Content.ReadAsStringAsync()).Split('}')[0].Length)));
+        plan.SmartDns.Picks[g]=readings.Last(r=>r.Group==DnsProbe.Groups[g]&&r.Error=="").Server;
+        using var retryDns=new Engine(plan,file.WriteLine);await retryDns.Start();
+        await Shell.VerifyResolver(retryDns,g);file.WriteLine("core DNS alternate verified "+DnsProbe.Hosts[g]);
+       }
+      }
+     }
+    }
     var rules=(await all.Api.GetFromJsonAsync<JsonElement>("rules")).GetProperty("rules").EnumerateArray().ToArray();
     Check(!rules.Any(x=>x.GetProperty("proxy").GetString()=="REJECT"),"global did not suspend custom rules");
     Check(rules.Last().GetProperty("proxy").GetString()=="MAIN"&&!rules.Any(x=>x.GetProperty("proxy").GetString() is "GOOGLE" or "AI"||x.GetProperty("type").GetString()=="GeoIP"),"global rules");
@@ -761,6 +910,12 @@ class Smoke {
     var group=all.Routes[0];
     for(int i=0;i<3;i++)before.Q.Add(0,DateTime.UtcNow,true);
     await all.Decide(group);
+    Check(!group.Paused&&group.Active==before&&before.Q.Failures==0,"successful last retry should preserve route");
+    all.TestUrl="http://192.0.2.1/check-ip"; // Local fixture returns 200 instead of the required 204.
+    all.Alternate="http://192.0.2.2/check-ip";
+    for(int i=0;i<3;i++)before.Q.Add(0,DateTime.UtcNow,true);
+    await all.Decide(group);
+    all.TestUrl=originalUrl;
     Check(group.Paused,"group failed to pause");
     try{using var blocked=await via.GetAsync(all.TestUrl);Check(!blocked.IsSuccessStatusCode,"pause forwarded traffic");}
     catch(HttpRequestException){}
@@ -829,7 +984,7 @@ class Smoke {
    for(int i=1;i<=3;i++){
     await e.Probe(old);await e.Decide(r);
     file.WriteLine(i+" failures "+old.Q.Failures+" active "+r.Active.Id);
-    if(old.Q.Failures!=i||(r.Active==old)!=(i<3))throw new Exception("wrong change");
+     if(old.Q.Failures!=(i==3?4:i)||(r.Active==old)!=(i<3))throw new Exception("wrong change");
    }
    using var client=new HttpClient(new HttpClientHandler{Proxy=new WebProxy("http://127.0.0.1:"+e.Port)}){Timeout=TimeSpan.FromSeconds(6)};
    using var res=await client.GetAsync(e.TestUrl);

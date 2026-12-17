@@ -11,7 +11,7 @@ function configureHealth(){
  panel('服务出口监测',`<p>仅在本程序开启系统代理或 TUN 期间，定期通过当前分流线路请求 claude.ai 与 api.anthropic.com 的公开诊断路径。无需登录，不发送账号凭据。</p><label for="period">每轮结束后的等待时间</label><select id="period">${[0,15,30,60,120].map(n=>`<option value="${n}" ${h.interval===n?'selected':''}>${n?n+' 秒':'关闭自动检测'}</option>`).join('')}</select>${check("reference","同时通过 Cloudflare 查询同线路参考出口",h.reference)}<small>同线路参考出口单独显示，目标网站实际看到的 IP 可能不同。</small><p>出口变化只提醒，不自动换线。每个域名最多保留 ${d.ui?.History||60} 条变更，使用 Windows 账户加密保存在本机。</p>${btn('保存',`send('monitor',{seconds:+$('period').value,reference:$('reference').checked});hide()`,'solid block')}`)
 }
 function clearHistory(){
- panel('清空出口历史',`<p>清除各节点的出口历史、所有检测域名记录和今日计数。自动检测设置将保留。</p>${btn('确认清空',"hide();send('clearHistory')",'solid block')}${btn('取消','hide()','outline block')}`)
+ confirmPanel('清空出口历史','<p>将永久删除各节点的出口历史、检测域名的出口记录和今日变化计数，并重置主线路出口观测。自动检测设置将保留。</p>','确认清空',ok=>{if(ok)send('clearHistory')})
 }
 function captureLabel(){
  return d.tun&&d.system?'TUN 与系统代理已开启':d.tun?'TUN 已开启':d.system?'系统代理已开启':'未接管系统流量'
@@ -79,6 +79,27 @@ function exitState(h,r,count){
  if(!r.Ip)return [['超时','连接失败','服务端错误'].includes(r.State)?'failed':'uncertain',r.State||'未返回出口']
  return count>=2?['stable','连续相同']:['observed','已观测']
 }
+function speedDiagnostics(main){
+ const tests=[
+  ['入口','TCP 入口',main?.tcpSupported===false?'当前协议或模式不适用':positive(main?.tcp)?`${main.tcp} ms · ${elapsed(main.tcpAge)}`:'尚未检测','tcp'],
+  ['代理','手测代理延迟',positive(measuredMs(main))?`${measuredMs(main)} ms · ${elapsed(main.bench.age)}`:'尚未检测','standard'],
+  ['下载','实测正文速度',main?downloadValue(main):'尚未检测','download']
+ ]
+ const q=d.speed?.queue
+ const active=d.speedBusy&&lines.some(x=>x.speedTest)
+ return `<section class="panel networkHealth"><div class="between"><h2>主线路分项测速</h2>${main?btn('节点详情',`details('${main.id}')`,'link'):''}</div>
+  <div class="networkHealthGrid">${tests.map(([title,label,value,mode])=>`<section><h3>${title}</h3><small>${label}</small><b>${esc(value)}</b>
+   ${mode==='download'?`<small>首块 ${positive(main?.downloadFirst)?main.downloadFirst+' ms':'—'} · 最近 ${elapsed(main?.bench?.lastAge??main?.speedAge)}${d.speed?' · 正文上限 '+d.speed.budgetMiB+' MiB':''}</small>`:''}
+   ${btn('检测'+title,`diagnoseSpeed('${mode}')`,'outline',benchmarkAllowed(main,mode)?'':'disabled')}</section>`).join('')}</div>
+  ${q?.running?btn('取消队列','cancelSpeedQueue()','outline',q.cancelling?'disabled':''):active?btn('取消测速','cancelActiveBenchmark()','outline',pendingBenchmark?'disabled':''):''}
+  ${speedProgressBar()}<p class="note" role="status">${[speedProgress(),esc(main?.speedError)].filter(Boolean).join(' · ')}</p></section>`
+}
+function diagnoseSpeed(mode){
+ const main=node(d.active)
+ if(!benchmarkAllowed(main,mode))return
+ details(main.id)
+ runBenchmark(mode)
+}
 function diagnostics(){
  const h=d.health,find=host=>h.results.find(x=>x.Host===host)
  const line=node(d.webLine||d.aiLine||d.active)
@@ -100,7 +121,7 @@ function diagnostics(){
   ${total&&last?`<div class="last attention">最近变化 · ${esc(last.time)}<br>${last.previous?esc(last.previous)+' → ':''}${esc(last.ip)}</div>`:''}</section>`
  }
  const history=h.history.slice(0,expandedHistory?180:5)
- return `<h1 class="bigtitle">网络诊断</h1>
+ return `<h1 class="bigtitle">网络诊断</h1>${speedDiagnostics(main)}${auditSection()}
  <section class="panel networkHealth"><h2>网络健康</h2><div class="networkHealthGrid">
  <section><h3>流量接管</h3><b>${captureLabel()}</b><small>${d.dead?'内核未运行':d.paused?'主线已暂停':'内核运行中'}${main?' · '+short(main):''}</small></section>
  <section><h3>主线路出口</h3><b>${hasExit?(exit.running||exitStale?'上次 ':'')+esc(exit.ip):esc(exitStatus)}</b>

@@ -77,6 +77,7 @@ partial class Shell:Window{
     web.WebMessageReceived+=(_,a)=>{
      if(a.Source!="about:blank"||quitting)return;
      var msg=JsonSerializer.Deserialize<JsonElement>(a.WebMessageAsJson);
+     if(HandleSpeedCommand(msg.GetProperty("op").GetString(),msg))return;
      if(msg.GetProperty("op").GetString()=="monitorView"){
       monitorDetails=msg.TryGetProperty("active",out var active)&&active.ValueKind==JsonValueKind.True;
       MonitorTick();return;
@@ -104,12 +105,13 @@ partial class Shell:Window{
        if(pref.CheckUpdates)_=CheckRelease(true);
        if(pref.Sources.Count>0)Work(()=>Apply(pref,true,tun:Resume?.Tun));
       }
+     }else if(ready&&msg.GetProperty("op").GetString()=="vaultRefresh"){
+      // Render reads the snapshot list without starting a backup or restore operation.
+      Render();
      }else if(ready&&msg.GetProperty("op").GetString()=="rulePreview"){
       int id=msg.GetProperty("id").GetInt32();
       try{
-       var rows=UserRule.Read(msg);
-       var result=UserRule.Preview(rows,msg.GetProperty("host").GetString());
-       web.PostWebMessageAsJson(JsonSerializer.Serialize(new{kind="rulePreview",id,result,current=pref.Global?"全局模式 · 自定义规则暂停":pref.Sources.Count==0||live==null||live.Dead?"暂无运行中的内核":UserRule.Preview(pref.Rules,msg.GetProperty("host").GetString()),warnings=UserRule.Warnings(rows),rows}));
+       web.PostWebMessageAsJson(JsonSerializer.Serialize(RulePreviewReply(msg)));
       }catch(Exception ex){web.PostWebMessageAsJson(JsonSerializer.Serialize(new{kind="rulePreview",id,error=Explain(ex)}));}
      }else if(ready)Work(()=>Handle(msg));
     };
@@ -119,7 +121,7 @@ partial class Shell:Window{
      if(quitting)return;
      if(smoke){File.WriteAllText(Store.FileOf("ui.txt"),ex.ToString());Environment.ExitCode=1;}
       else if(SetupReady!=Guid.Empty)Environment.ExitCode=1;
-      else AppNotice.Show("界面无法启动","请安装或修复 Microsoft Edge WebView2 运行组件后重新打开 HiProx。",this,pref.Ui.Theme);
+      else RetryRequested=AppNotice.Show("界面无法启动","请安装或修复 Microsoft Edge WebView2 运行组件后重新打开 HiProx。",this,pref.Ui.Theme,true);
     Quit();
    }
   };
@@ -215,8 +217,9 @@ partial class Shell:Window{
    if(!quitting)Log("界面节能切换失败 · "+stage+" · "+Shell.ErrorHint(e));
   }
  }
+ public bool RetryRequested{get;private set;}
  public void Quit(){
-   if(quitting)return;quitting=true;updateStop.Cancel();removalAnswer?.TrySetResult(false);ResetSites();CancelHealth();timer.Stop();StopDesktop();FlushMonitor();SaveJournal(true);tray.Visible=false;tray.Dispose();
+   if(quitting)return;quitting=true;dnsShutdown.Cancel();updateStop.Cancel();removalAnswer?.TrySetResult(false);ResetSites();CancelHealth();timer.Stop();StopDesktop();FlushMonitor();SaveJournal(true);tray.Visible=false;tray.Dispose();
   try{if(!smoke)ProxyState.Restore();}finally{starting?.Dispose();live?.Dispose();view.Dispose();Close();}
  }
  internal static string ErrorHint(Exception e)=>e switch{
@@ -263,16 +266,19 @@ partial class Shell:Window{
   string route(string key)=>e?.Routes.FirstOrDefault(r=>r.Key==key)?.Active?.Id;
   if(udpKey!=PathKey){udpReport=null;udpKey=PathKey;}
   var state=new{legacyBuild=Environment.Version.Major==6,updateStatus,updateFailed,downloading,updateReady=readyRelease!=null,autoUpdates=pref.CheckUpdates,supportUrl=AuthorSupport.Url,runtime=new{os=osLabel,build=Environment.OSVersion.Version.Build,cpus=Environment.ProcessorCount,core=e?.CoreVersion,web=view.CoreWebView2.Environment.BrowserVersionString},
-   speedBusy=e?.SpeedBusy==true,mainExit=MainExitState(),monitor=MonitorState(),vault=VaultState(),strategy=pref.Strategy,ui=pref.Ui,networkLabel,sceneMode=Scene,toolsResult,generation,busy,notice,log,boot,on,system=owned,tun=e?.TunOn==true&&!e.Dead,elevated,global=pref.Global,pathKey=PathKey,udp=udpReport,health=HealthState(),websites=SiteState(),checking=e?.Checking??false,dead=e?.Dead??true,testing=e?.Pending??0,scanning=e?.Scanning??false,remaining=e?.Remaining??0,
+   remoteRuleSets=RemoteRuleState(),speed=SpeedState(pref.SpeedBudgetMiB),smartDns=DnsState(),diagnosis=diagnosis,speedBusy=e?.SpeedBusy==true,mainExit=MainExitState(),monitor=MonitorState(),vault=VaultState(),strategy=pref.Strategy,ui=pref.Ui,networkLabel,sceneMode=Scene,toolsResult,generation,busy,notice,log,boot,on,system=owned,tun=e?.TunOn==true&&!e.Dead,elevated,global=pref.Global,pathKey=PathKey,udp=udpReport,health=HealthState(),websites=SiteState(),checking=e?.Checking??false,dead=e?.Dead??true,testing=e?.Pending??0,scanning=e?.Scanning??false,remaining=e?.Remaining??0,
    rateDown,rateUp,seconds=on?(int)(now-connected).TotalSeconds:0,port=e?.Port,count=e?.Count,up=uRate,down=dRate,
    active=main?.Active?.Id,backups,pinned=main?.Pinned?.Id,preferred=main?.PreferredBackup?.Id,secondary=main?.Secondary?.Id,missing1=main?.MissingFirst?.Length>0,missing2=main?.MissingSecond?.Length>0,paused=main?.Paused==true,changing=main?.Changing,
+   failover=main?.FailoverSource is Line prior?new{from=prior.Id,at=main.FailoverAt.ToLocalTime().ToString("HH:mm"),rounds=main.FailoverRounds}:null,
    googleLine=route("GOOGLE"),aiLine=route("AI"),areas=Line.Areas.Keys.Append("其他"),
    webLine=route(e?.WebPolicy),apiLine=route(e?.ApiPolicy),
    rules=pref.Rules,settings=new{pref.Parallel,pref.TimeoutSeconds,pref.Compact,pref.WarnUsage,pref.NotifyExit,pref.Auto,pref.Connect,pref.Interval,pref.Region,pref.Google,pref.AI,pref.Strict,pref.Keywords,pref.Exclude},
    sources=pref.Sources.Select(s=>new{name=s.Name,remark=s.Remark,usage=s.Usage,percent=s.RemainingPercent,expires=s.Expires?.ToUnixTimeSeconds(),error=updateErrors.GetValueOrDefault(s.Url),hours=s.Hours,remote=s.Url!="",time=s.Updated.ToLocalTime().ToString("yyyy-MM-dd HH:mm")}),
    lines=e?.Lines.Select(l=>new{id=l.Id,name=l.Name,region=l.Region,type=l.Type,source=l.Source,sourceIndex=l.SourceIndex,excluded=l.Excluded,duplicate=l.Duplicate,info=l.IsNotice,
     key=Key(l),favorite=pref.Favorites.Contains(Key(l)),ms=l.Q.DisplayMs,fail=l.Q.Failures,confirmed=l.Q.ConfirmedFailures,
-    tcp=l.Bench.Tcp,first=l.Bench.First,speed=l.Bench.Speed,tcpSupported=!e.TunOn&&BenchReading.SupportsTcp(l),
+    rank=e.QualityRank(l),bench=e.BenchState(l),success=l.Track.Attempts>0?(int?)Math.Round(100d*l.Track.Success/l.Track.Attempts):null,
+    jitter=l.Track.Success>1?(int?)l.Track.Jitter:null,
+    tcp=l.Bench.Tcp,first=l.Bench.First,speed=l.Bench.Epoch==e.NetworkEpochForSpeed&&l.Bench.Tun==e.TunOn?l.Bench.Speed:null,tcpSupported=!e.TunOn&&BenchReading.SupportsTcp(l),
     tcpAge=BenchReading.Age(now,l.Bench.TcpAt),firstAge=BenchReading.Age(now,l.Bench.FirstAt),speedAge=BenchReading.Age(now,l.Bench.SpeedAt),
     downloadState=l.Bench.DownloadState,bodyMs=l.Bench.BodyMs,downloadFirst=l.Bench.DownloadFirst,downloadBytes=l.Bench.Bytes,gap=l.Bench.LongestGap,
     speedTest=l.Bench.Running,speedError=l.Bench.Error,testing=l.Testing,
@@ -299,13 +305,13 @@ partial class Shell:Window{
   async Task Handle(JsonElement m){
    string op=m.GetProperty("op").GetString();
    if(smoke&&op is not ("notice" or "backup2" or "clearSecond" or "stability" or "favorite" or "remark" or "rescan" or "manual" or "backup" or "auto" or "clearBackup" or "filters" or "routing"))return;
-   if(op is "previewImport" or "vergePreview" or "commitImport" or "nodeShare" or "nodeCopy" or "nodeEdit" or "nodeDelete"){await ImportAction(m);return;}
+   if(op is "subscriptionRequest" or "saveSubscriptionRequest" or "previewImport" or "vergePreview" or "commitImport" or "nodeShare" or "nodeCopy" or "nodeEdit" or "nodeDelete"){await ImportAction(m);return;}
    if(m.GetProperty("generation").GetInt32()!=generation)throw new InvalidDataException("配置已变化，请重新选择");
   if(op=="aboutLink"){OpenAboutLink(m.GetProperty("key").GetString());return;}
   if(op=="notice"){ReadNotice(m.GetProperty("key").GetString());return;}
   if(op is "supportOpen" or "supportCopy"){SupportAuthor(op);return;}
   if(op is "appUpdateManual" or "appUpdatePick" or "appUpdateInstall" or "legacyImport" or "removeApp" or "toggleUpdates"){await UpdateCommand(op,m);return;}
-  if(await MonitorCommand(op,m)||await VaultCommand(op,m)||await StrategyCommand(op,m)||await DesktopCommand(op,m))return;
+  if(SiteCommand(op,m)||await MonitorCommand(op,m)||await VaultCommand(op,m)||await StrategyCommand(op,m)||await DesktopCommand(op,m))return;
   string S(string key)=>m.GetProperty(key).GetString();
   bool B(string key)=>m.GetProperty(key).GetBoolean();
   if(op=="benchmark"){
@@ -313,14 +319,14 @@ partial class Shell:Window{
    StartBenchmark(live,selected,S("mode"));return;
   }
   if(op=="testSites"){
-   if(live==null||live.Dead||live.Routes[0].Active==null)throw new InvalidDataException("请先准备可用线路");
+   if(live is not {Dead:false,SiteReady:true}||live.Routes[0].Active==null)throw new InvalidDataException("请先准备可用线路");
    StartSites(m.TryGetProperty("host",out _)?S("host"):null);return;
   }
   var p=pref.Copy();
   Line Node()=>live?.Lines.FirstOrDefault(x=>x.Id==S("id"))??throw new InvalidDataException("线路已更新");
   switch(op){
    case "quit":Quit();return;
-   case "stability":case "lookupExit":await LineReport(Node(),op=="lookupExit");return;
+   case "stability":case "lookupExit":await LineReport(Node(),op=="lookupExit",m.GetProperty("request").GetInt32());return;
    case "share":Share(m);return;
    case "power":Toggle(true);return;
    case "global":
@@ -346,6 +352,13 @@ partial class Shell:Window{
     if(live==null||live.Dead||ClaudeLine(live)==null)throw new InvalidDataException("请先准备可用线路");
     RunHealth(true);return;
    case "dns":await CheckDns();return;
+   case "smartDns":await ConfigureDns(m);return;
+   case "remoteRules":await ChangeRemoteRules(m,p);return;
+   case "speedBudget":
+    p.SetSpeedOptions(m);
+    Store.Save("settings.bin",p);pref=p;
+    if(live!=null){live.Pref=p;live.SpeedBudgetMiB=p.SpeedBudgetMiB;}Log("已保存测速预算");return;
+   case "networkAudit":await NetworkAudit();return;
    case "clearHistory":
     var empty=new ExitBook();Store.Save("exits.bin",empty);book=empty;CancelHealth();ResetMainExit();foreach(var data in journal.Values)data.ResetExits();journalDirty=true;SaveJournal(true);Log("已清空出口历史");return;
    case "siteSettings":{
@@ -425,7 +438,7 @@ partial class Shell:Window{
      }
     await Apply(p);return;
    case "file":
-    var d=new OpenFileDialog{Filter="节点配置|*.yaml;*.yml;*.json;*.txt;*.conf"};
+    var d=new OpenFileDialog{Title="导入订阅或节点配置",Filter="节点配置|*.yaml;*.yml;*.json;*.txt;*.conf"};
     if(d.ShowDialog(this)!=true)return;
     if(new FileInfo(d.FileName).Length>8000000)throw new InvalidDataException("文件过大");
     string name=System.IO.Path.GetFileName(d.FileName);
@@ -435,18 +448,17 @@ partial class Shell:Window{
    case "add":
     string u=S("url").Trim();
     if(p.Sources.Any(x=>x.Url==u))throw new InvalidDataException("此订阅已添加");
-    var download=await Store.Fetch(u,"订阅 "+DateTime.Now.ToString("MMdd-HHmmss"));
+    var download=await Store.Fetch(u,"",SubscriptionProxyPort);
     p.Sources.Add(await Task.Run(()=>Normalize(download,new())));await Apply(p);return;
    case "updateOne":await UpdateSources(true,m.GetProperty("index").GetInt32());return;
    case "update":await UpdateSources(true);return;
    case "compact":p.Compact=B("enabled");break;
    case "backupConfig":{
-    var dlg=new SaveFileDialog{FileName="HiProx-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".hiprox",Filter="HiProx 加密备份|*.hiprox",OverwritePrompt=true};
+    var dlg=new SaveFileDialog{Title="导出当前 Windows 账户专用备份",FileName="HiProx-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".hiprox",Filter="HiProx 加密备份|*.hiprox",OverwritePrompt=true};
     if(dlg.ShowDialog(this)==true){
      live?.Remember(p);
-     using var output=dlg.OpenFile();
-     output.Write(ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(p),null,DataProtectionScope.CurrentUser));
-     Log("已导出当前 Windows 账户专用的加密配置");
+     Store.SaveEncrypted(dlg.FileName,p);
+     Log("已导出当前 Windows 账户专用的加密配置到 "+dlg.FileName);
     }
     return;
    }

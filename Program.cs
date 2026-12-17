@@ -22,6 +22,7 @@ class Program {
     return;
    }
   Shell shell=null;
+  bool retry=false;
   try{
    var app=new System.Windows.Application();
    shell=new Shell(smoke){SilentStart=args.Contains("--tray")};
@@ -41,8 +42,14 @@ class Program {
   }catch(Exception ex){
    if(smoke){Directory.CreateDirectory(Store.Root);File.WriteAllText(Store.FileOf("ui.txt"),ex.ToString());Environment.ExitCode=1;}
     else if(args.Contains("--setup-ready"))Environment.ExitCode=1;
-    else AppNotice.Show("启动失败","请检查用户数据目录是否可写，关闭其他实例后重试。");
+    else retry=AppNotice.Show("启动失败",Shell.ErrorHint(ex)+"\n检查数据目录权限并关闭其他实例后，可重新启动。",allowRetry:true);
   }finally{if(!smoke)ProxyState.Restore();}
+  if(retry||shell?.RetryRequested==true){
+   mutex.ReleaseMutex();mutex.Dispose();
+   try{using var child=Process.Start(new ProcessStartInfo(Environment.ProcessPath){UseShellExecute=false});}
+   catch(Exception error){AppNotice.Show("无法重新启动",Shell.ErrorHint(error));}
+   return;
+  }
   if(shell?.RemoveRequested==true)InstalledApp.Uninstall(shell.RemoveData);
  }
 }

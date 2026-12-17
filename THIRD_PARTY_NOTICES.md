@@ -1,11 +1,11 @@
-# HiProx 4.5.0 · 第三方组件与致谢
+# HiProx 5.0.0 · 第三方组件与致谢
 
 Copyright © 2026 LeemonWorks. HiProx 自有程序采用 GNU GPL 第 3 版（GPL-3.0-only）。第三方作品保留各自的版权和许可。应用内可在「设置 → 关于 HiProx」选择许可原文。源码中的所有路径均以项目根目录为起点。
 
 ## 代理与数据
 
-- HiProx Core 1.2.0 基于 MetaCubeX 和贡献者的 Mihomo v1.19.33（GPL v3）。LeemonWorks 于 2026-12-17 修改拨号、DNS、UDP、测速与统计，独立构建，保留原许可与归属。
-- 完整内核源码和构建脚本见 HiProx-Core-1.2.0-source.zip 及项目 core/。上游 https://github.com/MetaCubeX/mihomo/tree/3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8 。
+- HiProx Core 1.2.1 基于 MetaCubeX 和贡献者的 Mihomo v1.19.33（GPL v3）。LeemonWorks 于 2026-12-17 修改拨号、DNS、UDP、测速与统计，独立构建，保留原许可与归属。
+- 完整内核源码和构建脚本见 HiProx-Core-1.2.1-source.zip 及项目 core/。上游 https://github.com/MetaCubeX/mihomo/tree/3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8 。
 - IP Geolocation by DB-IP · https://db-ip.com/ 。使用 DB-IP IP to Country Lite，2026 年 12 月版，https://db-ip.com/db/download/ip-to-country-lite 。数据库按 CC BY 4.0 提供，https://creativecommons.org/licenses/by/4.0/ 。仅解压并重命名为 Country.mmdb，内容未修改。国家或地区为估算值。DB-IP 不为 HiProx 背书。
 - MaxMind.Db 5.3.0 为 MMDB 格式读取库，Apache-2.0，见 licenses/MaxMind.Db.txt。本版不分发 GeoLite2 数据。
 

@@ -1,0 +1,195 @@
+#app .directory #list {
+  --speed-row: 208px;
+  flex: 1 1 0%;
+  overflow-anchor: none;
+}
+#app .directory #list:not(.dense) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#app .directory #list.dense { --speed-row: 108px; }
+#app .directory { height: max(450px, calc(100vh - 23rem)); }
+#app .directory #list.speed-virtual > .station { height: var(--speed-row); }
+#app .directory #list.speed-virtual > .station > .inspect {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+#app .directory #list.dense.speed-virtual .inspect > b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.speed-spacer { grid-column: 1 / -1; flex: none; pointer-events: none; }
+.speed-toolbar { display: grid; gap: 4px; margin-bottom: 6px; }
+.speed-toolbar small:empty { display: none; }
+#app .directory #list .station > .speed-select {
+  position: absolute;
+  top: 11px;
+  right: 41px;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+#app .directory #list.dense .station > .speed-select { top: calc(50% - 8px); }
+#app .directory #list.dense.speed-picking .station > .inspect { padding-inline-end: 64px; }
+#app .directory #list.speed-picking .node-card > .node-card-name { padding-inline-end: 57px; }
+
+.quick-filters, .speed-toolbar .row { flex-wrap: wrap; gap: 6px; }
+.quick-filters .outline { padding: 5px 12px; min-height: 32px; }
+.quick-filters [aria-pressed=true] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.speed-toolbar select { min-height: 34px; }
+#app .viewstrip, #app .viewstrip .legend { flex-wrap: wrap; }
+#app .directory .regions button:nth-child(3) { margin-bottom: 0; }
+#app .directory .findrow > * { min-width: 0; max-width: 100%; }
+
+body:not([data-dark=yes]) #app .directory #list .station:not(.current) { background: #fffdf5; }
+body:not([data-dark=yes]) #app .directory #list .station:not(.current):hover { background: #f8f3e5; }
+#app .directory #list .station :is(.inspect,.star,.speed-select):focus-visible,
+.quick-filters button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#app .directory #list .station .node-card { grid-template-columns: minmax(0,1fr); grid-template-rows: repeat(5, auto); align-content: start; gap: 5px; }
+#app .directory #list .station .node-card > * { grid-area: auto; min-width: 0; }
+#app .directory .node-card > .node-card-meta { display: flex; flex-wrap: wrap; gap: 2px 7px; }
+#app .directory .node-card-meta .node-chip { font-size: 11px; overflow-wrap: anywhere; }
+#app .directory .node-card-meta .node-attention { color: var(--warning); }
+#app .directory .node-card-quality .node-card-warnings { text-align: start; }
+#app .directory #list.dense .station .node-facts {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-areas: "name readings quality" "timing readings quality";
+  align-items: center;
+}
+#app .directory #list.dense .station .node-facts > .node-readings { grid-area: readings; }
+#app .directory #list.dense .node-facts .node-chips > .sourcechip {
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#app .directory #list .station .node-readings,
+.node-readings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; min-width: 0; margin: 0; }
+.node-readings .reading {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+  border-inline-start: 2px solid currentColor;
+  padding: 3px 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.node-readings .reading > small {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.node-readings .reading > strong {
+  color: inherit;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 1px 4px;
+  min-width: 0;
+  margin: 0;
+  font-size: clamp(14px, 1.9vw, 23px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.node-readings .reading > strong small { font-size: 10px; color: inherit; }
+#app .directory #list.dense .node-readings .reading > strong { font-size: 15px; }
+.node-readings .reading.level0 > strong { font-size: 13px; }
+.reading .metric-ticks { display: inline-flex; align-items: end; gap: 1px; }
+.reading .metric-ticks em { width: 2px; background: currentColor; border-radius: 1px; }
+.node-readings .level0 { color: var(--muted); }
+.lag.level1 { color: var(--danger); }
+.lag.level2 { color: var(--warning); }
+.lag.level3 { color: #1e61a2; }
+.lag.level4 { color: #007552; }
+.lag.level5 { color: #145037; }
+.download.level1 { color: #7a577b; }
+.download.level2 { color: #784690; }
+.download.level3 { color: #693bbb; }
+.download.level4 { color: #5341ae; }
+.download.level5 { color: #3e3798; }
+.download.level6 { color: #382873; }
+body[data-dark=yes] .lag.level3 { color: #a4caff; }
+body[data-dark=yes] .lag.level4 { color: #88d6bb; }
+body[data-dark=yes] .lag.level5 { color: #b8ebc4; }
+body[data-dark=yes] .download { color: #ceb3ff; }
+body[data-dark=yes] .download.level0 { color: var(--muted); }
+
+#app .routeband .routecard { grid-template-columns: minmax(0, 1fr); }
+#app .routeband .routecard .node-readings { width: 100%; }
+#app .routeband .routecard .reading { white-space: normal; }
+#app .routeband > .between { flex-wrap: wrap; }
+#app .routeband > .between > small { flex: 0 1 auto; min-width: 0; white-space: normal; }
+.route-traffic { display: inline-flex; flex-wrap: wrap; gap: 0 6px; font-size: 12px; }
+#app .stack .track .node-readings { width: min(48%, 19rem); }
+#app .stack .track .node-readings strong { font-size: 15px; }
+#app .clayScope .c .route .node-readings { margin-block-start: 5px; }
+#app .clayScope .c .route .reading > strong { font-size: clamp(15px, 2vw, 23px); }
+#app .clayScope .c .clay:has(.node-readings) {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  height: auto;
+  min-height: 255px;
+  gap: 14px;
+}
+#app .clayScope .c .clay:has(.node-readings) .mainActions { position: relative; inset: auto; margin-top: auto; }
+
+.source-quality { display: grid; gap: 4px; margin: 0; }
+.source-quality > div { display: flex; gap: 4px 8px; flex-wrap: wrap; }
+.source-quality dt { color: var(--muted); }
+.source-quality dd { margin: 0; font-weight: 650; }
+.speed-detail { margin-block: 12px; }
+.speed-detail h3, .speed-detail p { margin-block: 0 6px; }
+.speed-color-fields { display: flex; flex-wrap: wrap; gap: 6px; border: 1px solid var(--line); margin: 9px 0; }
+.speed-color-fields label { flex: 1 1 75px; min-width: 0; display: grid; gap: 5px; }
+.speed-color-fields label > span { white-space: nowrap; font-size: 12px; }
+.speed-color-fields input { width: 100%; }
+#monitor-bench .between { flex-wrap: wrap; }
+#monitor-bench-line { max-width: min(100%, 24rem); text-overflow: ellipsis; }
+.bench-trends { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.bench-trend { display: grid; min-width: 0; gap: 4px; padding: 6px; border-radius: 8px; background: var(--subtle); }
+.bench-trend.ms { color: var(--success); }
+.bench-trend.speed { color: var(--accent); }
+.bench-trend.success { color: var(--text); }
+.bench-trend svg { width: 100%; }
+.bench-trend path { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.bench-trend .bench-axis { stroke: var(--line); }
+.bench-trend circle { fill: currentColor; }
+.bench-trend strong { overflow-wrap: anywhere; }
+.bench-table { overflow: auto; max-height: 18rem; }
+.bench-table table { width: 100%; }
+.bench-table :is(th,td) { padding: 5px 8px; text-align: start; }
+#benchmark-progress:empty { display: none; }
+:is(.speed-toolbar,#benchmark-progress,.networkHealth) progress {
+  display: block;
+  width: min(100%, 20rem);
+  height: 7px;
+  accent-color: var(--accent);
+}
+
+@container (max-width: 829px) {
+  #app .directory #list:not(.dense) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #app .directory #list.dense { --speed-row: 126px; }
+  #app .directory #list.dense .station .node-facts {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "name readings" "timing readings" "quality quality";
+  }
+}
+@container (max-width: 500px) {
+  #app .directory #list:not(.dense) { grid-template-columns: minmax(0, 1fr); }
+  #app .directory #list.dense { --speed-row: 164px; }
+  #app .directory #list.dense .station .node-facts {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "name" "timing" "readings" "quality";
+  }
+  #app .stack .track { flex-wrap: wrap; }
+  #app .stack .track .node-readings { width: 100%; }
+}
+body[data-dark=yes] #app .node-readings .reading-age { color: #d7ded9; }

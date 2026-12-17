@@ -171,6 +171,7 @@ partial class Shell {
       !days.TryGetInt32(out int range)||!MonitorDays.Contains(range)||
       key!=""&&!MonitorSignature(key))
     throw new InvalidDataException("无效的质量统计范围");
+   monitorStatsRequest=m.GetProperty("request").GetInt32();
    monitorStatsKey=key;
    monitorStatsRange=Array.IndexOf(MonitorDays,range);
    return true;
@@ -206,7 +207,8 @@ partial class Shell {
   if(type is not ("DOMAIN" or "DOMAIN-SUFFIX" or "PROCESS-NAME"))throw new InvalidDataException("请选择域名规则类型");
   var rule=new UserRule(type,type=="PROCESS-NAME"?row.process:row.host,MonitorText(m,"action")).Normalize();
   var rows=pref.Rules;
-  if(rows.Any(x=>x.Type==rule.Type&&x.Value==rule.Value))
+   var comparison=type=="PROCESS-NAME"?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal;
+   if(rows.Any(x=>x.Type==rule.Type&&string.Equals(x.Value,rule.Value,comparison)))
    throw new InvalidDataException("已有同目标规则，请在自定义规则页编辑");
   await Handle(JsonSerializer.SerializeToElement(new{
    op="saveRules",generation,rules=rows.Prepend(rule).ToArray()
@@ -249,7 +251,7 @@ partial class Shell {
  object[] monitorCatalog;
  int monitorCatalogVersion;
  string monitorStatsKey="",monitorStoreError="";
- int monitorStatsRange;
+ int monitorStatsRange,monitorStatsRequest;
  bool monitorLoaded,monitorDirty,monitorFlushed;
  DateTimeOffset monitorNextSave,monitorNextTrim;
  Task<string> monitorWriter;
@@ -360,7 +362,8 @@ partial class Shell {
     };
    }).ToArray();
    var aggregate=new long[MonitorBucket.Bounds.Length];long pairs=0,variation=0;
-   if(bins!=null)foreach(var pair in bins.Where(x=>x.Key>=first)){
+    long last=hour/hours;
+    if(bins!=null)foreach(var pair in bins.Where(x=>x.Key>=first&&x.Key<=last)){
     var sample=pair.Value;if(sample.Histogram==null)continue;
     for(int j=0;j<aggregate.Length;j++)aggregate[j]+=sample.Histogram[j];
     pairs+=Math.Max(0,sample.Ok-1);variation+=sample.Variation;
@@ -371,7 +374,7 @@ partial class Shell {
     for(int j=0;j<aggregate.Length;j++)if((target-=aggregate[j])<=0)return MonitorBucket.Bounds[j];
     return null;
    }
-   return new{p50=Quantile(.5),p95=Quantile(.95),jitter=pairs>0&&monitorStatsKey!=""?(double?)Math.Round(variation/(double)pairs):null,key=monitorStatsKey,days=MonitorDays[range],hours,points,lines=monitorCatalog,catalog=monitorCatalogVersion,error=monitorStoreError};
+   return new{request=monitorStatsRequest,p50=Quantile(.5),p95=Quantile(.95),jitter=pairs>0&&monitorStatsKey!=""?(double?)Math.Round(variation/(double)pairs):null,key=monitorStatsKey,days=MonitorDays[range],hours,points,lines=monitorCatalog,catalog=monitorCatalogVersion,error=monitorStoreError};
   }
  }
 
@@ -414,7 +417,7 @@ partial class Shell {
    if(monitorFlushed)return;
    monitorFlushed=true;
    error=monitorWriter?.GetAwaiter().GetResult()??monitorStoreError;
-   bool retry=monitorWriter!=null&&error!="";
+     bool retry=monitorWriter!=null&&error!="";
    monitorWriter=null;
    if(monitorDirty||retry){
     MonitorTrim(MonitorHour(DateTimeOffset.UtcNow));

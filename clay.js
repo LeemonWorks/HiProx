@@ -51,51 +51,54 @@ function clayRateTrend(){
  return `<svg class="rateTrend" role="img" viewBox="0 0 96 20"><title>最近 ${samples.length} 次流量采样：实线下载，虚线上传</title>${lines}</svg>`
 }
 function clayHero(a,fresh,status,tip){
- if(fresh)return clayWrap(`<section class="panel homeSetup"><div><h1>添加第一份订阅</h1><p>支持订阅链接、本地 YAML 和单个节点。</p></div>${btn('添加订阅或节点','addSource()','change')}</section>`)
+ if(fresh)return clayWrap(`<section class="panel homeSetup"><h1>开始使用 HiProx</h1>
+  <ol>
+   <li><b>添加来源</b><p>支持订阅链接、本地 YAML 和单个节点。</p></li>
+   <li><b>等待线路验证</b><p>导入后会自动探测候选线路，可在线路页查看结果。</p></li>
+   <li><b>开启流量接管</b><p>线路就绪后，在首页手动开启系统代理，或按需开启 TUN。</p></li>
+  </ol>${btn('添加订阅或节点','addSource()','change',d.busy?'disabled':'')}</section>`)
  const rate=(v,label,k)=>{const [n,u]=String(v||'—').split(' ');return `<div><small>${artIcon(k,15)}${label}</small><strong>${esc(n)}</strong> <em>${esc(u)}</em></div>`}
  const time=[Math.floor(d.seconds/3600),Math.floor(d.seconds/60)%60,d.seconds%60].map(n=>String(n||0).padStart(2,'0')).join(':')
  const power=d.system?'关闭系统代理':d.tun?'管理 TUN · 开启系统代理请前往设置':'开启系统代理'
  const state=d.tun&&!d.system&&!a?.fail?'TUN 已开启':status
  const disabled=!d.system&&!d.tun&&!usable(a)
- const strat=d.paused?'主线已暂停':d.pinned?'手动固定':{manual:'固定使用',performance:'智能优选',stable:'稳定优先'}[d.strategy?.Mode]||'稳定优先'
+ const strat=d.paused?'主线已暂停':d.pinned?'手动固定':strategyModeLabel(d.strategy?.Mode)
  const routeName=d.dead?'内核未就绪':!a?'正在寻找线路':short(a)
  const title=a?esc(a.name+' · '+sourceLabel(a)+' · '+age(a)):esc(tip)
  return `<div class="clayScope"><div class="c ${d.on?'':'off'} ${d.busy||d.changing?'wait':''}">
   <div class="tiles"><section class="onoff"><div class="row"><div title="${esc(tip)}"><div class="state flex"><i></i>${state}</div><time>${d.on?time:'— : — : —'}</time></div><div class="louvers"></div></div>
   <div class="dial">${dialMarks}${btn(artIcon('power',44),d.tun&&!d.system?'tunDialog()':"send('power')",'power',`title="${power}" aria-label="${power}" aria-pressed="${!!d.system}" ${disabled||d.busy?'disabled':''}`)}</div>
-  ${btn(rate(d.down,'下载','down')+rate(d.up,'上传','up')+clayRateTrend(),"go('connections')",'rates flex','title="活动连接"')}</section>
- <section class="clay"><div class="route"><div class="row"><small>当前线路</small>${btn(artIcon('gear',15)+strat,'strategyDialog()','badge',`title="${esc(policyLabel())}"`)}</div>
+   ${btn('<small>全局实时流量</small>'+rate(d.dead?'—':d.down,'下载','down')+rate(d.dead?'—':d.up,'上传','up')+clayRateTrend(),"go('connections')",'rates flex','title="活动连接"')}</section>
+ <section class="clay"><div class="route"><div class="row"><small>${d.failover?'备用驻留 · '+esc(d.failover.at)+' · 原线路连续失败 '+d.failover.rounds+' 轮':'当前线路'}</small>${btn(artIcon('gear',15)+strat,'strategyDialog()','badge',`title="${esc(policyLabel())}"`)}</div>
   ${btn((a?marker(a.region):'')+`<strong>${routeName}</strong>`+artIcon('arrow',18),a?`details('${a.id}')`:"go('lines')",'name',`title="${title}"`)}
-  <div class="flex sub">${a?sourceChip(a.sourceIndex)+latency(a):'请检查订阅与运行记录'}</div></div>
+   <div class="flex sub">${a?sourceChip(a.sourceIndex):'请检查订阅与运行记录'}</div>
+   ${a?nodeReadings(a):''}
+   ${d.failover&&node(d.failover.from)?btn(node(d.failover.from).ready?'原线路已恢复 · 查看并手动回切':'原线路待复核 · 查看详情',`details('${d.failover.from}')`,'link'):''}</div>
   <div class="flex mainActions">${btn(artIcon('swap',17)+'更换线路',"go('lines')",'change')+btn(artIcon('route',18),'routing()','glyph','title="服务分流" aria-label="服务分流"')}</div>${planet()}</section></div></div></div>`
 }
 function claySites(){
  const w=d.websites
  if(!w)return ''
- const selected=w.sites.filter(x=>x.selected),active=d.active&&!d.dead
+ const selected=w.sites.filter(x=>x.selected),active=w.ready??(d.active&&!d.dead)
  const cards=selected.map(s=>{
-   const {state,tone,stamp,speed}=active?siteReading(s):{state:"待连接",tone:"idle",stamp:"",speed:""},ok=['good','redirect'].includes(tone)
+   const {stamp,...reading}=siteReading(s)
+   const {state,tone,speed}=active?reading:{state:'待连接',tone:'idle',speed:''},ok=['good','redirect'].includes(tone)
    const pending=active&&s.pending
   const text=ok&&speed?(tone==='redirect'?'↗ ':'')+speed:state
   const ms=s.result?.Ms||0
   const rank=ms>(d.ui?.Slow||1800)?'bad':ms>(d.ui?.Good||900)?'amber':ms>(d.ui?.Fast||300)?'normal':''
    const status=pending?'testing':ok?rank:tone==='bad'?'bad':tone==='warn'?'amber':'idle'
-   return btn(`<span class="mark">${siteIcon(s)}</span><span class="serviceName">${esc(s.name)}</span><b class="${status}">${esc(text)}</b>`,`siteDetail('${s.host}')`,'service',`title="${esc(s.host)} · ${esc(pending?state:state+' '+speed+' '+stamp)}"`)
+   return btn(`<span class="mark">${siteIcon(s)}</span><span class="serviceName">${esc(s.name)}</span><b class="${status}">${esc(text)}</b>${siteLastCheck(stamp)}`,'siteDetail(this.dataset.host)','service',`data-host="${esc(s.host)}" title="${esc(s.host)} · ${esc(state)}"`)
  }).join('')
  const extra=selected.length>6
  return clayWrap(`<section class="services"><div class="row"><div class="flex"><h2>常用服务</h2>${btn(artIcon('gear',15)+(w.interval?w.interval+' 秒':'手动'),'siteSettings()','retest','title="管理网站"')}${!d.on&&active?'<small>仅测程序内线路</small>':''}</div><div class="flex">${extra?btn(artIcon('arrow',15),'slideSites(-1)','glyph prev','aria-label="上一组"')+btn(artIcon('arrow',15),'slideSites(1)','glyph','aria-label="下一组"'):''}${btn(artIcon('refresh',15)+(w.running?'检测中':'重新检测'),"send('testSites')",'retest',w.running||!active||!selected.length||d.busy?'disabled':'')}</div></div>${cards?`<div class="grid">${cards}</div>`:btn('选择常用网站','siteSettings()','change')}</section>`)
 }
 function slideSites(n){const grid=document.querySelector('.clayScope .grid');grid.scrollBy({left:n*(grid.clientWidth+15),behavior:'smooth'})}
 function clayNodeCard(x){
- const role=nodeRole(x),badge=({'主线路':'主线','指定备用 1':'备 1','指定备用 2':'备 2'})[role]||role
- const meta=esc([x.region,x.type].filter(Boolean).join(' · '))
  return `<b class="node-card-name">${short(x)}</b>
- <span class="node-card-body">
-  <span class="node-card-origin">${sourceChip(x.sourceIndex)}${role?`<small class="node-card-role${x.id===d.active?' main':role==='订阅提示'?' notice':''}" title="${role}">${badge}</small>`:''}</span>
-  ${latency(x,'card')}
-  <small class="node-card-meta" title="${meta}">${meta}</small>
-  <small class="node-card-download">下载 ${esc(downloadValue(x))}</small>
- </span>
+ <span class="node-card-origin">${sourceChip(x.sourceIndex)||nodeChip(sourceLabel(x))}</span>
+ ${nodeReadings(x)}
+ <span class="node-card-meta node-chips">${nodeTags(x)}</span>
  ${quality(x,true)}`
 }
 function clayHome(hero,parts){
@@ -111,7 +114,7 @@ function clayHome(hero,parts){
    if(both)i++
   }else html+=parts[k]()
  }
- return html+clayWrap(runtimeSummary())
+ return html+clayWrap((d.smartDns?`<div class="between"><span>智能 DNS · ${d.smartDns.plan.Enabled?esc(d.smartDns.status):'未开启'}</span>${btn('DNS 优选','resolverPanel()','link')}</div>`:'')+runtimeSummary())
 }
 
 function runtimeSummary(){

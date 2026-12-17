@@ -6,7 +6,9 @@
   ]
   const pageSize = 40
   const view = {grouped:false, app:null, sort:'recent', offset:0}
-  const stats = {days:1, key:'', metric:'latency', requested:0}
+  const stats = {days:1, key:'', metric:'latency', benchId:''}
+  let statsRead,statsSequence=0
+  let benchRead
   const count = new Intl.NumberFormat('zh-CN')
   const state = () => d?.monitor || {}
   const byId = id => document.getElementById(id)
@@ -242,8 +244,29 @@
   const utc = seconds => new Date(seconds*1000).toISOString().slice(5,16).replace('T',' ')
   const latency = value => value==null?'—':`${Math.round(value)} ms`
   const percent = (ok,total) => total?`${(100*ok/total).toFixed(1)}%`:'—'
-  const loading = '<p class="monitor-empty monitor-loading" role="status">正在读取质量统计…</p>'
   const currentStats = data => data && data.days===stats.days && data.key===stats.key
+
+  function resetStatsRead() {
+    clearTimeout(statsRead?.timer)
+    statsRead = null
+  }
+
+  function statsReadContent(timedOut) {
+    if (!timedOut) return '<p class="monitor-empty monitor-loading" role="status">正在读取质量统计…</p>'
+    return '<p class="monitor-warning" role="status">读取质量统计超时。</p>'+
+      '<button type="button" class="outline" data-monitor="retryStats">重试读取</button>'
+  }
+
+  function startStatsRead() {
+    resetStatsRead()
+    const request = statsRead = {serial:++statsSequence}
+    request.timer = setTimeout(()=>{
+      if (statsRead!==request || page!=='stats') return
+      request.timedOut = true
+      refreshStats()
+    },localReadTimeout)
+    send('monitorStats',{days:stats.days,key:stats.key,request:request.serial})
+  }
 
   function lineOptions(data) {
     const lines = data?.lines || []
@@ -262,14 +285,50 @@
       return option.outerHTML
     }).join('')
     return `<div class="monitor-page" id="stats">
-      <div class="between monitor-title"><div><h1 class="bigtitle">长期延迟质量</h1><small>汇总内核线路探测结果</small></div></div>
+      <div class="between monitor-title"><div><h1 class="bigtitle">线路质量统计</h1><small>后台探测与主动测速趋势</small></div></div>
+      <section class="panel monitor-panel" id="monitor-bench">${benchStats()}</section>
       <div class="panel monitor-panel monitor-toolbar">
         <label>统计窗口 <select id="monitor-days">${[1,7,30].map(days=>`<option value="${days}" ${stats.days===days?'selected':''}>${fmtRange(days)}</option>`).join('')}</select></label>
         <label>统计线路 <select id="monitor-stat-line" data-catalog="${data?.catalog??''}">${options}</select></label>
         <small>按 UTC 分桶 · 当前时段仍在累计</small>
       </div>
-      <div id="monitor-quality">${currentStats(data)?qualityContent(data):loading}</div>
+      <div id="monitor-quality">${currentStats(data)&&!statsRead?qualityContent(data):statsReadContent(statsRead?.timedOut)}</div>
     </div>`
+  }
+
+  function benchStats(){
+    if(!d.speed)return '<h2>主动测速历史</h2><p class="note">当前宿主未提供测速历史。</p>'
+    const loaded=benchRead?.generation===d.generation?benchRead:null
+    const snapshot=d.speed.history||[]
+    const history=snapshot.length?snapshot:loaded?.history||[]
+    const idsToRead=benchRouteIds()
+    const ids=[...new Set(history.map(row=>row.id).filter(Boolean))]
+    if(stats.benchId&&!ids.includes(stats.benchId))stats.benchId=''
+    return `<div class="between"><h2>主动测速历史</h2><label>测速线路 <select id="monitor-bench-line">
+      <option value="">${snapshot.length?'全部线路':'已读取的主备线路'}</option>${ids.map(id=>`<option value="${esc(id)}" ${id===stats.benchId?'selected':''}>${esc(node(id)?.name||'历史线路')} · ${esc(id.slice(0,8))}</option>`).join('')}
+      </select></label></div>
+      <p class="note">最多展示最近 30 个有记录的日期。多条线路按每日已记录的指标取平均；无记录的指标留空。</p>
+      ${!snapshot.length&&idsToRead.length?`<button type="button" class="outline" data-monitor="readBench" ${d.dead||d.busy||speedHistoryRead?'disabled':''}>读取当前主备历史</button>`:''}
+      <small role="status">${!snapshot.length?esc(loaded?.message):''}</small>
+      ${dailyBenchHistory(stats.benchId?history.filter(row=>row.id===stats.benchId):history)}`
+  }
+
+  function benchRouteIds(){
+    return [...new Set([d.active,d.preferred,d.secondary,...(d.backups||[])])].filter(id=>node(id)).slice(0,8)
+  }
+
+  function readBenchStats(){
+    const ids=benchRouteIds()
+    if(!ids.length||d.busy||d.dead||speedHistoryRead)return
+    const request=benchRead={generation:d.generation,scope:ids.join(),message:'正在读取测速历史…',
+      history:benchRead?.generation===d.generation?benchRead?.history:[]}
+    readSpeedHistory(ids,(history,error)=>{
+      if(benchRead!==request)return
+      if(!error)request.history=history
+      request.message=error||(history.length?'已读取请求时的主备线路。':'这些线路暂无主动测速历史。')
+      if(page==='stats')refreshBenchStats()
+    })
+    refreshBenchStats()
   }
 
   function trend(points) {
@@ -297,7 +356,8 @@
       return ratio===1?'good':ratio>=.95?'fair':ratio>=.8?'warm':'slow'
     }
     const ms = point.sum/point.ok
-    return ms<=(d.ui?.Fast??300)?'good':ms<=(d.ui?.Good??900)?'fair':ms<=(d.ui?.Slow??1800)?'warm':'slow'
+    const {Fast,Good,Slow}=latencyThresholds()
+    return ms<=Fast?'good':ms<=Good?'fair':ms<=Slow?'warm':'slow'
   }
 
   function heat(points,hours) {
@@ -346,23 +406,43 @@
       <p>中位数 ${data.p50?"≤ "+data.p50+" ms":"—"}　 P95 ${data.p95?"≤ "+data.p95+" ms":"—"}　 时段内抖动 ${data.jitter==null?"—":data.jitter+" ms"}</p><p class="note">分位数为延迟分档上界。单线路抖动按同一时段内相邻成功探测的耗时差均值计算。未探测的时段不计入成功率；跨线路成功率和平均延迟按探测样本计算。保留最多 30 个 UTC 日的聚合质量数据。</p>`
   }
 
+  function refreshBenchStats(){
+    const bench=byId('monitor-bench')
+    const nextBench=document.createElement('section')
+    nextBench.id='monitor-bench';nextBench.className='panel monitor-panel';nextBench.innerHTML=benchStats()
+    if(bench.querySelector?.('details[open]'))nextBench.querySelector('details')?.setAttribute('open','')
+    const benchSelect=bench.querySelector?.('select'),newBenchSelect=nextBench.querySelector?.('select')
+    if(benchSelect&&newBenchSelect&&!benchSelect.isEqualNode(newBenchSelect)){
+      benchSelect.replaceChildren(...newBenchSelect.options)
+      benchSelect.value=stats.benchId
+    }
+    sync(bench,nextBench)
+  }
+
   function refreshStats() {
-    const data = state().stats
     const select = byId('monitor-stat-line')
+    if (!select) return
+    const scope=d.speed&&!d.speed.history?.length?benchRouteIds().join():''
+    if(scope&&!d.dead&&!d.busy&&!speedHistoryRead&&(benchRead?.generation!==d.generation||benchRead?.scope!==scope))readBenchStats()
+    else refreshBenchStats()
+    const data = state().stats
     if (data && select.dataset.catalog!==String(data.catalog)) {
       select.replaceChildren(...lineOptions(data))
       select.value = stats.key
       select.dataset.catalog = data.catalog
     }
     const quality = byId('monitor-quality')
-    if (!currentStats(data)) {
-      if (data && !d.busy && Date.now()-stats.requested>=2000) {
-        stats.requested = Date.now()
-        send('monitorStats',{days:stats.days,key:stats.key})
-      }
-      if (!quality.querySelector('.monitor-loading')) quality.innerHTML = loading
+    if (!d.busy && currentStats(data) && statsRead?.timer && !statsRead.timedOut && data.request===statsRead.serial) resetStatsRead()
+    if (!d.busy && (statsRead ? !statsRead.timer : !currentStats(data))) startStatsRead()
+    if (statsRead || !currentStats(data)) {
+      const status = statsRead?.timedOut?'timeout':'loading'
+      if (quality.dataset.readStatus!==status) quality.innerHTML = statsReadContent(status==='timeout')
+      quality.dataset.readStatus = status
+      const retry = quality.querySelector('[data-monitor="retryStats"]')
+      if (retry) retry.disabled = !!d.busy
       return
     }
+    delete quality.dataset.readStatus
     const temp = document.createElement('div')
     temp.id = quality.id
     temp.innerHTML = qualityContent(data)
@@ -370,9 +450,11 @@
   }
 
   function monitorRefresh() {
-    const connections = byId('connections')
-    if (connections) refreshConnections(connections)
-    else if (byId('stats')) refreshStats()
+    if (page==='stats') refreshStats()
+    else if (page==='connections') {
+      const connections = byId('connections')
+      if (connections) refreshConnections(connections)
+    }
   }
 
   function openAction(action,row) {
@@ -381,15 +463,16 @@
     const target = esc(row.host||destination(row)||'未知目标')
     const app = esc(appName(row))
     if (action==='close') {
-      panel('关闭单条连接',`<p><b>${target}</b> · ${app}</p><p>确认后，这条连接将被断开。应用仍可重新连接。</p>
-        <button class="solid block" data-monitor="confirm">确认关闭</button><button class="outline block" onclick="hide()">取消</button>`,'monitorClose')
+      panel('关闭单条连接',`<p><b>${target}</b> · ${app}</p><p>确认后，这条连接将被断开。应用仍可重新连接。</p>`,'monitorClose',
+        `${btn('取消','hide()','outline','id="monitorCancel"')}<button type="button" class="solid dialog-danger" data-monitor="confirm">确认关闭</button>`)
+      $('monitorCancel').focus()
       return
     }
     panel('从连接创建规则',`<p><b>${target}</b> · ${app}</p>
       <label for="monitor-rule-type">匹配方式</label><select id="monitor-rule-type"><option value="DOMAIN">完整域名</option><option value="DOMAIN-SUFFIX">该域名及其子域名</option>${row.process?.toLowerCase().endsWith(".exe")?`<option value="PROCESS-NAME">应用 · ${esc(row.process)}</option>`:""}</select>
       <label for="monitor-rule-action">分流动作</label><select id="monitor-rule-action"><option value="MAIN">主线路</option><option value="DIRECT">直连</option><option value="REJECT">拦截</option></select>
-      <p>规则将插入自定义规则首位，本地和局域网直连仍优先。${d.global?'切回规则模式后生效。':'新配置验证通过后生效，已有连接可能需要重连。'}${d.tun&&!d.global?' TUN 会短暂中断。':''}</p>
-      <button class="solid block" data-monitor="confirm">创建规则</button><button class="outline block" onclick="hide()">取消</button>`,'monitorRule')
+      <p>规则将插入自定义规则首位，本地和局域网直连仍优先。${d.global?'切回规则模式后生效。':'新配置验证通过后生效，已有连接可能需要重连。'}${d.tun&&!d.global?' TUN 会短暂中断。':''}</p>`,'monitorRule',
+      `${btn('取消','hide()')}<button type="button" class="solid" data-monitor="confirm">创建规则</button>`)
   }
 
   function confirmAction() {
@@ -422,10 +505,14 @@
     if (id==='monitor-sort') {
       view.sort = value
       view.offset = 0
+    } else if(id==='monitor-bench-line') {
+      stats.benchId=value
     } else if (id==='monitor-days' || id==='monitor-stat-line') {
+      if (Number(byId('monitor-days').value)===stats.days && byId('monitor-stat-line').value===stats.key) return
       stats.days = Number(byId('monitor-days').value)
       stats.key = byId('monitor-stat-line').value
-      stats.requested = 0
+      resetStatsRead()
+      statsRead = {}
     } else return
     monitorRefresh()
   })
@@ -434,6 +521,14 @@
     const control = event.target.closest('button[data-monitor]')
     if (!control || control.disabled) return
     const action = control.dataset.monitor
+    if(action==='readBench')return readBenchStats()
+    if (action==='retryStats') {
+      if (page==='stats' && statsRead?.timedOut && !d.busy) {
+        startStatsRead()
+        refreshStats()
+      }
+      return
+    }
     if (action==='confirm') return confirmAction()
     if (action==='pause') return send('monitorPause',{paused:!state().paused})
     if (action==='close' || action==='rule') {
@@ -470,5 +565,5 @@
     monitorRefresh()
   })
 
-  Object.assign(window,{monitorPage,statsPage,monitorRefresh})
+  Object.assign(window,{monitorPage,statsPage,monitorRefresh,resetStatsRead})
 })()
