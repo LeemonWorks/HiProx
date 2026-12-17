@@ -7,7 +7,7 @@
 
 **[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-**5.0.0 stable** · Queued in-depth tests, 30 days of local test history, Smart DNS, and improved subscription compatibility. [5.0.0 release notes](docs/release-5.0.0.md) · [4.5.1 upgrade notes](docs/release-4.5.1.md)
+**5.0.1 stable** · Queued in-depth tests, 30 days of local test history, Smart DNS, and improved subscription compatibility. [5.0.1 release notes](docs/release-5.0.1.md) · [4.5.1 upgrade notes](docs/release-4.5.1.md)
 
 If HiProx makes your day easier, please **⭐ star the project** or share the [repository](https://github.com/LeemonWorks/HiProx) with a friend. [Screenshots and sample posts](docs/promotion.md)
 

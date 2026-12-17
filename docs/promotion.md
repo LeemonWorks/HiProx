@@ -4,9 +4,9 @@
 
 截图使用示例数据。Screenshots show example data.
 
-**5.0.0 转发短句** · 延迟偶尔波动，线路不用跟着切。HiProx 5.0.0 新增深度测速队列、30 天本地测速历史和可选智能 DNS，改进订阅兼容性。Windows x64 开源工具，需自备线路。欢迎分享 https://github.com/LeemonWorks/HiProx
+**5.0.1 转发短句** · 延迟偶尔波动，线路不用跟着切。HiProx 5.0.1 新增深度测速队列、30 天本地测速历史和可选智能 DNS，改进订阅兼容性。Windows x64 开源工具，需自备线路。欢迎分享 https://github.com/LeemonWorks/HiProx
 
-**Share 5.0.0** · Keep your route through latency spikes. HiProx 5.0.0 adds queued in-depth tests, 30 days of local test history, and optional Smart DNS, plus better subscription compatibility. Open source for Windows x64. Bring your own proxies. https://github.com/LeemonWorks/HiProx
+**Share 5.0.1** · Keep your route through latency spikes. HiProx 5.0.1 adds queued in-depth tests, 30 days of local test history, and optional Smart DNS, plus better subscription compatibility. Open source for Windows x64. Bring your own proxies. https://github.com/LeemonWorks/HiProx
 
 ## 中文短帖
 

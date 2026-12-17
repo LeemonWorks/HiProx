@@ -1,4 +1,4 @@
-# 5.0.0 构建输入
+# 5.0.1 构建输入
 
 在 Windows x64 上使用 .NET SDK 8.0.408、Node.js 22 或更新版本、PowerShell 7、NSIS 3.0.4.1、vpk 1.2.161。C# 依赖由 packages.lock.json 与 packages.legacy.lock.json 固定。项目源码包与内核源码包分别提供。发布安装程序时，应在同一下载页免费提供匹配源码和构建脚本，保持对应版本可下载。
 

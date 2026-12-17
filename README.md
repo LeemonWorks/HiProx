@@ -7,7 +7,7 @@
 
 **[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-**5.0.0 正式版** · 新增深度测速队列、30 天本地测速历史和智能 DNS，改进订阅兼容性。[查看 5.0.0 更新说明](docs/release-5.0.0.md) · [4.5.1 升级说明](docs/release-4.5.1.md)
+**5.0.1 正式版** · 新增深度测速队列、30 天本地测速历史和智能 DNS，改进订阅兼容性。[查看 5.0.1 更新说明](docs/release-5.0.1.md) · [4.5.1 升级说明](docs/release-4.5.1.md)
 
 如果 HiProx 让你少折腾了一点，欢迎点颗 **⭐ Star**，也请帮忙把[项目主页](https://github.com/LeemonWorks/HiProx)分享给需要的朋友。[取用截图和中英文介绍](docs/promotion.md)
 

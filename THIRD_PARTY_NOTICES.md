@@ -1,4 +1,4 @@
-# HiProx 5.0.0 · 第三方组件与致谢
+# HiProx 5.0.1 · 第三方组件与致谢
 
 Copyright © 2026 LeemonWorks. HiProx 自有程序采用 GNU GPL 第 3 版（GPL-3.0-only）。第三方作品保留各自的版权和许可。应用内可在「设置 → 关于 HiProx」选择许可原文。源码中的所有路径均以项目根目录为起点。
 

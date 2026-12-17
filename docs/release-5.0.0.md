@@ -1,4 +1,6 @@
-# HiProx 5.0.0 正式版 / Stable Release
+# HiProx 5.0.0 源码标签 / Source tag
+
+此标签没有发布安装包。请参阅 [5.0.1](release-5.0.1.md)。 No installer was released for this tag. See [5.0.1](release-5.0.1.md).
 
 [简体中文](#简体中文) · [English](#english) · [GitHub Releases](https://github.com/LeemonWorks/HiProx/releases/latest)
 
