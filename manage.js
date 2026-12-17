@@ -19,12 +19,12 @@ function subs(){
  const empty=!d.sources.length
  const add=btn('添加订阅或节点','addSource()','solid')
  return `<div class="between subtop"><div><h1 class="bigtitle">订阅</h1><small>${d.sources.length} 份来源 · ${d.settings.Auto?'按计划更新':'手动更新'}</small></div><div class="row">${empty?'':add}</div></div>
-  ${empty?`<section class="hero compact subscription-empty"><span class="subscription-mark">${ico('feed',24)}</span><h2>添加线路来源</h2><p>粘贴链接、拖入配置或二维码，也可以手动添加。</p><div class="row">${add}</div></section>`:`<div class="between subtools"><small>最近响应按 90 秒内的最新检测统计</small>${btn('更新全部远程订阅',"send('update')",'link',d.sources.some(s=>s.remote)&&!d.busy?'':'disabled')}</div>`}
+  ${empty?`<section class="hero compact subscription-empty"><span class="subscription-mark">${ico('feed',24)}</span><h2>添加线路来源</h2><p>将配置文件或二维码拖到这里，或点击下方按钮粘贴链接、手动添加。</p><div class="row">${add}</div></section>`:`<div class="between subtools"><small>最近响应按 90 秒内的最新检测统计</small>${btn('更新全部远程订阅',"send('update')",'link',d.sources.some(s=>s.remote)&&!d.busy?'':'disabled')}</div>`}
  <div class="sourcecards">${d.sources.map((s,i)=>{
  const pool=lines.filter(x=>x.sourceIndex===i&&!x.excluded)
  const uses=id=>!d.dead&&node(id)?.sourceIndex===i
- let roles=[uses(d.active)&&'主线路',(uses(d.webLine)||uses(d.apiLine))&&'服务分流',(d.backups||[]).some(uses)&&'备用'].filter(Boolean)
- return `<section class="panel sourcepanel"><div class="between">${sourceChip(i)}<b>${roles.join(' · ')}</b></div>
+  const roles=[uses(d.active)&&'主线路',(uses(d.webLine)||uses(d.apiLine))&&'服务分流',(d.backups||[]).some(uses)&&'备用'].filter(Boolean)
+  return `<section class="panel sourcepanel"><div class="between">${sourceChip(i)}${roles.length?`<b class="source-roles">${roles.join(' · ')}</b>`:''}</div>
  <h2 title="${esc(s.name)}">${esc(s.name)}</h2><small>${s.remote?'远程订阅':'本地节点'} · ${esc(s.time)}</small>
  ${allowance(s)}
  ${s.error?`<p class="updatefail">更新失败，沿用缓存 · ${esc(s.error)}</p>`:''}
@@ -43,6 +43,20 @@ function setPrefTab(i){
  document.querySelectorAll('.prefnav button').forEach((b,j)=>b.setAttribute('aria-pressed',i===j))
  document.querySelectorAll('.prefpane').forEach((b,j)=>b.hidden=i!==j)
 }
+function searchPrefs(value){
+ const q=value.trim().toLowerCase()
+ const panes=document.querySelectorAll('.prefpane')
+ let first=-1,found=false
+ document.querySelectorAll('.prefnav button').forEach((button,i)=>{
+  const match=!q||panes[i].textContent.toLowerCase().includes(q)
+  button.hidden=!match
+  if(match&&first<0)first=i
+  if(match&&i===prefTab)found=true
+ })
+ $('prefEmpty').hidden=first!==-1
+ if(first!==-1&&!found)setPrefTab(first)
+ panes.forEach((pane,i)=>pane.hidden=first===-1||prefTab!==i)
+}
 function settings(){
  const p=d.settings
  const link=(label,value,fn)=>btn(`<span>${label}</span><small>${esc(value)} ${ico('right',14)}</small>`,fn,'choice')
@@ -54,12 +68,12 @@ function settings(){
  ['测速',select('普通节点并发数','parallel',Array.from({length:23},(_,i)=>i+2),p.Parallel||12)+select('普通节点首次探测超时（秒）','timeout',[2,3,4,5,6,7,8],p.TimeoutSeconds||3)+select('主线路检测周期（秒）','interval',[10,15,30,60],p.Interval)+`<p>备用周期、主线超时及策略可在高级策略中设置。</p><small>增加并发或缩短周期会增加资源和流量消耗。保存后新探测生效。</small>`],
  ['稳定性',`<div class="hint">${policyLabel()}。网站响应和出口 IP 变化只提醒。</div>`+link('主线路与备用',shortName(node(d.active)||{name:'等待线路'}),"go('lines')")+link('地区偏好与服务分流',p.Region||'自动选择','routing()')+link('地区、协议与节点排除',(p.Exclude||[]).length+' 项','filters()')+link('自定义规则',d.global?'全局模式已暂停':(d.rules||[]).filter(x=>x.Enabled).length+' 条启用',"go('rules')")],
  ['订阅',check('auto','按各订阅周期自动更新',p.Auto)+check('warn','在订阅页提醒余量不足或即将到期',p.WarnUsage!==false)+`<small>剩余不超过 ${d.ui?.Quota??15}% 或 ${d.ui?.Days??7} 天内到期时提示。缺少数据时不估算。</small>`+link('订阅管理',d.sources.length+' 份来源',"go('subs')")],
- ['出口监测',link('主线路出口',d.mainExit?.period?d.mainExit.period+' 秒':'手动','exitDialog()')+check('notify','最小化时提醒出口变化及 Claude 观测中断',p.NotifyExit!==false)+link('Claude 出口监测',secs(d.health.interval),'configureHealth()')+link('网站连通性',secs(d.websites.interval),'siteSettings()')+link('网络诊断与出口历史','查看详情',"go('diagnostics')")+`<small>监测周期在各自面板单独保存。检测将向对应服务发送不带登录信息的请求。</small>`],
+ ['出口监测',link('主线路出口',d.mainExit?.period?d.mainExit.period+' 秒':'手动','exitDialog()')+check('notify','最小化时提醒出口变化及服务检测中断',p.NotifyExit!==false)+link('服务出口监测',secs(d.health.interval),'configureHealth()')+link('网站连通性',secs(d.websites.interval),'siteSettings()')+link('网络诊断与出口历史','查看详情',"go('diagnostics')")+`<small>监测周期在各自面板单独保存。检测将向对应服务发送不带登录信息的请求。</small>`],
  ['高级',`<div class="hint">本地混合端口　${d.port?'127.0.0.1:'+d.port:'未启动'} <br>DNS　${d.tun?'TUN DNS 接管':'未启用 TUN DNS 接管'}</div>`+link('系统 DNS 检查','前往网络诊断',"go('diagnostics')")+link('运行记录','本次启动','logs()')+link('导出加密配置备份','仅当前 Windows 账户',"send('backupConfig')")+`<small>备份包含已保存的订阅、节点缓存和规则，不包含出口历史及系统启动项。仅保存到可信位置。</small>`]
  ]
- return `<div class="between"><h1 class="bigtitle">设置</h1><small>HiProx ${appVersion} · Windows x64 · Mihomo ${esc(d.runtime?.core||"")}</small></div>
+ return `<div class="between"><h1 class="bigtitle">设置</h1><small>HiProx ${appVersion} · Windows x64 · ${esc(runtimeCoreLabel())}</small></div>
  ${appUpdateEntry()}
- <div class="row">${jump('vault','备份与恢复')}${btn('外观与首页','customize()')}${btn('线路策略','strategyDialog()')}${btn('更新与提醒','schedules()')}${btn('请求与隐私','privacyInfo()')}<span id="supportEntry">${supportEntry()}</span></div><section class="panel prefgrid"><nav class="prefnav">${tabs.map(([name],i)=>btn(name,`setPrefTab(${i})`,'',`aria-pressed="${prefTab===i}"`)).join('')}</nav><div class="prefbody"><div class="prefs">${tabs.map(([name,body],i)=>`<section class="prefpane" ${i===prefTab?'':'hidden'}><h2>${name}</h2>${body}</section>`).join('')}</div>
+ <div class="row">${jump('vault','备份与恢复')}${btn('外观与首页','customize()')}${btn('线路策略','strategyDialog()')}${btn('更新与提醒','schedules()')}${btn('请求与隐私','privacyInfo()')}<span id="supportEntry">${supportEntry()}</span></div><section class="panel prefgrid"><nav class="prefnav"><input id="prefSearch" type="search" aria-label="搜索设置" placeholder="搜索设置" oninput="searchPrefs(this.value)">${tabs.map(([name],i)=>btn(name,`setPrefTab(${i})`,'',`aria-pressed="${prefTab===i}"`)).join('')}</nav><div class="prefbody"><p id="prefEmpty" role="status" hidden>没有匹配的设置，试试“代理”或“并发”。</p><div class="prefs">${tabs.map(([name,body],i)=>`<section class="prefpane" ${i===prefTab?'':'hidden'}><h2>${name}</h2>${body}</section>`).join('')}</div>
  <div class="between preffoot"><small id="prefNote">保存勾选项和测速参数 · 其他操作单独生效</small>${btn('保存设置','saveSettings()','solid','id="savePrefs" disabled')}</div></div></section>
  ${aboutEntry()}
  <div class="between"><small>关闭窗口将最小化到托盘</small>${btn('退出并恢复代理','exitPanel()')}</div>`

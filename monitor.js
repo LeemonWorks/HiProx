@@ -1,5 +1,5 @@
 (() => {
-  const filters = {process:'', host:'', line:'', protocol:''}
+  const filters = {any:'', process:'', host:'', line:'', protocol:''}
   const filterFields = [
     ['process','进程','名称或路径'], ['host','域名 / IP','目标域名或 IP'],
     ['line','线路','节点或策略组'], ['protocol','协议','TCP、UDP 或入口类型']
@@ -77,7 +77,8 @@
   }
 
   function destination(row) {
-    const address = row.ip.includes(':') && row.port ? `[${row.ip}]` : row.ip
+    const ip = row.ip || ''
+    const address = ip.includes(':') && row.port ? `[${ip}]` : ip
     return address && row.port ? `${address}:${row.port}` : address
   }
 
@@ -116,6 +117,7 @@
     const all = monitor.rows || []
     const rows = all.filter(row =>
       (view.app==null || view.app.key===appKey(row)) &&
+      (!search.any || matches(search.any,[appName(row),row.path,row.host,row.ip,destination(row),row.line,row.chain,row.network,row.inbound])) &&
       matches(search.process,[appName(row),row.path]) &&
       matches(search.host,[row.host,row.ip,destination(row)]) &&
       matches(search.line,[row.line,row.chain]) &&
@@ -130,8 +132,8 @@
     const start = view.offset*pageSize
     const visible = items.slice(start,start+pageSize)
     const sums = summary(rows)
-    let status = '等待 Mihomo 连接快照'
-    if (!monitor.available) status = 'Mihomo 内核未运行'
+    let status = '等待内核连接快照'
+    if (!monitor.available) status = '内核未运行'
     else if (monitor.paused) status = monitor.asOf?'已暂停刷新，显示冻结的快照':'已暂停刷新'
     else if (monitor.error) status = monitor.error
     else if (monitor.asOf) status = `${monitor.fresh?'更新于':'快照已过期 · 更新于'} ${new Date(monitor.asOf).toLocaleTimeString('zh-CN')}`
@@ -146,7 +148,7 @@
         metric('内核运行累计',monitor.asOf?`↓ ${size(monitor.downTotal)}`:'—',monitor.asOf?`↑ ${size(monitor.upTotal)}`:''),
       head:`<tr>${head.map(label=>`<th scope="col">${label}</th>`).join('')}</tr>`,
       rows:visible.map(item=>view.grouped?appRow(item,max):connectionRow(item,monitor)).join('') ||
-        `<tr><td class="monitor-empty" colspan="${head.length}">${!monitor.asOf?'暂无可用快照':all.length?'没有符合条件的连接':'当前没有活动连接'}</td></tr>`,
+        `<tr><td class="monitor-empty" colspan="${head.length}">${!monitor.asOf?(!monitor.available?'内核运行后会显示实时连接':'暂无内核连接快照'):all.length?'没有符合条件的连接':'当前没有活动连接'}</td></tr>`,
       pages:items.length?`${count.format(start+1)}–${count.format(start+visible.length)} / ${count.format(items.length)}`:'0',
       last:start+visible.length>=items.length
     }
@@ -156,13 +158,14 @@
     const part = connectionContent()
     renderedGroup = view.grouped
     return `<div class="monitor-page" id="connections">
-      <div class="between monitor-title"><div><h1 class="bigtitle">连接管理器</h1><small id="monitor-status">${esc(part.status)}</small></div>
+      <div class="between monitor-title"><div><h1 class="bigtitle" id="monitor-title" tabindex="-1">连接管理器</h1><small id="monitor-status">${esc(part.status)}</small></div>
         <button class="outline" id="monitor-pause" data-monitor="pause" ${d.busy?'disabled':''}>${state().paused?'继续刷新':'暂停刷新'}</button></div>
-      <p class="note">只显示当前 Mihomo 内核跟踪的连接。暂停刷新不会中断流量。</p>
+      <p class="note monitor-note">只显示当前内核跟踪的连接。暂停刷新不会中断流量。</p>
       <div class="monitor-cards" id="monitor-cards">${part.cards}</div>
       <section class="panel monitor-panel">
-        <div class="monitor-filters">${filterFields.map(([key,label,placeholder])=>`<label>${label}<input type="search" data-monitor-filter="${key}" autocomplete="off" placeholder="${placeholder}" value="${esc(filters[key])}"></label>`).join('')}</div>
-        <div class="monitor-toolbar">
+        <div class="connection-search"><input type="search" aria-label="搜索连接" placeholder="搜索应用、域名、IP、线路或协议" data-monitor-filter="any" value="${esc(filters.any)}"></div>
+        <details class="connection-options" ${filterFields.some(([key])=>filters[key])?'open':''}><summary>精确筛选</summary><div class="monitor-filters">${filterFields.map(([key,label,placeholder])=>`<label>${label}<input type="search" data-monitor-filter="${key}" autocomplete="off" placeholder="${placeholder}" value="${esc(filters[key])}"></label>`).join('')}</div>
+        </details><div class="monitor-toolbar">
           <div class="seg" role="group" aria-label="连接视图">
             <button data-monitor="rows" class="${view.grouped?'':'active'}" aria-pressed="${!view.grouped}">连接明细</button>
             <button data-monitor="groups" class="${view.grouped?'active':''}" aria-pressed="${view.grouped}">按应用汇总</button></div>
@@ -314,18 +317,28 @@
     </div><div class="monitor-legend">${labels.map((label,i)=>`<span><i class="monitor-${levels[i]}"></i>${esc(label)}</span>`).join('')}</div>`
   }
 
+  function stableLines(){
+    const best=(d.lines||[]).filter(x=>!x.excluded&&!x.info&&Number.isFinite(x.score)&&x.history?.length>=3)
+      .sort((a,b)=>b.score-a.score).slice(0,5)
+    if(!best.length)return ''
+    return `<section class="panel monitor-panel"><div class="between"><h2>线路稳定性</h2><small>近 7 个 UTC 日评分 · 至少 3 个近期样本</small></div>
+      <ol class="stable-lines">${best.map(x=>`<li><span>${esc(x.name)}</span><meter min="0" max="100" value="${x.score}"></meter><strong>${x.score} 分</strong></li>`).join('')}</ol></section>`
+  }
   function qualityContent(data) {
     const points = data.points
     const total = points.reduce((n,point)=>n+point.total,0)
     const ok = points.reduce((n,point)=>n+point.ok,0)
     const sum = points.reduce((n,point)=>n+point.sum,0)
     const good = points.filter(point=>point.ok>0)
+    if(!total&&!data.error)return `<section class="panel monitor-panel"><h2>等待线路样本</h2><p>当前时间范围内没有探测记录。连接线路后将自动生成趋势与热力图，也可以切换时间范围。</p></section>`
+    const worst=points.filter(p=>p.total>p.ok).sort((a,b)=>(b.total-b.ok)-(a.total-a.ok))[0]
     const limits = ok?`${Math.min(...good.map(point=>point.min))}–${Math.max(...good.map(point=>point.max))} ms`:'—'
     return `${data.error?`<p class="monitor-warning" role="status">${esc(data.error)}</p>`:''}
       <div class="monitor-cards">${metric('探测样本',count.format(total),`失败 ${count.format(total-ok)} 次`)}
       ${metric('成功率',percent(ok,total),`成功 ${count.format(ok)} 次`)}
       ${metric('平均延迟',latency(ok?sum/ok:null))}${metric('最低 – 最高延迟',limits)}</div>
-      <section class="panel monitor-panel"><div class="between"><h2>延迟趋势</h2><small>每点 ${data.hours} 小时 · 仅成功样本</small></div>${trend(points)}</section>
+      <section class="panel monitor-panel"><div class="between"><h2>延迟趋势</h2><small>每点 ${data.hours} 小时 · 仅成功样本</small></div>${trend(points)}${worst?`<p class="monitor-warning">失败最多的时段从 ${esc(utc(worst.time))} UTC 开始，${worst.total} 次探测中有 ${worst.total-worst.ok} 次失败。</p>`:''}</section>
+      ${data.key?'':stableLines()}
       <section class="panel monitor-panel"><div class="between"><h2>质量热力图</h2><div class="seg" role="group" aria-label="热力图指标">
         <button data-monitor="heatLatency" class="${stats.metric==='latency'?'active':''}" aria-pressed="${stats.metric==='latency'}">平均延迟</button>
         <button data-monitor="heatSuccess" class="${stats.metric==='success'?'active':''}" aria-pressed="${stats.metric==='success'}">成功率</button></div></div>

@@ -4,42 +4,71 @@ using System.Net.Sockets;
 sealed class BenchReading {
  internal int Tcp,First;
  internal double? Speed;
+ internal int DownloadFirst,BodyMs,Bytes,LongestGap;
+ internal string DownloadState="";
+ internal void ResetDownload(){
+  DownloadFirst=BodyMs=Bytes=LongestGap=0;
+  Speed=null;SpeedAt=default;DownloadState="";
+ }
  internal DateTime TcpAt,FirstAt,SpeedAt;
  internal string Running="",Error="";
  internal static int Age(DateTime now,DateTime at)=>at==default?-1:(int)Math.Max(0,(now-at).TotalSeconds);
  internal static bool SupportsTcp(Line line)=>line.Type is "ss" or "ssr" or "vmess" or "vless" or "trojan" or "http" or "socks5" or "snell" or "anytls";
- internal void Clear(){Tcp=First=0;Speed=null;TcpAt=FirstAt=SpeedAt=default;Error="";}
+ internal void Clear(){Tcp=First=0;ResetDownload();TcpAt=FirstAt=default;Error="";}
 }
 
 partial class Engine {
  int benchPort;
  CancellationTokenSource benchStop;
+ bool measuringDownload;
+ DateTime quietUntil;
+ internal void ObserveTraffic(double rate){
+  if(rate>=512*1024)quietUntil=Now.AddSeconds(8);
+ }
+ internal bool ReduceProbes=>measuringDownload||Now<quietUntil;
  public bool SpeedBusy=>benchStop!=null;
  internal const int SpeedBytes=8*1024*1024;
  internal string SpeedUrl="https://speed.cloudflare.com/__down?bytes=8388608";
  public void CancelBenchmark()=>benchStop?.Cancel();
 
- internal static async Task<double> ReadDownload(Stream stream,CancellationToken ct){
+ internal static bool SampleReady(int bytes,int ms)=>bytes>=SpeedBytes||
+  ms>=6000&&bytes>=32768||ms>=12000&&bytes>=8192;
+ internal static async Task<double> ReadDownload(Stream stream,CancellationToken ct,BenchReading reading=null,Stopwatch request=null){
+  reading??=new();
   var buf=new byte[65536];
-  int total=0;
-  var clock=Stopwatch.StartNew();
-  while(total<SpeedBytes){
-   int n=await stream.ReadAsync(buf.AsMemory(0,Math.Min(buf.Length,SpeedBytes-total)),ct).ConfigureAwait(false);
+  using var idle=CancellationTokenSource.CreateLinkedTokenSource(ct);
+  var clock=new Stopwatch();
+  while(true){
+   idle.CancelAfter(reading.Bytes==0?12000:5000);
+   int n;
+   try{n=await stream.ReadAsync(buf.AsMemory(0,Math.Min(buf.Length,SpeedBytes-reading.Bytes)),idle.Token);}
+   catch(OperationCanceledException)when(!ct.IsCancellationRequested&&idle.IsCancellationRequested){
+    throw new InvalidDataException(reading.Bytes==0?"等待首个数据块超时":"正文传输停顿超过 5 秒");
+   }
+   ct.ThrowIfCancellationRequested();
    if(n==0)throw new InvalidDataException("下载提前结束，未更新速度");
-   total+=n;
+   if(reading.Bytes==0){
+    reading.DownloadFirst=(int)(request?.ElapsedMilliseconds??0);
+    clock.Start();
+   }
+   int ms=(int)clock.ElapsedMilliseconds;
+   reading.LongestGap=Math.Max(reading.LongestGap,ms-reading.BodyMs);
+   reading.BodyMs=ms;
+   reading.Bytes+=n;
+   if(SampleReady(reading.Bytes,ms))return reading.Bytes/1_000_000d/Math.Max(.001,clock.Elapsed.TotalSeconds);
   }
-  return Math.Round(total/1_000_000d/Math.Max(0.001,clock.Elapsed.TotalSeconds),2);
  }
- internal static async Task<double> Download(HttpClient client,string url,CancellationToken ct){
+ internal static async Task<double> Download(HttpClient client,string url,CancellationToken ct,BenchReading reading){
   using var request=new HttpRequestMessage(HttpMethod.Get,url);
   request.Headers.CacheControl=new(){NoCache=true,NoStore=true};
   request.Headers.AcceptEncoding.ParseAdd("identity");
-  using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct).ConfigureAwait(false);
+  var elapsed=Stopwatch.StartNew();
+  using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
   if(response.StatusCode!=HttpStatusCode.OK||response.Content.Headers.ContentType?.MediaType=="text/html"||
      response.Content.Headers.ContentLength is long size&&size!=SpeedBytes)
    throw new InvalidDataException("测速文件响应异常，未更新速度");
-  using var stream=await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-  return await ReadDownload(stream,ct).ConfigureAwait(false);
+  using var stream=await response.Content.ReadAsStreamAsync(ct);
+  return await ReadDownload(stream,ct,reading,elapsed);
  }
  async Task BindBenchmark(string id,CancellationToken ct){
   using var response=await Api.PutAsJsonAsync("proxies/BENCH",new{name=id},ct);
@@ -62,6 +91,8 @@ partial class Engine {
   int epoch=networkEpoch;
   bool routed=mode is "first" or "download";
   r.Running=mode;r.Error="";
+  measuringDownload=mode=="download";
+  if(measuringDownload)r.ResetDownload();
   try{
    if(mode=="tcp"){
     if(!BenchReading.SupportsTcp(line))throw new InvalidDataException("该协议不适用 TCP 入口检测");
@@ -103,19 +134,22 @@ partial class Engine {
     ct.ThrowIfCancellationRequested();
     r.First=Math.Max(1,(int)watch.ElapsedMilliseconds);r.FirstAt=DateTime.UtcNow;
    }else{
-    var value=await Download(client,SpeedUrl,ct);
+    var value=await Download(client,SpeedUrl,ct,r);
     ct.ThrowIfCancellationRequested();
     r.Speed=value;r.SpeedAt=DateTime.UtcNow;
    }
   }catch(OperationCanceledException){r.Error=cancel.IsCancellationRequested?"已取消测速":"测速超时";}
   catch(InvalidDataException e){r.Error=e.Message;}
   catch(Exception e)when(e is HttpRequestException or IOException or SocketException or ArgumentException or ObjectDisposedException or FormatException or OverflowException or KeyNotFoundException){
-   r.Error="测速失败 · "+e.GetType().Name;
+   r.Error="测速失败 · "+Shell.ErrorHint(e);
   }finally{
    if(routed&&!Closed){
     try{using var reset=new CancellationTokenSource(2000);await BindBenchmark("REJECT",reset.Token);}
-    catch(Exception e)when(e is HttpRequestException or OperationCanceledException or ObjectDisposedException){if(!Closed)Log("未能复位独立测速通道 · "+e.GetType().Name);}
+    catch(Exception e)when(e is HttpRequestException or OperationCanceledException or ObjectDisposedException){if(!Closed)Log("未能复位独立测速通道 · "+Shell.ErrorHint(e));}
    }
+   if(measuringDownload&&r.Error!="")
+    r.DownloadState=cancel.IsCancellationRequested?"已取消":r.Bytes>0?"中断":"失败";
+   measuringDownload=false;
    if(epoch!=networkEpoch)r.Clear();
    r.Running="";benchStop=null;
   }
@@ -151,7 +185,7 @@ partial class Shell {
    scheduledMinutes=minutes;
    nextDownload=now.AddMinutes(minutes);
   }
-  if(!allowed||busy||engine.SpeedBusy||engine.Scanning||now<nextDownload||!route.Active.Q.Ready(now))return;
+  if(!allowed||busy||engine.ReduceProbes||engine.SpeedBusy||engine.Scanning||now<nextDownload||!route.Active.Q.Ready(now))return;
   nextDownload=now.AddMinutes(minutes);
   scheduledLine=route.Active;
   StartBenchmark(engine,scheduledLine,"download");

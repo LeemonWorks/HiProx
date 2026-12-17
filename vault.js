@@ -86,7 +86,7 @@ function vaultOpen(op){
   <form class="vault-fields" autocomplete="off" onsubmit="event.preventDefault();vaultSubmit('${op}')">
    ${remote?`<label for="vaultAddress">HTTPS 文件地址</label>
     <input id="vaultAddress" type="password" inputmode="url" autocomplete="off" maxlength="2048" required>
-    <small>使用完整文件地址，例如 https://dav.example.com/backup/HiProx.proxyhelm。</small>
+    <small>使用完整文件地址，例如 https://dav.example.com/backup/HiProx.hiprox。</small>
     <label for="vaultUser">WebDAV 用户名（可选）</label>
     <input id="vaultUser" type="password" autocomplete="off" maxlength="256">
     <label for="vaultWebPassword">WebDAV 密码（可选）</label>

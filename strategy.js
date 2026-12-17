@@ -19,12 +19,18 @@
   ['KeepAliveSeconds','保活间隔（秒）',0,600,0],
   ['BackgroundParallel','后台探测并发',1,12,4]
   ]
+ const kernelFields=[
+  ['KeepAliveIdle','保活前空闲（秒）',0,3600,0],
+  ['Mtu','TUN MTU（字节）',0,9000,0],
+  ['UdpTimeout','TUN UDP 超时（秒）',0,600,0]
+ ]
  const downloadIntervals=[0,60,180,360]
  const field=key=>$('strategy-'+key)
  let request=0,current=null
 
  window.policyLabel=()=>{
   const failures=d.strategy?.FailoverFailures??3
+  if(d.pinned)return '主线已固定 · 故障时需手动换线'
   switch(d.strategy?.Mode){
    case 'manual':return '固定使用 · 故障时需手动换线'
    case 'performance':return `智能优选 · 持续改善后换线 · 保护期内仅故障切换`
@@ -36,7 +42,7 @@
  window.refreshStrategy=()=>{
   if(activeDialog!=='strategy')return
   const routeIds=[d.active,d.preferred,d.secondary,...(d.backups||[])]
-   const key=JSON.stringify([routeIds.map(id=>[id,node(id)?.name]),d.pinned,d.paused,d.dead,d.changing,node(d.active)?.fail,d.strategy])
+   const key=JSON.stringify([routeIds.map(id=>[id,node(id)?.name]),d.pinned,d.paused,d.dead,d.changing,node(d.active)?.fail,node(d.active)?.confirmed,d.strategy])
   if(key!==lastStatus){lastStatus=key;showStatus()}
  }
  function showStatus(reply){
@@ -44,7 +50,8 @@
   const active=d.dead?null:node(d.active)
   const savedMode=Object.hasOwn(modes,d.strategy?.Mode)?d.strategy.Mode:'stable'
   const mode=field('form').elements.Mode.value
-  const failures=active?.fail??0
+  const fixed=mode==='manual'||!!d.pinned
+  const failures=fixed?(active?.fail??0):(active?.confirmed??0)
   const threshold=field('FailoverFailures')
   threshold.disabled=mode==='manual'
   field('minus').disabled=threshold.disabled||+threshold.value<=1
@@ -58,7 +65,7 @@
   function route(label,name,tag){
    return `<div><dt>${label}</dt><dd title="${esc(name)}">${esc(name)}</dd>${tag?`<dd class="strategy-tag">${tag}</dd>`:''}</div>`
   }
-  field('routes').innerHTML=route('主线',active?.name||'等待线路',active&&d.pinned===d.active?'手动指定':'')+
+  field('routes').innerHTML=route('主线',active?.name||'等待线路',active&&d.pinned===d.active?(savedMode==='manual'?'手动固定':btn('解除固定',"send('auto')",'outline')):'')+
    [d.preferred,d.secondary].map((id,i)=>route(`指定备用 ${i+1}`,id?routeName(id):(i?d.missing2:d.missing1)?'节点缺失，保留指定':'未指定')).join('')
   const backups=d.backups||[]
   field('order').hidden=!backups.length
@@ -67,9 +74,9 @@
    return `<li><span title="${name}">${name}</span></li>`
   }).join('')
   field('noBackups').hidden=!!backups.length
-  field('failureCount').textContent=!active?'等待主线探测':mode==='manual'?`连续失败 ${failures} 次 · 手动换线`:`连续失败 ${failures} / ${limit} 次`
+  field('failureCount').textContent=!active?'等待主线探测':fixed?`连续失败 ${failures} 次 · 手动换线`:`多目标连续失败 ${failures} / ${limit} 次`
   const progress=field('progress')
-  progress.hidden=!active||mode==='manual'
+  progress.hidden=!active||fixed
   progress.max=limit
   progress.value=Math.min(failures,limit)
   progress.setAttribute('aria-valuetext',field('failureCount').textContent)
@@ -99,7 +106,7 @@
    if(details)details.open=true
    input.focus()
   }
-  for(const [key,label,min,max] of [...fields,...stabilityFields]){
+  for(const [key,label,min,max] of [...fields,...stabilityFields,...kernelFields]){
    const text=field(key).value
    const value=Number(text)
     if(!/^\d+$/.test(text)||value<min||value>max)
@@ -119,10 +126,15 @@
     return invalid(key,'请输入不超过 2048 字符、不含凭据或片段的 HTTP(S) 测速地址。')
    strategy[key]=value
   }
-  const dns=[...new Set(field('Dns').value.trim().split(/[,，\s]+/).filter(Boolean))]
+  strategy.TcpConcurrent=field('TcpConcurrent').checked
+  strategy.IPv6=field('IPv6').checked
+  strategy.TunStack=field('TunStack').value
+  for(const key of ['NodeDns','Dns']){
+  const dns=[...new Set(field(key).value.trim().split(/[,，\s]+/).filter(Boolean))]
   if(dns.length>4||dns.some(value=>value.length>512||!ipAddress(value)&&!validWeb(value,true)))
-   return invalid('Dns','DNS 最多填写 4 个 IP 地址或 HTTPS DoH URL。')
-  strategy.Dns=dns.join(', ')
+   return invalid(key,'DNS 最多填写 4 个 IP 地址或 HTTPS DoH URL。')
+  strategy[key]=dns.join(', ')
+  }
   field('error').textContent=''
   field('save').disabled=true
   current=++request
@@ -207,10 +219,16 @@
       <small>Windows 判定断网后暂停探测，恢复时重新计数。主线路常规检测周期沿用测速设置；故障时会加快复测。超时按单次请求计算，普通线路失败后也可提前复测。</small>
       <div class="strategy-fields">${fields.filter(entry=>entry!==failureField).map(entry=>`<div>${numberInput(entry)}</div>`).join('')}</div>
       <label for="strategy-TestUrl">自定义测速地址</label><input id="strategy-TestUrl" maxlength="2048" placeholder="https://…/generate_204" value="${esc(settings.TestUrl||'')}">
-      <small>测速地址应返回 HTTP 204。留空沿用内置测速地址。</small>
+      <small>测速地址应返回 HTTP 204。留空沿用内置测速地址。自定义时请同时填写不同主机的备用测速地址，否则单点故障不会触发换线。</small>
       <label for="strategy-Dns">内核 DNS</label><textarea id="strategy-Dns" rows="2" placeholder="1.1.1.1, https://1.0.0.1/dns-query">${esc(settings.Dns||'')}</textarea>
       <small>最多 4 个 IP 或 HTTPS DoH URL，以逗号或换行分隔。留空时沿用原设置。DNS 仅应用于本内核。</small>
-       <p class="hint">更改 DNS 会重新验证内核配置。本机混合端口可在设置页单独修改。</p>
+      <label for="strategy-NodeDns">节点域名 DNS</label><textarea id="strategy-NodeDns" rows="2" placeholder="留空沿用原解析策略">${esc(settings.NodeDns||'')}</textarea>
+      <label><input type="checkbox" id="strategy-TcpConcurrent" ${settings.TcpConcurrent!==false?'checked':''}> 多地址并发 TCP 连接</label>
+      <label><input type="checkbox" id="strategy-IPv6" ${settings.IPv6!==false?'checked':''}> 启用 IPv6 解析</label>
+      <label for="strategy-TunStack">TUN 协议栈</label><select id="strategy-TunStack">${['mixed','system','gvisor'].map(v=>`<option ${(settings.TunStack||'mixed')===v?'selected':''}>${v}</option>`).join('')}</select>
+      <div class="strategy-fields">${kernelFields.map(entry=>`<div>${numberInput(entry)}</div>`).join('')}</div>
+      <small>0 沿用默认策略。空闲 15–3600 秒，MTU 1280–9000，UDP 10–600 秒。双栈网络建议保留 IPv6。</small>
+      <p class="hint">修改内核参数会重新验证并切换内核，已有连接可能中断。</p>
      </div>
     </details>
     <p id="strategy-error" role="alert"></p>

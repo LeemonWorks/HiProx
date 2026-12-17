@@ -17,7 +17,7 @@ body {
   --warning-line: #dfb67e;
   --danger: #a72738;
   --success: #056955;
-  --radius: 4px;
+  --radius: 9px;
   --gutter: clamp(16px, 2.2vw, 28px);
   --teal: var(--accent);
   background: var(--canvas);
@@ -135,7 +135,7 @@ header.wrap .actions .link { font-size: 13px; gap: 5px; white-space: nowrap; }
 .services { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .serviceitem i, .logo { border-radius: var(--radius); background: var(--subtle); color: var(--muted); }
 .flag { border-radius: 2px; box-shadow: none; }
-.ready, .tag { border-radius: 2px; background: var(--subtle); color: var(--muted); }
+.ready, .tag { padding: 0; background: none; color: var(--muted); }
 .ready { color: var(--success); }
 .toplines .primary { border-color: var(--accent-line); background: var(--accent-soft); }
 .tiles { background: var(--canvas); }
@@ -239,11 +239,10 @@ header.wrap .actions .link { font-size: 13px; gap: 5px; white-space: nowrap; }
 #list.dense .inspect > span { grid-area: timing; }
 #list.dense .inspect > .quality { grid-area: quality; }
 
-/* Source chips keep their numbered labels; hue is reserved for state. */
+/* Source labels remain numbered without a colored badge. */
 body small.origin.sourcechip {
-  padding: 1px 5px;
-  border-radius: 2px;
-  background: var(--subtle);
+  padding: 0;
+  background: none;
   color: var(--muted);
 }
 .sourcepanel > .between:first-child { color: var(--accent); }
@@ -263,14 +262,17 @@ body small.origin.sourcechip {
 .sitegrid { gap: 6px; }
 .site {
   --ink: var(--muted);
-  --badge: var(--subtle);
   --wash: var(--surface);
   padding: 7px 8px;
   border-color: var(--line);
   border-radius: var(--radius);
   color: var(--text);
 }
-.site-name i { flex: none; }
+.site.good { --ink: var(--success); }
+.site.redirect { --ink: var(--accent); }
+.site.warn { --ink: var(--warning); --wash: var(--warning-soft); }
+.site.bad { --ink: var(--danger); --wash: var(--surface); }
+.site-name i { flex: none; background: none; }
 .site.checking i { border-color: var(--line); border-top-color: var(--accent); }
 .site-reading b { white-space: normal; }
 .site-reading b:not(.fast, .normal, .medium, .slow) { color: var(--muted); }

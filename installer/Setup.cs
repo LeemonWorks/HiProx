@@ -25,8 +25,8 @@ static partial class Setup {
   if(Legacy)return LegacyRoot();
   using var key=Registry.CurrentUser.OpenSubKey(RegistryPath);
   var installed=key?.GetValue("InstallPath") as string;
-  if(installed!=null&&IsLocalAbsolute(installed)&&File.Exists(AppFile(installed)))return installed;
-  return File.Exists(AppFile(DefaultPath))?DefaultPath:null;
+   if(installed!=null&&IsLocalAbsolute(installed)&&Directory.Exists(installed))return installed;
+   return Directory.Exists(Path.Combine(DefaultPath,"current"))?DefaultPath:null;
  }
  static string AppFile(string root)=>Path.Combine(root,"current","HiProx.exe");
  static Stream Resource(string name)=>typeof(Setup).Assembly.GetManifestResourceStream(name)??throw new InvalidDataException("安装包缺少必要资源。");
@@ -63,7 +63,7 @@ static partial class Setup {
    }
    if(existing!=null){
     if(!string.Equals(dir,NormalizeDirectory(existing),StringComparison.OrdinalIgnoreCase)
-      ||!File.Exists(AppFile(dir))||!File.Exists(Path.Combine(dir,Legacy?"Uninstall.exe":"Update.exe"))
+       ||!Directory.Exists(Path.Combine(dir,"current"))||!File.Exists(Path.Combine(dir,Legacy?"Uninstall.exe":"Update.exe"))
       ||(!Legacy&&!File.Exists(Path.Combine(dir,"current","sq.version"))))
      return "未找到完整安装，请检查原安装目录。";
    }else if(Directory.Exists(dir)&&Directory.EnumerateFileSystemEntries(dir).Any())return "目录不为空，请另选空文件夹。旧版配置可在安装后导入。";
@@ -92,7 +92,9 @@ static partial class Setup {
   using var manifest=Resource("feed");
   var feed=(ReleaseFeed)new DataContractJsonSerializer(typeof(ReleaseFeed)).ReadObject(manifest);
   var asset=feed.Assets.Single(x=>x.Type=="Full"&&x.PackageId=="HiProx"&&x.Version==typeof(Setup).Assembly.GetName().Version.ToString(3));
-  if(asset.Size<=0||asset.Size>stream.Length)throw new InvalidDataException("安装包内的升级文件大小无效。");
+   if(asset.Size<=0||asset.Size>stream.Length)throw new InvalidDataException("安装包内的升级文件大小无效。");
+   if(new DriveInfo(Path.GetPathRoot(output)).AvailableFreeSpace<(upgrade?asset.Size:stream.Length))
+    throw new IOException("解包磁盘空间不足。");
   var checksum=upgrade?asset.SHA256:typeof(Setup).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(a=>a.Key=="PayloadHash").Value;
   if(upgrade)stream.Seek(-asset.Size,SeekOrigin.End);
   const int bufferSize=128*1024;
@@ -100,7 +102,7 @@ static partial class Setup {
   stream.CopyTo(target,bufferSize);
   target.Position=0;
   using var sha256=SHA256.Create();
-  if(BitConverter.ToString(sha256.ComputeHash(target)).Replace("-","")!=checksum)
+   if(!string.Equals(Convert.ToHexString(sha256.ComputeHash(target)),checksum,StringComparison.OrdinalIgnoreCase))
    throw new InvalidDataException("安装文件校验失败，请重新下载。");
  }
  [StructLayout(LayoutKind.Sequential)]
@@ -112,9 +114,12 @@ static partial class Setup {
  [DllImport("kernel32.dll",EntryPoint="CreateDirectoryW",ExactSpelling=true,CharSet=CharSet.Unicode,SetLastError=true)]
  [return: MarshalAs(UnmanagedType.Bool)]
  static extern bool CreateDirectory(string path,ref SecurityAttributes attributes);
- static string CreatePrivateTemp(string prefix){
-  // Use the per-user directory and apply the ACL at creation, without opening an existing directory.
-  if(!IsLocalAbsolute(Local))throw new IOException("无法定位用户临时目录。");
+  static string CreatePrivateTemp(string prefix){
+   if(!IsLocalAbsolute(Local))throw new IOException("无法定位用户临时目录。");
+   return CreatePrivateDirectory(Local,prefix);
+  }
+  static string CreatePrivateDirectory(string parent,string prefix){
+   // Apply the ACL at creation, without opening an existing directory.
   using var identity=WindowsIdentity.GetCurrent();
   var security=new DirectorySecurity();
   security.SetAccessRuleProtection(true,false);
@@ -124,7 +129,7 @@ static partial class Setup {
    FileSystemRights.FullControl,children,PropagationFlags.None,AccessControlType.Allow));
   var descriptor=GCHandle.Alloc(security.GetSecurityDescriptorBinaryForm(),GCHandleType.Pinned);
   try{
-   var path=Path.Combine(Local,prefix+Guid.NewGuid().ToString("N"));
+    var path=Path.Combine(parent,prefix+Guid.NewGuid().ToString("N"));
    var attributes=new SecurityAttributes{Length=Marshal.SizeOf<SecurityAttributes>(),Descriptor=descriptor.AddrOfPinnedObject(),InheritHandle=false};
    if(!CreateDirectory(path,ref attributes))throw new Win32Exception(Marshal.GetLastWin32Error(),"无法创建安装临时目录。");
    return path;
@@ -153,44 +158,41 @@ static partial class Setup {
   path=NormalizeDirectory(path);
   var exe=AppFile(path);
   var upgrade=existing!=null;
-  using var guard=new Mutex(false,"LeemonProxy.Leemon.1",out bool available);
-  if(!available)throw new IOException("HiProx 正在运行。请先从托盘退出，再点击重试。当前连接未改变。");
-  token.ThrowIfCancellationRequested();
-  Probe(path);
-  if(upgrade&&Version.TryParse(FileVersionInfo.GetVersionInfo(exe).FileVersion,out var version)&&version>typeof(Setup).Assembly.GetName().Version)
-   throw new IOException("本机已有更新版本，已阻止降级。");
-  await EnsureWebView(progress,token);
-  token.ThrowIfCancellationRequested();
-  var tmp=CreatePrivateTemp("HiProxSetup-");
-  var payload=Path.Combine(tmp,upgrade?"HiProx-"+typeof(Setup).Assembly.GetName().Version.ToString(3)+"-full.nupkg":"Setup.exe");
-  try{
-   progress.Report("正在校验安装文件…");
-   await Task.Run(()=>Extract(payload,Legacy||upgrade));
    token.ThrowIfCancellationRequested();
-   if(Validate(path,existing)!="")throw new IOException("安装目录已变化，请重新选择。");
-   if(Legacy){
-    progress.Report("正在安装兼容版并校验文件…");
-    await Task.Run(()=>InstallLegacy(path,payload,upgrade));
-   }else{
-   var start=new ProcessStartInfo{UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=tmp};
-   if(upgrade){
-    start.FileName=Path.Combine(path,"Update.exe");
-    foreach(var arg in new[]{"apply","--silent","--norestart","--package",payload})start.ArgumentList.Add(arg);
-   }else{
-    start.FileName=payload;
-    // Velopack 1.2.161 panics while decoding trailing EXE_ARGS. Silent setup never launches the app.
-    foreach(var arg in new[]{"--silent","--installto",path})start.ArgumentList.Add(arg);
-   }
-   progress.Report(upgrade?"正在更新程序，保留个人设置…":"正在安装 HiProx…");
-   using var process=Process.Start(start)??throw new IOException("无法启动安装服务。");
-   await WaitInstaller(process,path,upgrade,token);
-   if(process.ExitCode!=0||!File.Exists(exe)||!File.Exists(Path.Combine(path,"Update.exe"))||
-      FileVersionInfo.GetVersionInfo(exe).FileVersion!=typeof(Setup).Assembly.GetName().Version.ToString())
-    throw new IOException("安装未完成，请检查目录权限和文件占用。错误码 "+process.ExitCode);
-   using var key=Registry.CurrentUser.CreateSubKey(RegistryPath);
-   key.SetValue("InstallPath",path);
-   }
-   if(!upgrade){
+   Probe(path);
+   if(upgrade)PreventDowngrade(InstalledVersion(path));
+  var tmp=CreatePrivateTemp("HiProxSetup-");
+   var payload=Path.Combine(tmp,Legacy||upgrade?"HiProx-full.nupkg":"Setup.exe");
+   try{
+    progress.Report("正在校验安装文件…");
+    await Task.Run(()=>Extract(payload,Legacy||upgrade),token);
+    token.ThrowIfCancellationRequested();
+    await EnsureWebView(progress,token);
+    token.ThrowIfCancellationRequested();
+    if(Validate(path,existing)!="")throw new IOException("安装目录已变化，请重新选择。");
+    if(upgrade){
+     await Upgrade(path,payload,progress,token);
+     return;
+    }
+    using var guard=new Mutex(false,AppMutex,out bool available);
+    if(!available)throw new IOException("HiProx 正在运行。请先从托盘退出，再点击重试。");
+    if(Legacy){
+     progress.Report("正在安装兼容版并校验文件…");
+     await Task.Run(()=>InstallLegacy(path,payload,false));
+    }else{
+     var start=new ProcessStartInfo(payload){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=tmp};
+     // Velopack 1.2.161 panics while decoding trailing EXE_ARGS. Silent setup never launches the app.
+     foreach(var arg in new[]{"--silent","--installto",path})start.ArgumentList.Add(arg);
+     progress.Report("正在安装 HiProx…");
+     using var process=Process.Start(start)??throw new IOException("无法启动安装服务。");
+     // Keep the guard and payload until the worker is done, even if the window is closing.
+     await process.WaitForExitAsync();
+     if(process.ExitCode!=0||!File.Exists(Path.Combine(path,"Update.exe")))
+      throw new IOException("安装未完成，请检查目录权限和文件占用。错误码 "+process.ExitCode);
+     ValidateStaged(Path.Combine(path,"current"));
+     using var key=Registry.CurrentUser.CreateSubKey(RegistryPath);
+     key.SetValue("InstallPath",path);
+    }
     progress.Report("正在配置快捷方式…");
     if(desktop)Shortcut(Environment.SpecialFolder.DesktopDirectory,exe);
     if(menu)Shortcut(Environment.SpecialFolder.Programs,exe);
@@ -198,40 +200,41 @@ static partial class Setup {
      using var run=Registry.CurrentUser.CreateSubKey(RunKey);
      run.SetValue("HiProx","\""+exe+"\" --tray");
     }
-   }
-   guard.Dispose();
-   if(!token.IsCancellationRequested&&(launch||upgrade))Process.Start(new ProcessStartInfo(exe){WorkingDirectory=Path.GetDirectoryName(exe),UseShellExecute=false});
-  }finally{
-   try{File.Delete(payload);Directory.Delete(tmp);}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){Debug.WriteLine(ex);}
+    guard.Dispose();
+    if(!token.IsCancellationRequested&&launch){using var started=StartClient(exe,0);}
+   }finally{DeleteWork(tmp);}
   }
- }
- static async Task WaitInstaller(Process process,string path,bool upgrade,CancellationToken token){
-  using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(3));
-  using var stop=CancellationTokenSource.CreateLinkedTokenSource(token,timeout.Token);
-  try{await process.WaitForExitAsync(stop.Token);}
-  catch(OperationCanceledException){
-   // Stop only our own pre-install worker. Never interrupt replacement of an installed version.
-   if(!process.HasExited&&!upgrade&&(!Directory.Exists(path)||!Directory.EnumerateFileSystemEntries(path).Any())){
-    try{process.Kill();}catch(InvalidOperationException)when(process.HasExited){}
-   }
-   if(!process.HasExited){
-    try{await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));}
-    catch(TimeoutException){throw new IOException("安装服务仍在处理文件，请勿重复运行。可关闭向导，待服务退出后再检查安装目录。");}
-   }
-   if(process.ExitCode!=0){
-    token.ThrowIfCancellationRequested();
-    throw new IOException("安装服务超时，请关闭向导并检查安装日志。");
-   }
-  }
- }
  [STAThread] static int Main(string[] args){
   var app=new Application();
 #if SETUP_CHECKS
-  if(args.Contains("--verify"))return Verify();
+   if(args.Contains("--verify")){app.ShutdownMode=ShutdownMode.OnExplicitShutdown;return Verify();}
+   if(args.Contains("--verify-upgrade"))return VerifyUpgrade();
 #endif
-  using var mutex=new Mutex(true,"HiProx.Setup.LeemonWorks",out bool first);
-  if(!first)return 1;
-  string old=Registered();
-  return app.Run(new SetupWindow(old??DefaultPath,old!=null,p=>Validate(p,old),(p,d,m,a,l,progress,token)=>Install(p,old,d,m,a,l,progress,token)));
+   using var activate=new EventWaitHandle(false,EventResetMode.AutoReset,"HiProx.Setup.Activate.LeemonWorks");
+   using var mutex=new Mutex(true,"HiProx.Setup.LeemonWorks",out bool first);
+   if(!first){
+#if SETUP_CHECKS
+    if(args.Contains("--verify-upgrade-installed"))return 3;
+#endif
+    activate.Set();return 0;
+   }
+   string old=Registered();
+#if SETUP_CHECKS
+   if(args.Contains("--verify-upgrade-installed"))return VerifyInstalledUpgrade(app,old);
+#endif
+   bool repair=false;
+   if(old!=null&&Validate(old,old)==""){
+    try{repair=InstalledVersion(NormalizeDirectory(old))==TargetVersion;}
+    catch(Exception ex){Debug.WriteLine(ex);}
+   }
+   var window=new SetupWindow(old??DefaultPath,old!=null,p=>Validate(p,old),
+    (p,d,m,a,l,progress,token)=>Install(p,old,d,m,a,l,progress,token),repair);
+   var wait=ThreadPool.RegisterWaitForSingleObject(activate,(_,_)=>{
+    window.Dispatcher.InvokeAsync(()=>{
+     if(window.IsVisible)window.ActivateWizard();
+    });
+   },null,Timeout.Infinite,false);
+   try{return app.Run(window);}
+   finally{wait.Unregister(null);}
  }
 }

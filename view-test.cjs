@@ -7,7 +7,9 @@ const ctx=vm.createContext({
   body:{style:{}},
   getElementById(id){
    const doc=this
-   return elements[id]??={value:'',isConnected:true,focus(){doc.activeElement=this},select(){},replaceChildren(node){this.data=node}}
+    return elements[id]??={value:'',dataset:{},attributes:{},isConnected:true,focus(){doc.activeElement=this},
+     getAttribute(name){return this.attributes[name]??null},setAttribute(name,value){this.attributes[name]=value},
+     select(){},replaceChildren(node){this.data=node}}
   },
   querySelectorAll(){return Object.keys(elements).filter(k=>/^website\d+$/.test(k)&&elements[k].checked).map(id=>({id}))},
   querySelector(){return {focus(){}}},
@@ -61,7 +63,7 @@ assert.match(latency({ms:800}),/rank2/)
 d.ui=initialUi
 assert.equal(standardMs({ms:44,history:[501,571,530]}),44)
 assert.match(subs(),/1 GiB/)
-assert.match(settings(),/Claude/)
+assert.match(settings(),/服务出口监测/);assert.doesNotMatch(settings(),/Claude 出口/)
 assert.match(diagnostics(),/尚未检测/)
 d.pathKey='a';d.global=true;d.system=false;d.tun=true
 assert.match(home(),/服务分流暂停/);assert.match(home(),/开启系统代理/);assert.match(home(),/TUN 已开启/)
@@ -116,14 +118,21 @@ assert.doesNotMatch(sourceChip(1),/<B>/)
 // A fresh install has no live engine and no subscriptions. Use the dock's
 // actual click handler so the test exercises the same entry point as WebView.
 const demoSupportUrl='https://afdian.com/a/HiProx_fictional-test_381'
+assert.equal(downloadValue({speed:0.018}),'18.0 KB/s')
+assert.equal(downloadValue({downloadState:'中断',speed:1}),'中断')
+assert.equal(downloadValue({speedTest:'download'}),'采样中')
 const startupMessages=sent.length
 receive({...d,generation:11,dead:true,on:false,system:false,sources:[],lines:null,supportUrl:demoSupportUrl})
-assert.equal(page,'home')
-assert.equal(activeDialog,'')
+ assert.equal(page,'home')
+ assert.equal(activeDialog,'')
+ assert.match($('foot').innerHTML,/onclick="runtimeDetails\\(\\)"/)
+ assert.equal($('foot-core-name').textContent,'HiProx Core')
+ assert.equal($('foot-status').textContent,'未运行')
+ assert.equal($('foot-port').getAttribute('aria-disabled'),'true')
 assert.doesNotMatch($('app').innerHTML,/支持作者/)
 assert.equal(sent.length,startupMessages)
 delete d.supportUrl
-const dockClick=$('hdr').innerHTML.match(/<nav>.*?<button[^>]*onclick="([^"]+)"[^>]*aria-label="订阅"/)?.[1]
+const dockClick=$('hdr').innerHTML.match(/<nav[^>]*>.*?<button[^>]*onclick="([^"]+)"[^>]*aria-label="订阅"/)?.[1]
 assert.equal(dockClick,"go('subs')")
 eval(dockClick)
 assert.match($('app').innerHTML,/添加线路来源/)
@@ -132,12 +141,12 @@ for(const action of ["addSource()"]){
 }
 assert.match($('hdr').innerHTML,/aria-label="订阅" aria-current="page"/)
 addSource();assert.match($('modal').innerHTML,/HTTPS 订阅地址/);hide()
- assert.match(settings(),/HiProx 4\\.1\\.0 · Windows/)
+ assert.match(settings(),/HiProx 4\\.5\\.0 · Windows/)
 
 const settingsApp=$('app')
 go('settings')
 const settingsHtml=settingsApp.innerHTML
- assert.match(settingsHtml,/当前版本：HiProx 4\\.1\\.0/)
+ assert.match(settingsHtml,/当前版本：HiProx 4\\.5\\.0/)
 assert.ok(settingsHtml.indexOf('设置</h1>')<settingsHtml.indexOf('软件更新'))
 assert.ok(settingsHtml.indexOf('软件更新')<settingsHtml.indexOf('备份与恢复'))
 assert.match(settingsHtml,/GitHub Releases/)
@@ -283,13 +292,79 @@ vaultSend=(op,args)=>savedOptions.push({op,...args})
 vaultSaveOptions();hide()
 assert.equal(savedOptions.length,0)
 vaultSaveOptions();hide(true)
-assert.equal(JSON.stringify(savedOptions[0]),JSON.stringify({op:'vaultOptions',keep:1,automatic:true,webDav:false}))
+ assert.equal(JSON.stringify(savedOptions[0]),JSON.stringify({op:'vaultOptions',keep:1,automatic:true,webDav:false}))
+
+ go('home')
+ const footer=$('foot'),footerHtml=footer.innerHTML
+ const footClick=label=>footerHtml.match(new RegExp('onclick="([^"]+)"[^>]*title="'+label+'"'))[1]
+ Object.defineProperty(footer,'innerHTML',{get:()=>footerHtml,set(){throw Error('Footer controls were replaced')}})
+ const runtime={core:'HiProx-Core-9.8.7+Mihomo-1.19.33',os:'Windows',web:'<test>'}
+ receive({...d,dead:false,runtime,port:7890,count:0,down:'4 KB/s',up:'1 KB/s'})
+ assert.equal(footer.dataset.running,'true')
+ assert.equal($('foot-core-name').textContent,'HiProx Core 9.8.7')
+ assert.equal($('foot-status').textContent,'运行中')
+ assert.equal($('foot-address').textContent,'127.0.0.1:7890')
+ assert.equal($('foot-count').textContent,'0')
+ assert.equal($('foot-port').getAttribute('aria-disabled'),'false')
+ assert.doesNotMatch(footerHtml,/Mihomo/)
+ assert.match(footerHtml,/class="foot-down"[^]*↓[^]*class="foot-up"[^]*↑/)
+ assert.equal(coreLabel('1.19.33'),'HiProx Core')
+ assert.match(settings(),/HiProx Core 9\\.8\\.7/)
+
+ const portButton=$('foot-port')
+ portButton.focus()
+ receive({...d,count:12,down:'7 KB/s',up:'2 KB/s'})
+ assert.equal(document.activeElement,portButton)
+ assert.equal($('foot-count').textContent,'12')
+ assert.equal($('foot-down').textContent,'7 KB/s')
+ assert.equal($('foot-up').textContent,'2 KB/s')
+ eval(footClick('复制本地代理地址'))
+ assert.equal(JSON.stringify(sent.at(-1)),JSON.stringify({op:'copyRuntimePort',generation:d.generation,port:7890}))
+
+ const coreButton=$('foot-core')
+ coreButton.focus()
+ eval(footClick('运行详情'))
+ assert.equal(activeDialog,'runtime')
+ assert.match($('modal').innerHTML,/<dt>内核<\\/dt><dd>HiProx Core 9\\.8\\.7/)
+ assert.match($('modal').innerHTML,/<dt>上游项目<\\/dt><dd>Mihomo · MetaCubeX/)
+ assert.match($('modal').innerHTML,/<dt>上游版本<\\/dt><dd>1\\.19\\.33/)
+ assert.match($('modal').innerHTML,/&lt;test&gt;/)
+ const dialogFocus=document.activeElement
+ receive({...d,generation:d.generation+1,dead:true,runtime:undefined})
+ assert.equal(activeDialog,'runtime')
+ assert.equal(document.activeElement,dialogFocus)
+ assert.match($('runtime-rows').innerHTML,/未运行/)
+ assert.match($('runtime-rows').innerHTML,/<dt>上游版本<\\/dt><dd>—/)
+ for(const handler of keyHandlers)handler({key:'Escape',preventDefault(){}})
+ assert.equal(document.activeElement,coreButton)
+ assert.equal(footer.dataset.running,'false')
+ assert.equal($('foot-port').getAttribute('aria-disabled'),'true')
+ for(const id of ['address','count','down','up'])assert.equal($('foot-'+id).textContent,'—')
+ const beforeNavigation=sent.length
+ eval(footClick('复制本地代理地址'))
+ assert.equal(sent.length,beforeNavigation)
+ eval(footClick('查看活动连接'))
+ assert.equal(page,'connections')
+ assert.equal(document.activeElement,$('monitor-title'))
+ assert.match($('app').innerHTML,/内核未运行/)
+ assert.match($('app').innerHTML,/只显示当前内核跟踪的连接/)
+ assert.doesNotMatch($('app').innerHTML,/Mihomo/)
+ eval(footClick('查看活动连接'))
+ assert.deepEqual(Array.from(sent.slice(beforeNavigation),m=>m.op),['monitorView'])
+ assert.equal(sent.at(-1).active,true)
+ d.monitor={available:true}
+ assert.match(monitorPage(),/等待内核连接快照/)
+ d.monitor.error='无法读取内核连接快照'
+ assert.match(monitorPage(),/无法读取内核连接快照<\\/small>/)
+ d.monitor.asOf='2026-12-17T12:00:00Z'
+ d.monitor.error='无法读取内核连接快照，显示上次快照'
+ assert.match(monitorPage(),/无法读取内核连接快照，显示上次快照/)
 
 `,ctx)
 assert.deepEqual(Array.from(sent.find(x=>x.op==='siteSettings').hosts),['claude.ai'])
 assert.equal(sent.filter(x=>x.op==='share').at(-1).action,'copy')
 assert.ok(!JSON.stringify(sent).includes('example.invalid'))
 assert.equal(sent.find(x=>x.op==='remark').remark,'工作')
-console.log('PASS bundled views, author support, local app updates, empty subscriptions, confirmation defaults, diagnostics and source controls')
+console.log('PASS bundled views, runtime footer, connections, author support, local app updates, empty subscriptions, confirmation defaults, diagnostics and source controls')
 
 

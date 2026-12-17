@@ -6,24 +6,11 @@
 }
 
 body[data-dark=yes] #app:has(> :is(.linehead, .subtop, .rulespage, .extras, .prefgrid, .monitor-page, #vault)) {
-  --interior-canvas: #211a27;
-  --surface: #2b2232;
-  --accent: #ceb9ff;
-  --accent-hover: #dbcaff;
-  --accent-soft: #403054;
-  --text: #f7eef8;
-  --muted: #cbbdce;
-  --line: #514257;
-  --subtle: #352a3d;
-  --control-line: #8d7a95;
-  --warning: #ffca9f;
-  --warning-soft: #493024;
-  --warning-line: #82573f;
-  --interior-relief: 0 2px 0 #17121d, 0 6px 14px rgb(0 0 0 / 14%), inset 0 -1px 0 #514257;
+  --interior-relief: var(--relief);
 }
 
 /* Preferred widths: 828px at 890px viewport, 1050px at 1150px viewport.
-   Cap at the available space beside the app rail. */
+   Cap at the available space inside the page gutters. */
 #app:has(> :is(.linehead, .subtop, .rulespage, .extras, .prefgrid, .monitor-page, #vault)) {
   container-type: inline-size;
   width: min(100%, clamp(828px, calc(85.3846vw + 68.077px), 1050px));
@@ -121,15 +108,14 @@ body[data-dark=yes] #app:has(> :is(.linehead, .subtop, .rulespage, .extras, .pre
 #app .routeband .between { margin-top: 8px; }
 #app .routeband .between > small { flex: 1 1 18rem; }
 #app .viewstrip { margin: 0; }
-#app .viewstrip .delay {
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--subtle);
-}
 #app .directory {
   grid-template-columns: minmax(7rem, .22fr) minmax(0, 1fr);
   gap: 12px;
   height: max(350px, calc(100vh - 19rem));
+}
+#app .directory:has(> .browser > #list:not(.dense)) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
 }
 #app .directory .regions {
   padding: 4px;
@@ -138,6 +124,13 @@ body[data-dark=yes] #app:has(> :is(.linehead, .subtop, .rulespage, .extras, .pre
   background: var(--subtle);
 }
 #app .directory .regions button { padding: 7px 9px; border-radius: 10px; }
+#app .directory:has(> .browser > #list:not(.dense)) > .regions {
+  flex-direction: row;
+  white-space: nowrap;
+}
+#app .directory:has(> .browser > #list:not(.dense)) .regions button:nth-child(3) {
+  margin-bottom: 0;
+}
 #app .directory .regions button:hover { background: var(--surface); }
 #app .directory .regions .picked { background: var(--accent-soft); color: var(--accent); }
 #app .directory .regions .picked small { color: inherit; }
@@ -148,7 +141,13 @@ body[data-dark=yes] #app:has(> :is(.linehead, .subtop, .rulespage, .extras, .pre
 #app .directory .findrow :is(input, select) { height: 37px; }
 #app .directory #list { gap: 8px; padding: 3px; }
 #app .directory #list:not(.dense) {
-  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@container (min-width: 830px) {
+  #app .directory #list:not(.dense) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (max-width: 510px) {
+  #app .directory #list:not(.dense) { grid-template-columns: minmax(0, 1fr); }
 }
 #app .directory #list .station { border-radius: 15px; background: var(--surface); }
 #app .directory #list .station:is(.current, :hover) { background: var(--accent-soft); }
@@ -158,14 +157,13 @@ body[data-dark=yes] #app:has(> :is(.linehead, .subtop, .rulespage, .extras, .pre
   padding: 10px;
   border-radius: inherit;
 }
-#app .directory #list .station .inspect > b,
-#app .directory .inspect > span > small {
+#app .directory #list.dense .station .inspect > b,
+#app .directory #list.dense .inspect > span > small {
   white-space: normal;
   overflow: visible;
   overflow-wrap: anywhere;
 }
 #app .directory .inspect > span { flex-wrap: wrap; }
-#app .directory #list .station .inspect > b { padding-right: 34px; }
 #app .directory #list .station .star { right: 5px; }
 #app .directory #list .station .star.fav { color: var(--warning); }
 #app .directory #list.dense .station .inspect {
@@ -175,21 +173,78 @@ body[data-dark=yes] #app:has(> :is(.linehead, .subtop, .rulespage, .extras, .pre
   padding: 7px 42px 7px 10px;
 }
 #app .directory #list.dense .station .inspect > b { padding-right: 0; }
+
+#app .directory #list:not(.dense) .station { container: node-card / inline-size; }
+#app .directory #list .station .node-card {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  align-items: start;
+  gap: 6px;
+  height: 100%;
+  padding: 10px 12px;
+  line-height: 1.35;
+  white-space: normal;
+}
+#app .directory #list .station .node-card > .node-card-name {
+  padding-right: 29px;
+  font-size: 16px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#app .directory .node-card span { min-width: 0; margin: 0; }
+#app .directory .node-card .node-card-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(53%);
+  grid-template-areas: "origin latency" "meta download";
+  align-items: center;
+  gap: 3px 8px;
+}
+#app .directory .node-card .node-card-origin {
+  grid-area: origin;
+  display: flex;
+  justify-content: flex-start;
+  gap: 5px;
+}
+#app .directory .node-card .node-card-meta { grid-area: meta; }
+#app .directory .node-card .node-card-download {
+  grid-area: download;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+#app .directory .node-card .delay { grid-area: latency; }
+#app .directory .node-card .node-card-quality {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 3px 6px;
+  padding-top: 5px;
+  text-align: center;
+}
+#app .directory .node-card .node-card-quality > span { display: grid; gap: 1px; }
+#app .directory .node-card .node-card-quality > .node-card-warnings {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 3px 8px;
+}
+@container node-card (max-width: 185px) {
+  #app .directory .node-card .node-card-body {
+    grid-template-areas: "origin origin" "meta latency" "meta download";
+  }
+}
+
 #app :is(.directory, .sourcepanel) .origin.sourcechip,
 #modal aside:has(> button[onclick^="filters('"]) > p .origin.sourcechip {
   max-width: 100%;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  padding: 0;
+  background: none;
+  color: var(--muted);
   white-space: normal;
   overflow: visible;
   overflow-wrap: anywhere;
-}
-#app :is(.directory, .sourcepanel) .sourcechip:is(.src1, .src3, .src5, .src7),
-#modal aside:has(> button[onclick^="filters('"]) > p .sourcechip:is(.src1, .src3, .src5, .src7) {
-  background: var(--warning-soft);
-  color: var(--warning);
 }
 
 /* Line details share the dialog shell; keep their chart and source labels. */
@@ -212,6 +267,7 @@ body[data-dark=yes] #modal aside:has(> button[onclick^="filters('"]) .delay.rank
 #app .subtools { flex-wrap: wrap; margin: 0; }
 #app .sourcecards { grid-template-columns: repeat(auto-fit, minmax(min(295px, 100%), 1fr)); gap: 14px; }
 #app .sourcepanel > .between:first-child { flex-wrap: wrap; }
+#app .sourcepanel .source-roles { color: var(--muted); font-size: 12px; }
 #app .sourcepanel h2 { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 #app .sourcepanel .quota { border-radius: 15px; }
 #app .sourcepanel .quota.attention :is(b, span, small) { color: var(--warning); }
@@ -222,7 +278,12 @@ body[data-dark=yes] #modal aside:has(> button[onclick^="filters('"]) .delay.rank
 #app .rulehost input { flex: 1 1 14rem; }
 #app .rulecompare > div { border-radius: 14px; background: var(--subtle); }
 #app .rulecompare > div + div { background: var(--accent-soft); }
-#app .rulespage .rulebadge { border-radius: 999px; }
+#app .rulespage .rulebadge {
+  padding: 0;
+  background: none;
+  color: var(--success);
+}
+#app .rulespage .rulebadge.rulepending { color: var(--warning); }
 #app .rulespage .rulebatch { padding-inline: 8px; background: var(--subtle); }
 #app .rulelist .customrow {
   grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -230,12 +291,9 @@ body[data-dark=yes] #modal aside:has(> button[onclick^="filters('"]) .delay.rank
 }
 #app .rulelist .customrow .ruleactions { grid-column: auto; justify-content: flex-end; }
 #app .rulelist .customrow > :is(.actMAIN, .actDIRECT, .actREJECT) {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--muted);
 }
-#app .rulelist .customrow > .actREJECT { background: var(--warning-soft); color: var(--warning); }
+#app .rulelist .customrow > .actREJECT { color: var(--warning); }
 #app .rulevalue.ruleoff > b { color: var(--muted); }
 
 /* Settings: page-local tabs and their existing hidden panes. */
@@ -271,7 +329,17 @@ body[data-dark=yes] #modal aside:has(> button[onclick^="filters('"]) .delay.rank
 #app .ipgrid { gap: 14px; }
 #app .ipgrid .ipbox { --status: var(--muted); --fog: var(--subtle); }
 #app .ipgrid .ipbox:is(.observed, .checking) { --status: var(--accent); --fog: var(--accent-soft); }
-#app .ipgrid .ipbox .exitbadge { color: var(--status); border-radius: 999px; }
+#app .ipgrid .ipbox .exitbadge { color: var(--status); background: none; padding: 0; }
+#app :is(.rulespage .rulebadge,.ipgrid .exitbadge,.sourcepanel .updatefail)::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: .12em;
+}
 #app .ipgrid .ipbox.stable { --status: var(--success); --fog: var(--subtle); }
 #app .ipgrid .ipbox.failed { --status: var(--danger); --fog: var(--subtle); }
 #app .ipgrid .ipbox.uncertain { --status: var(--warning); --fog: var(--warning-soft); }
@@ -399,3 +467,11 @@ body[data-dark=yes] #modal aside:has(> button[onclick^="filters('"]) .delay.rank
     grid-template-areas: "name" "source" "timing" "quality";
   }
 }
+
+#app .node-card-quality .mini-quality{width:32px;height:12px;margin-left:4px;color:var(--accent);vertical-align:middle}
+@container (max-width:260px){#app .node-card-quality .mini-quality{display:none}}
+#app .subscription-empty{border:1.5px dashed var(--line);text-align:center;padding-block:40px}
+#app .subscription-empty :is(.row,.subscription-mark){margin-inline:auto;justify-content:center}
+#app .connection-search input{width:100%}
+#app .connection-options summary{cursor:pointer;font-size:13px;padding:10px 0}
+#app .rulebatch[hidden]{display:none}

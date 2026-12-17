@@ -55,9 +55,14 @@ partial class Shell:Window{
     Hide();
    };
   IsVisibleChanged+=(_,_)=>SyncViewPower();StateChanged+=(_,_)=>SyncViewPower();
-  InitDesktop();timer.Tick+=(_,_)=>Pulse();
-  Loaded+=async(_,_)=>{
-   try{
+   InitDesktop();timer.Tick+=(_,_)=>{
+    if(Resume?.Tun==true&&live==null&&pref.Sources.Count>0&&!busy&&DateTime.UtcNow>=nextStart)
+     Work(()=>Apply(pref,true,tun:true),true);
+    Pulse();
+   };
+   Loaded+=async(_,_)=>{
+    if(!smoke)_=ListenForUpgrade();
+    try{
     var env=await CoreWebView2Environment.CreateAsync(null,Store.FileOf("browser"));
     await view.EnsureCoreWebView2Async(env);
     view.AllowExternalDrop=true;
@@ -72,6 +77,10 @@ partial class Shell:Window{
     web.WebMessageReceived+=(_,a)=>{
      if(a.Source!="about:blank"||quitting)return;
      var msg=JsonSerializer.Deserialize<JsonElement>(a.WebMessageAsJson);
+     if(msg.GetProperty("op").GetString()=="monitorView"){
+      monitorDetails=msg.TryGetProperty("active",out var active)&&active.ValueKind==JsonValueKind.True;
+      MonitorTick();return;
+     }
      if(msg.GetProperty("op").GetString()=="forgetImport"){pendingImport=null;return;}
      if(msg.GetProperty("op").GetString()=="error"){Log("界面错误 · "+msg.GetProperty("line"));return;}
      if(msg.GetProperty("op").GetString()=="removeAnswer"){
@@ -87,9 +96,10 @@ partial class Shell:Window{
       #else
       if(smoke)return;
       #endif
-      else{
-       _=ListenUpdates();
-       if(SilentStart)Hide();
+       else{
+        _=ListenUpdates();
+        if(SilentStart){Hide();ShowInTaskbar=true;Opacity=1;}
+        SignalSetupReady();
        if(Resume!=null)Log("更新后已重新启动 HiProx");
        if(pref.CheckUpdates)_=CheckRelease(true);
        if(pref.Sources.Count>0)Work(()=>Apply(pref,true,tun:Resume?.Tun));
@@ -105,9 +115,11 @@ partial class Shell:Window{
     };
     using var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("view");
     view.NavigateToString(new StreamReader(stream).ReadToEnd());
-   }catch(Exception ex){
-    if(smoke){File.WriteAllText(Store.FileOf("ui.txt"),ex.ToString());Environment.ExitCode=1;}
-     else AppNotice.Show("界面无法启动","请确认已安装 Microsoft Edge WebView2 Runtime。\n"+ex.GetType().Name,this,pref.Ui.Theme);
+    }catch(Exception ex){
+     if(quitting)return;
+     if(smoke){File.WriteAllText(Store.FileOf("ui.txt"),ex.ToString());Environment.ExitCode=1;}
+      else if(SetupReady!=Guid.Empty)Environment.ExitCode=1;
+      else AppNotice.Show("界面无法启动","请安装或修复 Microsoft Edge WebView2 运行组件后重新打开 HiProx。",this,pref.Ui.Theme);
     Quit();
    }
   };
@@ -200,20 +212,34 @@ partial class Shell:Window{
   }
   static bool IsPowerError(Exception e)=>e is NotImplementedException or InvalidOperationException or System.Runtime.InteropServices.COMException;
   void ReportPowerError(string stage,Exception e){
-   if(!quitting)Log("界面节能切换失败 · "+stage+" · "+e.GetType().Name);
+   if(!quitting)Log("界面节能切换失败 · "+stage+" · "+Shell.ErrorHint(e));
   }
  }
  public void Quit(){
    if(quitting)return;quitting=true;updateStop.Cancel();removalAnswer?.TrySetResult(false);ResetSites();CancelHealth();timer.Stop();StopDesktop();FlushMonitor();SaveJournal(true);tray.Visible=false;tray.Dispose();
   try{if(!smoke)ProxyState.Restore();}finally{starting?.Dispose();live?.Dispose();view.Dispose();Close();}
  }
+ internal static string ErrorHint(Exception e)=>e switch{
+  TimeoutException or TaskCanceledException=>"请求超时，请检查网络后重试",
+  OperationCanceledException=>"操作已取消",
+  HttpRequestException or System.Net.Sockets.SocketException=>"连接失败，请检查网络和目标地址",
+  InvalidDataException or System.Text.Json.JsonException=>"收到的数据格式异常，请检查配置或重新加载",
+  UnauthorizedAccessException=>"权限不足，请检查文件访问权限",
+  IOException=>"读写失败，请检查文件占用和可用空间",
+  NotImplementedException or NotSupportedException=>"当前组件不支持此操作，请检查组件版本",
+  ObjectDisposedException or InvalidOperationException=>"当前状态已变化，请稍后重试",
+  System.Runtime.InteropServices.COMException=>"系统组件未响应，请重启应用后重试",
+  _=>"请稍后重试，若问题持续请反馈操作步骤"
+ };
  static string Explain(Exception e)=>e is InvalidDataException?e.Message:e switch{
   FileNotFoundException=>"未找到本地配置，请手动导入。",
   CryptographicException=>"请用保存订阅的 Windows 用户打开。",
   TaskCanceledException=>"连接超时，请稍后重试。",
   HttpRequestException=>"网络请求失败，检查订阅地址或网络。",
   UnauthorizedAccessException=>"目录不可写，请把程序移到个人可写文件夹。",
-  _=>"操作失败 · "+e.GetType().Name};
+  IOException=>"读写失败，请检查文件是否被占用以及磁盘可用空间。",
+  InvalidOperationException=>"当前状态无法执行此操作，请等待正在进行的任务结束后重试。",
+  _=>"操作未完成，请稍后重试。若问题持续，请在反馈中附上操作步骤。"};
  void Log(string message){
   log.Insert(0,DateTime.Now.ToString("HH:mm:ss")+"    "+message);
   if(log.Count>160)log.RemoveAt(log.Count-1);
@@ -245,9 +271,10 @@ partial class Shell:Window{
    rules=pref.Rules,settings=new{pref.Parallel,pref.TimeoutSeconds,pref.Compact,pref.WarnUsage,pref.NotifyExit,pref.Auto,pref.Connect,pref.Interval,pref.Region,pref.Google,pref.AI,pref.Strict,pref.Keywords,pref.Exclude},
    sources=pref.Sources.Select(s=>new{name=s.Name,remark=s.Remark,usage=s.Usage,percent=s.RemainingPercent,expires=s.Expires?.ToUnixTimeSeconds(),error=updateErrors.GetValueOrDefault(s.Url),hours=s.Hours,remote=s.Url!="",time=s.Updated.ToLocalTime().ToString("yyyy-MM-dd HH:mm")}),
    lines=e?.Lines.Select(l=>new{id=l.Id,name=l.Name,region=l.Region,type=l.Type,source=l.Source,sourceIndex=l.SourceIndex,excluded=l.Excluded,duplicate=l.Duplicate,info=l.IsNotice,
-    key=Key(l),favorite=pref.Favorites.Contains(Key(l)),ms=l.Q.DisplayMs,fail=l.Q.Failures,
+    key=Key(l),favorite=pref.Favorites.Contains(Key(l)),ms=l.Q.DisplayMs,fail=l.Q.Failures,confirmed=l.Q.ConfirmedFailures,
     tcp=l.Bench.Tcp,first=l.Bench.First,speed=l.Bench.Speed,tcpSupported=!e.TunOn&&BenchReading.SupportsTcp(l),
     tcpAge=BenchReading.Age(now,l.Bench.TcpAt),firstAge=BenchReading.Age(now,l.Bench.FirstAt),speedAge=BenchReading.Age(now,l.Bench.SpeedAt),
+    downloadState=l.Bench.DownloadState,bodyMs=l.Bench.BodyMs,downloadFirst=l.Bench.DownloadFirst,downloadBytes=l.Bench.Bytes,gap=l.Bench.LongestGap,
     speedTest=l.Bench.Running,speedError=l.Bench.Error,testing=l.Testing,
     ready=l.Q.Ready(now),age=BenchReading.Age(now,l.Q.DisplayAt),
     score=l.Track.Score,cooling=!l.Track.Recovered(now),history=l.Q.History})
@@ -414,7 +441,7 @@ partial class Shell:Window{
    case "update":await UpdateSources(true);return;
    case "compact":p.Compact=B("enabled");break;
    case "backupConfig":{
-    var dlg=new SaveFileDialog{FileName="HiProx-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".proxyhelm",Filter="HiProx 加密备份|*.proxyhelm",OverwritePrompt=true};
+    var dlg=new SaveFileDialog{FileName="HiProx-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".hiprox",Filter="HiProx 加密备份|*.hiprox",OverwritePrompt=true};
     if(dlg.ShowDialog(this)==true){
      live?.Remember(p);
      using var output=dlg.OpenFile();

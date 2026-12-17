@@ -16,6 +16,8 @@ VIAddVersionKey "FileDescription" "HiProx Setup x64"
 VIAddVersionKey "LegalCopyright" "LeemonWorks"
 VIAddVersionKey "FileVersion" "${VER}.0"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\HiProx7"
+!define MUI_BGCOLOR "FAF8F1"
+!define MUI_TEXTCOLOR "26392F"
 !define MUI_ICON "..\brand\app.ico"
 !define MUI_UNICON "..\brand\app.ico"
 !define MUI_PAGE_HEADER_TEXT "正在准备 HiProx"
@@ -27,27 +29,55 @@ VIAddVersionKey "FileVersion" "${VER}.0"
 AutoCloseWindow true
 ShowInstDetails nevershow
 
+; The WPF wizard is not available during bootstrap failures.
+!macro SetupNotice title body icon
+ StrCpy $8 -1
+ System::Call 'comctl32::TaskDialog(p 0,p 0,w "HiProx 安装向导",w "${title}",w "${body}",i 1,p ${icon},p 0)i.r8'
+ ${If} $8 != 0
+  MessageBox MB_OK "${title}$\r$\n${body}"
+ ${EndIf}
+!macroend
+
 Function .onInit
  System::Call 'kernel32::CreateMutexW(p 0,i 0,w "HiProx.Bootstrap.LeemonWorks") p.r0 ?e'
  Pop $1
  ${If} $1 == 183
-  MessageBox MB_ICONINFORMATION "HiProx 安装向导已经打开，请返回原窗口。"
+  StrCpy $2 0
+  ${Do}
+   Call ActivateWizard
+   ${If} $0 != 0
+    SetErrorLevel 0
+    Abort
+   ${EndIf}
+   Sleep 200
+   IntOp $2 $2 + 1
+  ${LoopUntil} $2 >= 150
+  !insertmacro SetupNotice "安装向导正在准备" "请返回已打开的 HiProx 安装窗口，无需重复启动。" 65533
   Abort
  ${EndIf}
- System::Call 'kernel32::OpenMutexW(i 0x100000,i 0,w "HiProx.Setup.LeemonWorks") p.r0'
+ Call ActivateWizard
  ${If} $0 != 0
-  MessageBox MB_ICONINFORMATION "请先关闭已打开的 HiProx 安装向导。"
+  SetErrorLevel 0
   Abort
  ${EndIf}
  ${IfNot} ${RunningX64}
  ${OrIfNot} ${AtLeastWin7}
-  MessageBox MB_OK "需要 Windows 7 SP1 x64 或更高版本。"
+  !insertmacro SetupNotice "当前系统不受支持" "HiProx 需要 64 位 Windows 7 SP1 或更高版本。" 65535
   Abort
  ${EndIf}
  ${If} ${IsWin7}
  ${AndIfNot} ${AtLeastServicePack} 1
-  MessageBox MB_OK "请先安装 Windows 7 SP1。"
+  !insertmacro SetupNotice "需要 Windows 7 SP1" "请先安装 Windows 7 Service Pack 1，再重新运行安装向导。" 65535
   Abort
+ ${EndIf}
+FunctionEnd
+
+Function ActivateWizard
+ System::Call 'kernel32::OpenEventW(i 0x2,i 0,w "HiProx.Setup.Activate.LeemonWorks") p.r0'
+ ${If} $0 != 0
+  System::Call 'kernel32::SetEvent(p r0) i.r1'
+  System::Call 'kernel32::CloseHandle(p r0)'
+  StrCpy $0 $1
  ${EndIf}
 FunctionEnd
 
@@ -65,7 +95,7 @@ Section
  IfErrors failed
  StrCmp $0 0 complete
  failed:
- MessageBox MB_ICONSTOP "无法启动安装向导，请确认磁盘空间和 Windows 更新。"
+ !insertmacro SetupNotice "无法启动安装向导" "请检查磁盘空间和 Windows 更新，然后重新运行安装包。" 65534
  SetErrorLevel 1
  complete:
  SetOutPath "$TEMP"

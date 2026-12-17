@@ -34,10 +34,10 @@ partial class Shell {
  string toolsResult="",networkId="",networkLabel="未识别";
  volatile bool netChanged=true;
  void InitDesktop(){
+  tray.ContextMenuStrip.Items.Insert(1,new System.Windows.Forms.ToolStripMenuItem("显示 / 隐藏迷你窗",null,(_,_)=>{if(!busy){pref.Ui.Mini=!pref.Ui.Mini;try{Store.Save("settings.bin",pref);}catch(Exception ex){Log(Explain(ex));}DesktopTick();}}));
   if(smoke)return;
   NetworkChange.NetworkAddressChanged+=OnAddress;
   SystemEvents.PowerModeChanged+=OnPower;
-  tray.ContextMenuStrip.Items.Insert(1,new System.Windows.Forms.ToolStripMenuItem("显示 / 隐藏迷你窗",null,(_,_)=>{if(!busy){pref.Ui.Mini=!pref.Ui.Mini;try{Store.Save("settings.bin",pref);}catch(Exception ex){Log(Explain(ex));}DesktopTick();}}));
  }
  void OnAddress(object s,EventArgs e)=>netChanged=true;
  void OnPower(object s,PowerModeChangedEventArgs e){
@@ -101,7 +101,7 @@ partial class Shell {
   string host=SiteProbe.Validate(m.GetProperty("host").GetString());
   using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(12));
   async Task Check(string name,Func<Task<string>> test){
-   try{result.Add(name+"   "+await test());}catch(Exception e){result.Add(name+"   "+(e is OperationCanceledException?"超时":e.GetType().Name));}
+   try{result.Add(name+"   "+await test());}catch(Exception e){result.Add(name+"   "+(e is OperationCanceledException?"超时":Shell.ErrorHint(e)));}
   }
   IPAddress[] ips=Array.Empty<IPAddress>();
   await Check("系统 DNS",async()=>{ips=await Dns.GetHostAddressesAsync(host,cts.Token);return string.Join(", ",ips.Take(6));});

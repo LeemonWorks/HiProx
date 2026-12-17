@@ -7,7 +7,9 @@
 
 **[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-⭐ 如果 HiProx 让你的网络少折腾了一点，别忘了给项目点个 **Star**，这是对作者最大的鼓励！
+**4.5.0 更新** · 改进 AnyTLS 和 Hysteria2 连接恢复。出口变化时可以查看是 IP 变了、地址族切换了，还是检测中断。点击底栏即可复制本地代理地址或查看活动连接。
+
+如果 HiProx 让你少折腾了一点，欢迎点颗 **⭐ Star**，也请帮忙把[项目主页](https://github.com/LeemonWorks/HiProx)分享给需要的朋友。[取用截图和中英文介绍](docs/promotion.md)
 
 [English](README_EN.md) · [安装与更新](docs/installation.md) · [配置](docs/configuration.md) · [常见问题](docs/faq.md) · [更新日志](CHANGELOG.md) · [社区讨论](https://github.com/LeemonWorks/HiProx/discussions)
 
@@ -42,7 +44,7 @@ HiProx 是一款开源的 Windows x64 代理管理工具。**延迟偶尔升高�
 | --- | --- |
 | ![线路](docs/images/lines.png) | ![端口设置](docs/images/port.png) |
 
-[关于与许可](docs/images/about.png) · [许可阅读器](docs/images/license.png) · [分享图片与文案](docs/promotion.md)
+[关于与许可](docs/images/about.png) · [运行详情](docs/images/runtime.png) · [分享图片与文案](docs/promotion.md)
 
 ## 🚀 未来计划
 
@@ -80,7 +82,7 @@ HiProx 还在不断成长，难免会有考虑不周和做得不够好的地方�
 
 Copyright © 2026 LeemonWorks。HiProx 自有代码采用 [GPL-3.0-only](LICENSE)。分发修改版时，请遵守 GPL 对许可、修改说明和对应源码的要求。第三方组件分别遵循其原许可，详见[第三方声明](THIRD_PARTY_NOTICES.md)与[品牌说明](TRADEMARK.md)。
 
-内核来自 [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)。IP Geolocation by [DB-IP](https://db-ip.com/)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。
+使用 [HiProx Core 1.2.0](core/HIPROX.md)，基于 [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)。IP Geolocation by [DB-IP](https://db-ip.com/)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。
 
 ## 支持作者
 

@@ -58,7 +58,7 @@ partial class Shell {
   try{
    using var db=new MaxMind.Db.Reader(Store.FileOf("Country.mmdb"));
    foreach(var ip in addresses.Concat(comparisons.SelectMany(g=>new[]{g.reference,g.direct})).Where(x=>x!="").Distinct())places[ip]=UdpInfo.Country(db,ip);
-  }catch(Exception ex){Log("离线归属地查询失败 · "+ex.GetType().Name);}
+  }catch(Exception ex){Log("离线归属地查询失败 · "+Shell.ErrorHint(ex));}
   udpReport=new{key,comparisons,direct,places,time=DateTime.Now.ToString("HH:mm:ss")};
  }
 }

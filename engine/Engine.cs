@@ -8,21 +8,21 @@ class Route(string key,string region,List<Line> pool){
  public string Key=key,Region=region;
  public List<Line> Pool=pool;
  public Line Active;
+ public DateTime SelectedAt;
+ public readonly Policy Policy=new();
  public Line Pinned, PreferredBackup,Secondary;
- public bool Paused;
+  public bool Paused;
+  internal bool SelectorUncertain;
  public string MissingFirst="",MissingSecond="";
  public StrategySettings Settings=new();
- public DateTime SelectedAt;
+  internal bool Fixed=>Pinned!=null||Settings.Mode=="manual";
  public bool Allowed(Line line){
-  var origin=Active??StartupSelection;
+   var origin=Active;
   if(line.Excluded||line.Signature==origin?.Signature)return false;
   if(Settings.SameRegion&&origin!=null&&(origin.Region=="其他"||line.Region!=origin.Region))return false;
   if(Settings.StopOnExhaustion&&Key=="MAIN"&&origin!=null&&line!=PreferredBackup&&line!=Secondary)return false;
   return true;
  }
- internal Line StartupSelection,PerformanceCandidate;
- public Policy Policy=new();
- public IEnumerable<Line> Ranked=>Pool.Where(x=>!x.Excluded&&x.Q.Ready(DateTime.UtcNow)).OrderByDescending(x=>x.Region==Region).ThenBy(x=>x.IsNotice).ThenBy(x=>x.Diversity(Active)).ThenByDescending(x=>x.Merit);
  // Keep healthy standbys in promotion order. Score only fills open slots.
  readonly List<Line> standby=new(2);
  internal int Epoch;
@@ -33,7 +33,7 @@ class Route(string key,string region,List<Line> pool){
   standby.RemoveAll(l=>!Ready(l));
   var preferred=Ready(PreferredBackup)?PreferredBackup:null;
   if(Secondary==null&&standby.Count==2&&(Region==""||standby.All(x=>x.Region==Region))&&(preferred==null||standby[0]==preferred))return standby.ToArray();
-  var ranked=Pool.Where(Ready).OrderBy(l=>l.IsNotice).ThenBy(l=>l.Diversity(Active??StartupSelection))
+   var ranked=Pool.Where(Ready).OrderBy(l=>l.IsNotice).ThenBy(l=>l.Diversity(Active))
    .ThenByDescending(l=>l.Merit).ThenBy(l=>l.Id,StringComparer.Ordinal);
   IEnumerable<Line> keep=standby;
   if(Ready(Secondary))keep=keep.Prepend(Secondary);
@@ -49,17 +49,18 @@ class Route(string key,string region,List<Line> pool){
   IEnumerable<Line> slots=ready.Concat(Pool.Where(x=>!x.Excluded)
    .OrderByDescending(x=>x.Region==Region).ThenBy(x=>x.IsNotice).ThenBy(x=>x.Q.LastAt));
   var warm=slots.Where(Allowed).DistinctBy(x=>x.Signature).Take(2);
-  // Probe a failed user choice and performance challenger without displacing live standbys.
-  return warm.Concat(new[]{PreferredBackup,Secondary,PerformanceCandidate}.Where(x=>x!=null&&!x.Excluded&&x.Signature!=(Active??StartupSelection)?.Signature))
+   return warm.Concat(new[]{PreferredBackup,Secondary}.Where(x=>x!=null&&Allowed(x)))
    .DistinctBy(x=>x.Signature);
  }
  internal IEnumerable<Line> DueBackups(DateTime now,StrategySettings strategy=null){
   strategy??=new();
   var slots=BackupSlots(now).ToArray();
   foreach(var b in slots.OrderByDescending(b=>b==PreferredBackup)){
-   bool primaryBackup=b==PreferredBackup||b==PerformanceCandidate||b==slots[0];
-   int seconds=primaryBackup?strategy.Backup1Seconds:strategy.Backup2Seconds;
-   if(Paused)seconds=Math.Min(seconds,10);
+    bool primaryBackup=b==PreferredBackup||b==slots[0];
+    int seconds=primaryBackup?strategy.Backup1Seconds:strategy.Backup2Seconds;
+    if(Paused)seconds=Math.Min(seconds,10);
+    else if(b.Q.Failures>0)seconds=Math.Min(120,seconds*Math.Min(4,b.Q.Failures));
+    else if(b.Q.ConsecutiveSuccesses>=3)seconds=Math.Min(80,seconds+seconds/2);
    if((now-b.Q.LastAt).TotalSeconds>=seconds)yield return b;
   }
  }
@@ -72,22 +73,27 @@ class Route(string key,string region,List<Line> pool){
 
  public bool Changing;
 }
-partial class Engine:IDisposable {
+ partial class Engine:IDisposable {
+  const int RecoveryGraceSeconds=15;
  bool resumeRequested;
  public Action SelectionChanged;
  public Action<Line,int> Sampled;
  static readonly StrategySettings DefaultStrategy=new();
  internal StrategySettings Strategy=>Pref.Strategy??DefaultStrategy;
- bool online=true;
- int networkEpoch,strategyRevision;
+  bool online=true;
+  int networkEpoch,strategyRevision;
+  DateTime graceUntil,controllerRetry;
+  internal Func<DateTime> UtcNow {get;init;}=()=>DateTime.UtcNow;
+  internal Func<bool> NetworkAvailable {get;init;}=NetworkInterface.GetIsNetworkAvailable;
+  DateTime Now=>UtcNow();
+  readonly ProbeBudget background=new(1);
  internal bool StrategyOnline=>CheckOnline();
  int ParallelLimit=>Math.Clamp(Pref.Parallel,2,24);
  int TotalLimit=>ParallelLimit+3;
  public int Revision,Peak, Completed;
  public int Pending=>pending;
  readonly Queue<Line> queue=new();
- readonly HashSet<Line> queued=new();
- public int Remaining=>queued.Count+pending;
+  public int Remaining=>queue.Count+pending;
  bool rescan;
  public bool Scanning=>rescan;
  public void Remember(Pref p){
@@ -103,6 +109,7 @@ partial class Engine:IDisposable {
  public List<Route> Routes=new();
  public Process Core;
  public string CoreVersion {get;private set;}="";
+ bool HiProxCore=>CoreVersion.StartsWith("HiProx-Core-",StringComparison.Ordinal);
  async Task ReadVersion(){
   using var timeout=new CancellationTokenSource(1500);
   try{
@@ -110,7 +117,7 @@ partial class Engine:IDisposable {
    if(result.TryGetProperty("version",out var v)&&v.ValueKind==JsonValueKind.String)
     CoreVersion=v.GetString()?.TrimStart('v')??"";
   }catch(Exception ex) when(ex is HttpRequestException or OperationCanceledException or JsonException or ObjectDisposedException or NotSupportedException){
-   if(!Closed)Log("无法读取内核版本 · "+ex.GetType().Name);
+   if(!Closed)Log("无法读取内核版本 · "+Shell.ErrorHint(ex));
   }
  }
  public HttpClient Api;
@@ -257,18 +264,21 @@ partial class Engine:IDisposable {
   string secret=Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
   var rules=BuildRules(Pref);
   var cfg=new Map{["unified-delay"]=true,["mixed-port"]=Port,["bind-address"]="127.0.0.1",["allow-lan"]=false,["external-controller"]="127.0.0.1:"+apiPort,["secret"]=secret,["mode"]="rule",["log-level"]="error",["profile"]=new Map{["store-selected"]=false},["proxies"]=Lines.Where(x=>!x.Excluded).Select(x=>x.Def),["proxy-groups"]=Routes.Select(r=>new{name=r.Key,type="select",proxies=r.Pool.Select(x=>x.Id).Append("REJECT")}),["rules"]=rules};
-  cfg["tun"]=TunConfig(false);
-  cfg["ipv6"]=true;
-  if(Strategy.KeepAliveSeconds>0){
-   cfg["keep-alive-interval"]=Strategy.KeepAliveSeconds;
-   cfg["keep-alive-idle"]=Strategy.KeepAliveSeconds;
-  }
-  var dns=Strategy.NameServers().Select(x=>IPAddress.TryParse(x,out var address)&&address.AddressFamily==AddressFamily.InterNetworkV6
+  cfg["tun"]=TunConfig(false,Strategy);
+  cfg["ipv6"]=Strategy.IPv6;
+  cfg["tcp-concurrent"]=Strategy.TcpConcurrent;
+  cfg["find-process-mode"]="strict";
+  if(Strategy.KeepAliveSeconds>0)cfg["keep-alive-interval"]=Strategy.KeepAliveSeconds;
+  int idle=Strategy.KeepAliveIdle==0?Strategy.KeepAliveSeconds:Strategy.KeepAliveIdle;
+  if(idle>0)cfg["keep-alive-idle"]=idle;
+  string[] Servers(bool node)=>Strategy.NameServers(node).Select(x=>IPAddress.TryParse(x,out var address)&&address.AddressFamily==AddressFamily.InterNetworkV6
    ?$"[{address}]":x).ToArray();
-  if(PrepareTun||dns.Length>0){
-   cfg["dns"]=new Map{["enable"]=true,["cache-algorithm"]="arc",["enhanced-mode"]=PrepareTun?"fake-ip":"redir-host",["ipv6"]=true,["fake-ip-range"]="198.18.0.1/16",
-    ["nameserver"]=dns.Length>0?dns:new[]{"https://1.1.1.1/dns-query","https://1.0.0.1/dns-query"},
-    ["proxy-server-nameserver"]=dns.Length>0?dns:new[]{"1.1.1.1","1.0.0.1"}};
+  var dns=Servers(false);
+  var nodes=Servers(true);
+  if(PrepareTun||dns.Length>0||nodes.Length>0){
+   cfg["dns"]=new Map{["enable"]=true,["cache-algorithm"]="arc",["enhanced-mode"]=PrepareTun?"fake-ip":"redir-host",["ipv6"]=Strategy.IPv6,["fake-ip-range"]="198.18.0.1/16",
+    ["nameserver"]=dns.Length>0?dns:PrepareTun?new[]{"https://1.1.1.1/dns-query","https://1.0.0.1/dns-query"}:new[]{"system"},
+    ["proxy-server-nameserver"]=nodes.Length>0?nodes:dns.Length>0?dns:new[]{"1.1.1.1","1.0.0.1"}};
   }
   ConfigureChecks(cfg,rules,apiPort);
   string payload=JsonSerializer.Serialize(cfg);
@@ -297,33 +307,42 @@ partial class Engine:IDisposable {
   return false;
  }
  bool CheckOnline(){
-  bool available=NetworkInterface.GetIsNetworkAvailable();
+  bool available=NetworkAvailable();
   if(available&&TunOn)available=NetworkInterface.GetAllNetworkInterfaces().Any(n=>n.Name!=DeviceName
    &&n.OperationalStatus==OperationalStatus.Up&&n.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel));
   if(online==available)return available;
   online=available;
-  if(!online){
-   ResetNetwork();
-  }
+  ResetNetwork();
   return online;
  }
- internal void ResetNetwork(){
-  networkEpoch++;
-  CancelBenchmark();
-  foreach(var line in Lines)line.Bench.Clear();
-  foreach(var r in Routes){r.Epoch=networkEpoch;r.PerformanceCandidate=null;r.Policy.ResetImprovement();}
-  foreach(var l in Lines){l.Q.ResetFailureStreak();l.Due=DateTime.MinValue;if(l.Track.LastFailure!=default)l.Track.RecoveredCount=0;}
- }
- int OrdinaryDelay(Line l)=>l.Q.Failures==0?Strategy.OrdinarySeconds:Math.Min(Strategy.OrdinarySeconds,120*Math.Clamp(l.Q.Failures,1,15));
+  internal void ResetNetwork(){
+   CancelBenchmark();
+   foreach(var line in Lines)line.Bench.Clear();
+   ResetProbeEvidence(Now);
+  }
+  void ResetProbeEvidence(DateTime now){
+   networkEpoch++;
+   graceUntil=now.AddSeconds(RecoveryGraceSeconds);
+   background.Reset(1);
+   foreach(var r in Routes){r.Epoch=networkEpoch;r.Policy.ResetImprovement();}
+   foreach(var l in Lines){l.Q.ResetFailureStreak();l.Due=DateTime.MinValue;if(l.Track.LastFailure!=default)l.Track.RecoveredCount=0;}
+  }
+  void ControllerFault(){
+   var now=Now;
+   if(Closed||now<controllerRetry)return;
+   controllerRetry=now.AddSeconds(5);
+   ResetProbeEvidence(now);
+   Log("内核控制器异常，暂缓线路判定");
+  }
+ int OrdinaryDelay(Line l)=>Math.Min(3600,Strategy.OrdinarySeconds*(1+Math.Min(3,l.Q.Failures)));
  internal void UpdateStrategy(Pref p){
   var old=Strategy;
   Pref=p;
   if(old==Strategy)return;
   strategyRevision++;
   CancelBenchmark();
-  foreach(var r in Routes){r.Settings=Strategy;r.Policy.Protect(r.SelectedAt,Strategy.ProtectionMinutes);}
-  foreach(var l in Lines)l.Track.Configure(Strategy);
-  foreach(var r in Routes){r.PerformanceCandidate=null;r.Policy.ResetImprovement();}
+   foreach(var r in Routes){r.Settings=Strategy;r.Policy.Selected(r.SelectedAt,Strategy.ProtectionMinutes);}
+   foreach(var l in Lines)l.Track.Configure(Strategy);
   foreach(var l in Lines){
    if(old.TestUrl!=Strategy.TestUrl||old.AlternateUrl!=Strategy.AlternateUrl){
     l.Q=new();l.Bench.Clear();
@@ -333,47 +352,74 @@ partial class Engine:IDisposable {
    }
   }
  }
- async Task<int> Measure(Line l,string url,int seconds,CancellationToken cancel=default){
+  async Task<int> Measure(Line l,string url,int seconds,CancellationToken cancel=default)
+   =>await MeasureDelay(l,url,seconds,cancel)??0;
+
+  // Only the delay endpoint's documented test failures are evidence against a line.
+  async Task<int?> MeasureDelay(Line l,string url,int seconds,CancellationToken cancel=default,bool verifyStatus=false){
   try{
    int limit=seconds*1000;
    using var time=CancellationTokenSource.CreateLinkedTokenSource(checkStop.Token,cancel);time.CancelAfter(limit+500);
-   using var resp=await Api.GetAsync("proxies/"+l.Id+"/delay?timeout="+limit+"&expected=204&url="+Uri.EscapeDataString(url),time.Token);
-   if(!resp.IsSuccessStatusCode)return 0;
-   var json=await resp.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:time.Token);
-   return json.ValueKind==JsonValueKind.Object&&json.TryGetProperty("delay",out var delay)
-    &&delay.ValueKind==JsonValueKind.Number&&delay.TryGetInt32(out int ms)?ms:0;
-  }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or JsonException or ObjectDisposedException){return 0;}
- }
- public async Task Probe(Line l,bool alternate=false){
-  if(l.Testing||Closed||!CheckOnline())return;
-  l.Testing=true;
-  try{await ProbeCore(l,alternate);}finally{l.Testing=false;}
- }
- async Task<bool> ProbeCore(Line l,bool alternate,bool verify=false){
-  if(Closed||!CheckOnline())return false;
-  int epoch=networkEpoch,revision=strategyRevision;
-  bool Current()=>!Closed&&CheckOnline()&&epoch==networkEpoch&&revision==strategyRevision;
-  var strategy=Strategy;
-  bool custom=strategy.TestUrl!="";
-  bool primary=Routes.Any(r=>r.Active==l||r.StartupSelection==l);
-  string url=custom?strategy.TestUrl:alternate?Alternate:TestUrl;
-  int ms=await Measure(l,url,primary||alternate||verify?strategy.MainTimeoutSeconds:Math.Clamp(Pref.TimeoutSeconds,2,8));
-  var fallback=strategy.AlternateUrl!=""?strategy.AlternateUrl:custom?"":Alternate;
-  if(ms<=0&&Current()&&!alternate&&fallback!=""&&fallback!=url
-   &&(verify||primary||Routes.Any(r=>r.Active==null||r.PreferredBackup==l||r.Secondary==l)||l.Q.LastAt!=default))
-   ms=await Measure(l,fallback,strategy.MainTimeoutSeconds);
-  if(!Current())return false;
-  ms=Math.Max(0,ms);
-  var now=DateTime.UtcNow;
-  Completed++;
-  l.ProbeEpoch=epoch;
-  l.Q.Add(ms,now);
-  if(rescan)ObserveBatch(ms>0);
-  l.Track.Sample(ms,now);
-  if(l.Track.LastFailure!=default&&l.Track.Recovered(now))l.Track.Release();
-  l.Due=now.AddSeconds(OrdinaryDelay(l));
-  Sampled?.Invoke(l,ms);
-  return ms>0;
+   bool strict=HiProxCore;
+   using var resp=await Api.GetAsync("proxies/"+l.Id+"/delay?timeout="+limit+(strict?"&strict=1":"")+"&expected=204&url="+Uri.EscapeDataString(url),time.Token);
+    if(!resp.IsSuccessStatusCode&&resp.StatusCode is not (HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout))return null;
+    var json=await resp.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:time.Token);
+    if(json.ValueKind!=JsonValueKind.Object)return null;
+    if(resp.IsSuccessStatusCode){
+     if(!json.TryGetProperty("delay",out var delay)||delay.ValueKind!=JsonValueKind.Number||!delay.TryGetInt32(out int ms)||ms<=0)return null;
+     if(strict||!verifyStatus)return ms;
+     // Mihomo records an unexpected HTTP code in extra[url].alive even when delay is positive.
+     var proxy=await Api.GetFromJsonAsync<JsonElement>("proxies/"+l.Id,time.Token);
+     if(proxy.ValueKind!=JsonValueKind.Object||!proxy.TryGetProperty("extra",out var extra)||extra.ValueKind!=JsonValueKind.Object||
+        !extra.TryGetProperty(url,out var state)||state.ValueKind!=JsonValueKind.Object||!state.TryGetProperty("alive",out var alive))return null;
+     return alive.ValueKind switch{JsonValueKind.True=>ms,JsonValueKind.False=>0,_=>null};
+    }
+    if(!json.TryGetProperty("message",out var message)||message.ValueKind!=JsonValueKind.String)return null;
+    return (resp.StatusCode,message.GetString()) switch{
+     (HttpStatusCode.ServiceUnavailable,"An error occurred in the delay test")=>0,
+     (HttpStatusCode.GatewayTimeout,"Timeout")=>0,
+     _=>null
+    };
+   }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or JsonException or ObjectDisposedException or IOException){return null;}
+  }
+  public Task Probe(Line l,bool alternate=false)=>ProbeLine(l,alternate);
+  async Task<int?> ProbeLine(Line l,bool alternate=false){
+   if(l.Testing||Closed||Api==null||!CheckOnline()||Now<controllerRetry)return null;
+   l.Testing=true;
+   try{return await ProbeCore(l,alternate);}finally{l.Testing=false;}
+  }
+  async Task<int?> ProbeCore(Line l,bool alternate,bool verify=false){
+   if(Closed||!CheckOnline()||Now<controllerRetry)return null;
+   int epoch=networkEpoch,revision=strategyRevision;
+   bool Current()=>!Closed&&CheckOnline()&&epoch==networkEpoch&&revision==strategyRevision;
+   var strategy=Strategy;
+   bool custom=strategy.TestUrl!="";
+   bool primary=Routes.Any(r=>r.Active==l);
+   string url=custom?strategy.TestUrl:alternate?Alternate:TestUrl;
+   int? ms=await MeasureDelay(l,url,primary||alternate||verify?strategy.MainTimeoutSeconds:Math.Clamp(Pref.TimeoutSeconds,2,8),verifyStatus:verify||primary||custom||Routes.Any(r=>r.Active==null));
+   var fallback=strategy.AlternateUrl!=""?strategy.AlternateUrl:custom?"":Alternate;
+   bool confirmed=false;
+   if(ms==0&&Current()&&!alternate
+    &&(verify||primary||Routes.Any(r=>r.Active==null||r.PreferredBackup==l||r.Secondary==l)||l.Q.LastAt!=default)
+    &&Uri.TryCreate(url,UriKind.Absolute,out var first)&&Uri.TryCreate(fallback,UriKind.Absolute,out var second)
+    &&!string.Equals(first.IdnHost.TrimEnd('.'),second.IdnHost.TrimEnd('.'),StringComparison.OrdinalIgnoreCase)){
+    ms=await MeasureDelay(l,fallback,strategy.MainTimeoutSeconds,verifyStatus:true);
+    confirmed=ms==0;
+   }
+   if(!Current())return null;
+   if(ms is not int sample){
+    ControllerFault();
+    return null;
+   }
+   var now=Now;
+   Completed++;
+   l.ProbeEpoch=epoch;
+   l.Q.Add(sample,now,confirmed);
+   l.Track.Sample(sample,now);
+   if(l.Track.LastFailure!=default&&l.Track.Recovered(now))l.Track.Release();
+   l.Due=now.AddSeconds(OrdinaryDelay(l));
+   Sampled?.Invoke(l,sample);
+   return sample;
  }
  public async Task Manual(Line l,bool backup,bool second=false){
   var r=Routes[0];
@@ -389,20 +435,21 @@ partial class Engine:IDisposable {
   l.Testing=true;
   resumeRequested=false;
   try{
-   bool passed=await ProbeCore(l,false,true);
+    int? sample=await ProbeCore(l,false,true);
    if(Closed)throw new InvalidDataException("线路引擎已关闭");
    if(!CheckOnline())throw new InvalidDataException("本机网络不可用，线路探测已暂停");
-   if(!passed||l.Excluded)throw new InvalidDataException("线路探测失败，无法手动选择");
+    if(sample==null)throw new InvalidDataException("内核控制器未完成探测，请稍后重试");
+    if(sample<=0||l.Excluded)throw new InvalidDataException("线路探测失败，无法手动选择");
    if(backup){
     if(second){r.Secondary=l;r.MissingSecond="";}
     else{r.PreferredBackup=l;r.MissingFirst="";}
     return;
    }
 
-   bool changed=r.Active!=l||r.Paused;
+   bool changed=r.Active!=l||r.Paused||r.SelectorUncertain;
    if(changed)await Select(r,l,true);
    if(Closed)throw new InvalidDataException("线路引擎已关闭");
-   if(!resumeRequested)r.Pinned=l;
+   if(!changed&&!resumeRequested)r.Pinned=l;
 
   }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or JsonException or ObjectDisposedException){
    throw new InvalidDataException("内核未能完成线路切换",e);
@@ -421,280 +468,243 @@ partial class Engine:IDisposable {
   r.Paused=false;
   CompleteSelection(r,line,manual);
  }
- async Task SwitchGroup(Route r,string target){
-  using var resp=await Api.PutAsJsonAsync("proxies/"+r.Key,new{name=target});
-  resp.EnsureSuccessStatusCode();
-  var actual=await Api.GetFromJsonAsync<JsonElement>("proxies/"+r.Key);
-  if(actual.ValueKind!=JsonValueKind.Object||!actual.TryGetProperty("now",out var selected)
-   ||selected.ValueKind!=JsonValueKind.String||selected.GetString()!=target)throw new InvalidDataException("内核未确认线路选择");
- }
- void CompleteSelection(Route r,Line line,bool manual){
-   var previous=r.Active??r.StartupSelection;
-   string reason=manual?"手动选择":previous==null||previous==line?"初选":previous.Q.Failures>=Strategy.FailoverFailures
-    ?$"连续 {previous.Q.Failures} 次探测失败，已切换":Strategy.Mode=="performance"?"性能改善切换":"选定线路";
-  r.SelectedAt=DateTime.UtcNow;
-  if(!manual&&previous!=null&&previous!=line&&previous.Q.Failures>=Strategy.FailoverFailures)
-   previous.Track.Quarantine(r.SelectedAt,Strategy);
-  if(manual||line.Track.Recovered(r.SelectedAt))line.Track.Release();
-  Revision++;r.Active=line;
-  r.StartupSelection=null;
-  r.PerformanceCandidate=null;
-   r.Policy.Selected(DateTime.UtcNow,Strategy.ProtectionMinutes);
-  if(r.Pinned!=null&&r.Pinned!=line)r.Pinned=null;
+  async Task SwitchGroup(Route r,string target){
+   try{
+    using var resp=await Api.PutAsJsonAsync("proxies/"+r.Key,new{name=target});
+    resp.EnsureSuccessStatusCode();
+    var actual=await Api.GetFromJsonAsync<JsonElement>("proxies/"+r.Key);
+    if(actual.ValueKind!=JsonValueKind.Object||!actual.TryGetProperty("now",out var selected)
+     ||selected.ValueKind!=JsonValueKind.String||selected.GetString()!=target)throw new InvalidDataException("内核未确认线路选择");
+    r.SelectorUncertain=false;
+   }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or JsonException or ObjectDisposedException or InvalidDataException){
+    // The PUT may have succeeded even if the readback failed.
+    r.SelectorUncertain=r.Active!=null;
+    ControllerFault();
+    throw;
+   }
+  }
+  void CompleteSelection(Route r,Line line,bool manual){
+   var previous=r.Active;
+   var now=Now;
+   bool failed=previous!=null&&previous!=line&&previous.Q.Failed(now,Strategy.FailoverFailures);
+   string reason=manual?"手动选择":failed?$"连续 {previous.Q.ConfirmedFailures} 轮多目标探测失败，已切换":"选定线路";
+   if(!manual&&failed)previous.Track.Quarantine(now,Strategy);
+   if(manual||line.Track.Recovered(now))line.Track.Release();
+   Revision++;r.Active=line;r.SelectedAt=now;r.Policy.Selected(now,Strategy.ProtectionMinutes);
+   if(manual)r.Pinned=resumeRequested?null:line;
+   else if(r.Pinned!=null&&r.Pinned!=line)r.Pinned=null;
   if(r.PreferredBackup?.Signature==line.Signature)r.PreferredBackup=!manual&&previous!=line?previous:null;
   if(r.Secondary?.Signature==line.Signature)r.Secondary=!manual&&previous!=line?previous:null;
   SelectionChanged?.Invoke();
   Log((r.Key=="MAIN"?"主线路":r.Key)+"  "+reason+" → "+line.Name+"  ·  "+line.Q.LastMs+" ms");
  }
- public async Task Warm(){
-  Line Saved(Route r){
-   var sig=Pref.Selections.GetValueOrDefault(r.Key,r.Key=="MAIN"?Pref.Last:"");
-   return r.Pool.Where(x=>x.Signature==sig).OrderBy(x=>x.IsNotice).FirstOrDefault();
-  }
+  public async Task Warm(){
+   var main=Routes[0];
+   var saved=new Dictionary<Route,Line>();
    foreach(var r in Routes){
-    r.StartupSelection=Saved(r);
-    if(r.StartupSelection==null&&(Strategy.Mode=="manual"||Strategy.SameRegion||Strategy.StopOnExhaustion)
-     &&Pref.Selections.GetValueOrDefault(r.Key,r.Key=="MAIN"?Pref.Last:"")!="")
+    bool pinned=r==main&&!string.IsNullOrEmpty(Pref.ManualPrimary);
+    string sig=pinned?Pref.ManualPrimary:Pref.Selections.GetValueOrDefault(r.Key,r==main?Pref.Last:"");
+    if(string.IsNullOrEmpty(sig))continue;
+    var line=r.Pool.Where(x=>!x.Excluded&&x.Signature==sig).OrderBy(x=>x.IsNotice).FirstOrDefault();
+    if(line!=null)saved.Add(r,line);
+    else if(pinned||r.Fixed||Strategy.SameRegion||Strategy.StopOnExhaustion)
      throw new InvalidDataException("已固定线路缺失或被过滤，请先手动更换线路或放宽限制");
    }
-   if(Routes[0].StartupSelection?.Signature==Pref.ManualPrimary)Routes[0].Pinned=Routes[0].StartupSelection;
-   var previous=Routes.Select(r=>r.StartupSelection).Where(x=>x!=null).Distinct().ToList();
-   var priorBackup=Routes[0].Pool.FirstOrDefault(x=>x.Signature==Pref.Backup);
-   Routes[0].PreferredBackup=priorBackup;
-   Routes[0].Secondary=Routes[0].Pool.FirstOrDefault(x=>x.Signature==Pref.Backup2&&x.Signature!=Pref.Backup);
-   if(priorBackup==null)Routes[0].MissingFirst=Pref.Backup;
-   if(Routes[0].Secondary==null)Routes[0].MissingSecond=Pref.Backup2;
-  var initial=previous.Concat(Routes.SelectMany(r=>r.Pool.OrderByDescending(l=>l.Region==r.Region)
-   .ThenBy(l=>l.IsNotice).DistinctBy(x=>x.Signature).Take(3)))
-   .Concat(Lines.Where(l=>!l.Excluded&&!l.IsNotice).DistinctBy(x=>x.Region))
-   .Concat(Lines.Where(l=>!l.Excluded).OrderBy(l=>l.IsNotice)).Distinct().Take(36).ToList();
-  if(priorBackup!=null&&!previous.Contains(priorBackup)){initial.Remove(priorBackup);initial.Insert(previous.Count,priorBackup);}
-  var second=Routes[0].Secondary;
-  if(second!=null&&!previous.Contains(second)){initial.Remove(second);initial.Insert(Math.Min(initial.Count,previous.Count+1),second);}
+   // Restore the persisted selector before probing, including when its line is down.
+   if(saved.Count>0)graceUntil=Now.AddSeconds(RecoveryGraceSeconds);
+   foreach(var pair in saved){
+    if(pair.Key==main&&pair.Value.Signature==Pref.ManualPrimary)main.Pinned=pair.Value;
+    await Select(pair.Key,pair.Value);
+   }
+   main.PreferredBackup=main.Pool.FirstOrDefault(x=>x.Signature==Pref.Backup);
+   main.Secondary=main.Pool.FirstOrDefault(x=>x.Signature==Pref.Backup2&&x.Signature!=Pref.Backup);
+   if(main.PreferredBackup==null)main.MissingFirst=Pref.Backup;
+   if(main.Secondary==null)main.MissingSecond=Pref.Backup2;
+   var candidates=Routes.Where(r=>r.Active==null).SelectMany(r=>r.Pool.Where(x=>!x.Excluded)
+    .OrderByDescending(l=>l.Region==r.Region).ThenBy(l=>l.IsNotice).DistinctBy(x=>x.Signature).Take(3));
+   if(saved.Count==0)
+    candidates=new[]{main.PreferredBackup,main.Secondary}.Where(l=>l!=null&&!l.Excluded).Concat(candidates)
+     .Concat(Lines.Where(l=>!l.Excluded&&!l.IsNotice).DistinctBy(x=>x.Region))
+     .Concat(Lines.Where(l=>!l.Excluded).OrderBy(l=>l.IsNotice));
+   var restored=saved.Values.Distinct().ToArray();
+   var initial=restored.Concat(candidates).Distinct().Take(36).ToList();
+   int parallel=saved.Count>0?2:ParallelLimit;
   var watch=Stopwatch.StartNew();
   var running=new List<Task>();
   int pos=0;
   while(!Closed){
-   while(pos<initial.Count&&running.Count<ParallelLimit)running.Add(Probe(initial[pos++]));
+    while(pos<initial.Count&&running.Count<parallel&&Now>=controllerRetry)running.Add(Probe(initial[pos++]));
    Peak=Math.Max(Peak,running.Count);
    if(running.Count==0)break;
    await Task.WhenAny(running);
    foreach(var t in running.Where(t=>t.IsCompleted).ToArray()){await t;running.Remove(t);}
-   if(previous.Any(x=>x.Testing))continue;
-    if(Routes.All(r=>r.StartupSelection?.Q.Ready(DateTime.UtcNow)==true||r.Ranked.Any(x=>x.Region==r.Region||r.Region==""))){
+    if(restored.Any(x=>x.Testing)||pos<restored.Length)continue;
+    if(Routes.All(r=>r.Active!=null||r.Pool.Any(x=>!x.Excluded&&x.Q.Ready(Now)&&(x.Region==r.Region||r.Region=="")))){
     if(watch.ElapsedMilliseconds<1000&&running.Count>0&&Completed<4)continue;
     break;
    }
    if(watch.Elapsed.TotalSeconds>=9)break;
   }
   if(Closed)throw new OperationCanceledException();
-  // A saved selection is allowed the same recovery attempts as a live route.
-   if(Strategy.Mode!="manual")await Task.WhenAll(previous.Select(async l=>{
-    while(!Closed&&CheckOnline()&&l.Q.Failures>0&&l.Q.Failures<Strategy.FailoverFailures){
-     long sample=l.Q.SampleCount;
-     await Task.Delay(400);
-     await Probe(l);
-     if(l.Q.SampleCount==sample)break;
-    }
-   }));
-   if(Closed)throw new OperationCanceledException();
-   foreach(var r in Routes){
-    if(r.StartupSelection!=null&&Strategy.Mode=="manual")await Select(r,r.StartupSelection);
-    else await Decide(r);
-   }
+   foreach(var r in Routes.Where(r=>r.Active==null))await Decide(r);
   // Warm probes already in flight keep their slots. Tick fills freed slots.
  }
- public async Task Decide(Route r){
-  if(r.Changing||Closed||DateTime.UtcNow<r.Retry||!CheckOnline())return;
-  r.Changing=true;
-  try{
-    var a=r.Active;
-    var now=DateTime.UtcNow;
-    if(a==null){
-     var saved=r.StartupSelection;
-     if(saved!=null){
-      if(Strategy.Mode=="manual"||saved.ProbeEpoch==networkEpoch&&saved.Q.Ready(now)){
-       await Select(r,saved);
-       return;
-      }
-      if(saved.Testing||saved.ProbeEpoch!=networkEpoch||saved.Q.Failures<Strategy.FailoverFailures)return;
-      }
-      var ready=r.Eligible(now).Where(l=>l.Signature!=saved?.Signature&&l.ProbeEpoch==networkEpoch&&l.Available(now)).ToList();
-      var preferred=ready.Contains(r.PreferredBackup)?r.PreferredBackup:r.Secondary;
-      if(saved!=null&&ready.Contains(preferred)){
-       if(preferred.Testing||pending>=TotalLimit)return;
-       ready.RemoveAll(l=>l.Signature==preferred.Signature);
-       if(await VerifyBackup(r,preferred)){
-        if(StartupFailed())await Select(r,preferred);
-        return;
-       }
-       if(!StartupFailed())return;
-      }
-      if(ready.Any(x=>!x.IsNotice))ready.RemoveAll(x=>x.IsNotice);
-      var id=ready.OrderByDescending(x=>x.Merit).ThenBy(x=>x.Id,StringComparer.Ordinal).FirstOrDefault()?.Id;
-      if(id==null&&saved!=null&&Strategy.StopOnExhaustion&&StartupFailed()){
-       await PauseGroup(r,saved);return;
-      }
-      if(id!=null){
-       var pick=ready.First(x=>x.Id==id);
-       if(saved==null||await VerifyBackup(r,pick)&&StartupFailed())await Select(r,pick);
-      }
+  public async Task Decide(Route r){
+   if(r.Changing||Closed||!CheckOnline()||Now<r.Retry||Now<controllerRetry)return;
+   r.Changing=true;
+   try{
+     var a=r.Active;
+     var now=Now;
+     if(a==null){
+      var pick=r.Eligible(now).Where(l=>l.ProbeEpoch==networkEpoch&&l.Available(now))
+       .OrderBy(l=>l.IsNotice).ThenByDescending(l=>l.Merit).ThenBy(l=>l.Id,StringComparer.Ordinal).FirstOrDefault();
+      if(pick!=null)await Select(r,pick);
       return;
-
-      bool StartupFailed()=>!Closed&&CheckOnline()&&Strategy.Mode!="manual"&&!saved.Testing
-       &&saved.ProbeEpoch==networkEpoch&&saved.Q.Failures>=Strategy.FailoverFailures;
-    }
-    if(a.ProbeEpoch!=networkEpoch)return;
-    if(r.Paused){
-     if(a.Testing)return;
-     if(a.Q.Ready(now)&&a.Q.ConsecutiveSuccesses>=Strategy.RecoverySuccesses){
+     }
+     if(r.SelectorUncertain){
+      await SwitchGroup(r,r.Paused?"REJECT":a.Id);
+      return;
+     }
+     if(a.ProbeEpoch!=networkEpoch||a.Testing||now<graceUntil)return;
+     if(r.Paused&&a.Q.Ready(now)&&a.Q.ConsecutiveSuccesses>=Strategy.RecoverySuccesses){
       await Select(r,a);Log("原线路复核通过，已恢复该组流量");return;
      }
-     if(Strategy.Mode!="manual"){
-      var spare=r.ReadyOrder(now).FirstOrDefault();
-      if(spare!=null&&!spare.Testing&&spare.Q.ConsecutiveSuccesses>=Strategy.RecoverySuccesses&&await VerifyBackup(r,spare))await Select(r,spare);
-     }
-     return;
-    }
-    if(Strategy.Mode=="manual")return;
-    if(a.Testing)return;
-    int needed=Strategy.FailoverFailures;
-    int revision=strategyRevision,epoch=networkEpoch;
-    bool Current()=>!Closed&&CheckOnline()&&epoch==networkEpoch&&revision==strategyRevision&&r.Active==a&&!a.Testing;
-    bool Failed()=>Current()&&a.Q.Failures>=needed&&a.Q.LastAt>=DateTime.UtcNow.AddMinutes(-2);
-    if(a.Q.Failures<needed){
-     if(Strategy.Mode!="performance"||r.Pinned!=null||a.Q.Failures!=0||now<r.SelectedAt.AddMinutes(Strategy.ProtectionMinutes)){
-      r.PerformanceCandidate=null;
+     if(r.Fixed)return;
+     int needed=Strategy.FailoverFailures;
+     int revision=strategyRevision,epoch=networkEpoch;
+     // A line may also be probed by another route while a standby is being verified.
+     bool Failed()=>!Closed&&CheckOnline()&&epoch==networkEpoch&&revision==strategyRevision
+      &&r.Active==a&&!r.Fixed&&!a.Testing&&a.Q.Failed(Now,needed);
+     if(Strategy.Mode=="performance"&&!r.Paused&&a.Q.Failures==0){
+      var candidate=r.Eligible(now).Where(x=>x.ProbeEpoch==epoch&&x.Available(now)&&!x.IsNotice&&x.Merit>a.Merit)
+       .OrderByDescending(x=>x.Merit).FirstOrDefault();
+      if(!r.Policy.Improved(a.Q,candidate?.Q,now)||candidate.Testing||pending>=TotalLimit)return;
       r.Policy.ResetImprovement();
+      if(await VerifyBackup(r,candidate)&&!Closed&&CheckOnline()&&epoch==networkEpoch&&revision==strategyRevision
+       &&r.Active==a&&!r.Fixed&&candidate.Merit>a.Merit&&Policy.Faster(a.Q,candidate.Q,Now))await Select(r,candidate);
       return;
      }
-     var candidate=ReadyBackups(r,a,now).Where(l=>!l.IsNotice&&l.Track.Score!=null&&a.Track.Score!=null&&l.Merit>a.Merit)
-      .OrderByDescending(l=>l.Merit).ThenBy(l=>l.Q.LastMs).FirstOrDefault();
-     r.PerformanceCandidate=candidate;
-     if(!r.Policy.Improved(a.Q,candidate?.Q,now)||candidate.Testing||pending>=TotalLimit)return;
      r.Policy.ResetImprovement();
-     if(await VerifyBackup(r,candidate)&&Current()&&candidate.Merit>a.Merit&&Policy.Faster(a.Q,candidate.Q,DateTime.UtcNow))await Select(r,candidate);
-     return;
-    }
-    r.PerformanceCandidate=null;
-    r.Policy.ResetImprovement();
-    if(!Failed())return;
-    var tried=new HashSet<string>();
-    var first=r.PreferredBackup;
-    if(first!=null&&first.Track.Recovered(now)&&first.Signature!=a.Signature&&r.Eligible(now).Contains(first)
-     &&(first.Testing||first.Q.LastMs>0||(now-first.Q.LastAt).TotalSeconds>=Strategy.Backup1Seconds)){
-     if(first.Testing||pending>=TotalLimit)return;
-     tried.Add(first.Signature);
-     if(await VerifyBackup(r,first)&&Failed()){await Select(r,first);return;}
-    }
-    while(tried.Count<2&&Failed()&&pending<TotalLimit){
-     var at=DateTime.UtcNow;
-     var pick=r.ReadyOrder(at).FirstOrDefault(x=>!tried.Contains(x.Signature)&&r.Eligible(at).Contains(x));
-     if(pick==null)break;
-     if(pick.Testing)return;
-     tried.Add(pick.Signature);
-     if(await VerifyBackup(r,pick)&&Failed()){await Select(r,pick);return;}
-    }
-    if(Strategy.StopOnExhaustion&&Failed()&&pending<TotalLimit&&!r.ReadyOrder(DateTime.UtcNow).Any())
-     await PauseGroup(r,a);
+     if(!Failed())return;
+     var tried=new HashSet<string>();
+     while(tried.Count<2&&Failed()&&pending<TotalLimit){
+      var at=Now;
+      var eligible=r.Eligible(at);
+      var pick=new[]{r.PreferredBackup,r.Secondary}.Where(x=>x!=null&&x.Track.Recovered(at)
+       &&(x.Testing||x.Q.LastMs>0||at>=x.Q.LastAt.AddSeconds(x==r.PreferredBackup?Strategy.Backup1Seconds:Strategy.Backup2Seconds)))
+       .Concat(r.ReadyOrder(at)).FirstOrDefault(x=>!tried.Contains(x.Signature)&&eligible.Contains(x)
+        &&(!r.Paused||x.Q.ConsecutiveSuccesses>=Strategy.RecoverySuccesses));
+      if(pick==null)break;
+      if(pick.Testing)return;
+      tried.Add(pick.Signature);
+      if(await VerifyBackup(r,pick)&&Failed()){await Select(r,pick);return;}
+     }
+     if(!r.Paused&&Strategy.StopOnExhaustion&&Failed()&&pending<TotalLimit&&!r.ReadyOrder(Now).Any())
+      await PauseGroup(r,a);
    }finally{r.Changing=false;}
  }
  async Task PauseGroup(Route r,Line a){
   await SwitchGroup(r,"REJECT");
   if(Closed)return;
-  r.Active=a;r.StartupSelection=null;r.Paused=true;Revision++;
+   r.Active=a;r.Paused=true;Revision++;
   Log(r.Key+" 备用耗尽，已暂停该组新连接，后台继续复测");
  }
- IEnumerable<Line> ReadyBackups(Route r,Line active,DateTime now)=>r.Eligible(now)
-  .Where(l=>l.Signature!=active.Signature&&l.ProbeEpoch==networkEpoch&&l.Available(now));
- async Task<bool> VerifyBackup(Route r,Line pick){
+  async Task<bool> VerifyBackup(Route r,Line pick){
   if(pick.Testing||pending>=TotalLimit)return false;
   pick.Testing=true;
   try{
-   return await ProbeCore(pick,false,true)&&r.Eligible(DateTime.UtcNow).Contains(pick);
+    return (await ProbeCore(pick,false,true)).GetValueOrDefault()>0&&pick.Available(Now)&&r.Eligible(Now).Contains(pick);
   }finally{pick.Testing=false;}
  }
- int pending=>Lines.Count(x=>x.Testing);
- public int Rescan(HashSet<string> ids=null){
+  int pending=>Lines.Count(x=>x.Testing);
+  readonly ProbeBudget batch=new(1);
+  public int Rescan(HashSet<string> ids=null){
   if(Closed||Dead||rescan)throw new InvalidDataException("内核不可用或正在检测");
   var targets=Lines.Where(l=>!l.Excluded&&(ids==null||ids.Contains(l.Id))).ToArray();
   if(targets.Length==0)throw new InvalidDataException("没有符合条件的可测线路");
   if(ids==null)BeginChecks();
-  batchLimit=ParallelLimit;batchSamples=batchFailures=0;
-  rescan=true;
-  // Keep existing background jobs behind the explicitly requested batch.
-  var waiting=queue.ToArray();
-  queue.Clear();queued.Clear();
-  foreach(var l in targets)if(!l.Testing){
-   l.Due=DateTime.MinValue;
-   if(queued.Add(l))queue.Enqueue(l);
-  }
-  foreach(var l in waiting)if(queued.Add(l))queue.Enqueue(l);
-  Tick();
+   batch.Reset(ParallelLimit);
+   rescan=true;
+   foreach(var l in targets)if(!l.Testing)queue.Enqueue(l);
+   Pump();
   return targets.Length;
  }
  public void Tick(){
-  if(Closed||Dead||!CheckOnline())return;
-  var now=DateTime.UtcNow;
-  foreach(var r in Routes)Consider(r);
-  var primary=Routes.Select(r=>r.Active??r.StartupSelection).Where(l=>l!=null).ToHashSet();
-  var backup=Routes.SelectMany(r=>r.BackupSlots(now)).ToHashSet();
-  foreach(var r in Routes){
-   var a=r.Active??r.StartupSelection;
-   if(!r.Changing&&a!=null&&!a.Testing&&pending<TotalLimit&&(a.Due==DateTime.MinValue||a.ProbeEpoch!=networkEpoch||
-      (now-a.Q.LastAt).TotalSeconds>=(r.Paused?5:a.Q.Failures>0?Math.Min(15,a.Q.Failures+1):Pref.Interval)))Run(a);
+   if(Closed||Api==null||Core?.HasExited==true||!CheckOnline()||Now<controllerRetry)return;
+   var now=Now;
+   foreach(var r in Routes)Consider(r);
+   foreach(var r in Routes){
+    var a=r.Active;
+    if(r.Changing||a==null||a.Testing||pending>=TotalLimit)continue;
+    int seconds=r.Paused?5:!r.Fixed&&a.Q.ConfirmedFailures>0?Math.Min(15,a.Q.ConfirmedFailures+2):Math.Max(1,Pref.Interval);
+     if(a.ProbeEpoch!=networkEpoch||a.Q.LastAt==default||now>=graceUntil&&now>=a.Q.LastAt.AddSeconds(seconds))Run(a);
    }
-  foreach(var l in Routes.SelectMany(r=>r.DueBackups(now,Strategy)).Distinct().ToArray()){
-   if(!primary.Contains(l)&&!l.Testing&&pending<TotalLimit)Run(l);
+   if(rescan){Pump();return;}
+   if(now<graceUntil||Now<controllerRetry)return;
+   var primary=Routes.Select(r=>r.Active).Where(l=>l!=null).ToHashSet();
+   var slots=Routes.SelectMany(r=>r.BackupSlots(now)).ToHashSet();
+   var searching=Routes.Where(r=>r.Active==null||!r.Fixed&&r.Active.Q.ConfirmedFailures>0&&!r.ReadyOrder(now).Any()).ToArray();
+   if(ReduceProbes&&searching.Length==0&&Routes.All(r=>r.Active?.Q.Failures==0))return;
+   bool NeedsCheck(Line l)=>now>=l.Q.LastAt.AddSeconds(Strategy.Backup1Seconds)
+    &&(l.Track.LastFailure!=default||searching.Any(r=>r.Allowed(l)&&r.Pool.Contains(l)));
+   var due=Routes.SelectMany(r=>r.DueBackups(now,Strategy)).Concat(Lines.Where(l=>!slots.Contains(l)&&(l.Due<=now||NeedsCheck(l)))
+    .OrderBy(l=>l.Due)).Distinct().Where(l=>!primary.Contains(l)&&!l.Excluded&&!l.Testing);
+   int limit=searching.Length>0||Routes.Any(r=>r.Active?.Q.Failures>0)?1:background.Limit(BackgroundLimit);
+   foreach(var l in due.Take(Math.Max(0,limit-pending)).ToArray()){
+    if(Now<controllerRetry)break;
+    Run(l,background);
+   }
   }
-  if(Routes.Any(r=>r.Active==null||Strategy.Mode!="manual"&&r.Active.Q.Failures>=Math.Max(1,Strategy.FailoverFailures-1))
-   &&!Routes.All(r=>r.Backups.Any()))
-   foreach(var l in Lines.Where(l=>!primary.Contains(l)&&!backup.Contains(l)&&!l.Excluded&&!l.Testing&&(now-l.Q.LastAt).TotalSeconds>=Strategy.Backup1Seconds)
-    .OrderBy(l=>l.Q.LastAt).Take(4))l.Due=DateTime.MinValue;
-  foreach(var l in Lines.Where(x=>!x.Excluded&&x.Track.LastFailure!=default&&!primary.Contains(x)&&!x.Testing&&
-    (now-x.Q.LastAt).TotalSeconds>=Math.Max(10,Strategy.Backup1Seconds)).Take(4))l.Due=DateTime.MinValue;
-  foreach(var l in Lines.Where(x=>!primary.Contains(x)&&!backup.Contains(x)&&!x.Excluded&&!x.Testing&&x.Due<=now).OrderBy(l=>l.Due)){
-   if(queued.Add(l))queue.Enqueue(l);
+  int BackgroundLimit=>Math.Min(ParallelLimit,Strategy.BackgroundParallel);
+  internal sealed class ProbeBudget(int limit){
+   int size=limit,samples,failures;
+   public int Limit(int max)=>Math.Min(size,max);
+   public void Reset(int value){size=value;samples=failures=0;}
+   public void Observe(bool success,int max){
+    if(!success)failures++;
+    if(++samples<Math.Max(4,Limit(max)))return;
+    if(failures*3>=samples)size=Math.Max(1,Limit(max)/2);
+    else if(failures==0)size=Math.Min(max,Limit(max)+1);
+    samples=failures=0;
+   }
   }
-  Pump();
- }
- int batchLimit=12,batchSamples,batchFailures;
- void ObserveBatch(bool success){
-  if(!success)batchFailures++;
-  if(++batchSamples<Math.Max(4,batchLimit))return;
-  if(batchFailures*3>=batchSamples)batchLimit=Math.Max(2,batchLimit/2);
-  else if(batchFailures==0)batchLimit=Math.Min(ParallelLimit,batchLimit+2);
-  batchSamples=batchFailures=0;
- }
  bool pumping;
  void Pump(){
-  if(Closed||pumping||queue.Count==0||!CheckOnline()){
+   if(Closed||pumping||queue.Count==0||!CheckOnline()||Now<controllerRetry){
    if(Remaining==0)rescan=false;
    return;
   }
   pumping=true;
   try{
-   while(queue.Count>0&&pending<(rescan?Math.Min(batchLimit,ParallelLimit):Math.Min(ParallelLimit,Strategy.BackgroundParallel))){
-    var l=queue.Dequeue();queued.Remove(l);
-    if(l.Excluded||l.Testing||l.Due>DateTime.UtcNow)continue;
-    if(l.Due!=DateTime.MinValue&&Routes.Any(r=>r.Active==l||r.StartupSelection==l))continue;
-    if(Routes.Any(r=>r.Changing&&(r.Active==l||r.StartupSelection==l)))continue;
-    Run(l);
+    while(queue.Count>0&&pending<batch.Limit(ParallelLimit)&&Now>=controllerRetry){
+     var l=queue.Dequeue();
+     if(l.Excluded||l.Testing||Routes.Any(r=>r.Changing&&r.Active==l))continue;
+     Run(l,batch);
    }
   }finally{pumping=false;if(Remaining==0)rescan=false;}
  }
- async void Run(Line l){
-  try{var t=Probe(l);Peak=Math.Max(Peak,pending);await t;}
-  catch(Exception e){if(!Closed)Log("检测异常 "+e.GetType().Name);}
-  finally{Pump();}
+  async void Run(Line l,ProbeBudget budget=null){
+   try{
+    var t=ProbeLine(l);Peak=Math.Max(Peak,pending);
+    if(await t is int sample)budget?.Observe(sample>0,budget==batch?ParallelLimit:BackgroundLimit);
+   }
+  catch(Exception e){if(!Closed)Log("检测异常 "+Shell.ErrorHint(e));}
+   finally{if(rescan)Pump();}
  }
  async void Consider(Route r){
-  try{await Decide(r);}catch(Exception e){if(!Closed){r.Retry=DateTime.UtcNow.AddSeconds(5);Log("切换失败 "+e.GetType().Name);}}
+   try{await Decide(r);}catch(Exception e){if(!Closed){r.Retry=Now.AddSeconds(5);Log("切换失败 "+Shell.ErrorHint(e));}}
  }
- public async Task Traffic(){
-  var root=await Api.GetFromJsonAsync<JsonElement>("connections");
-  var connections=root.GetProperty("connections");
-  Count=connections.ValueKind==JsonValueKind.Array?connections.GetArrayLength():0;Up=root.GetProperty("uploadTotal").GetInt64();Down=root.GetProperty("downloadTotal").GetInt64();
+ public async Task<JsonElement> Traffic(bool details=true){
+  using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(4));
+  bool summary=HiProxCore&&!details;
+  var root=await Api.GetFromJsonAsync<JsonElement>(summary?"connections?summary=1":"connections",stop.Token);
+  if(summary)Count=root.GetProperty("count").GetInt32();
+  else{
+   var connections=root.GetProperty("connections");
+   Count=connections.ValueKind==JsonValueKind.Array?connections.GetArrayLength():0;
+  }
+  Up=root.GetProperty("uploadTotal").GetInt64();Down=root.GetProperty("downloadTotal").GetInt64();
+  return root;
  }
   public void Dispose(){
    if(Closed)return;

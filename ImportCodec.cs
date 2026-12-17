@@ -468,7 +468,7 @@ static class ImportCodec
             "http" => Credentials + " tls headers sni " + Cert,
             "snell" => "psk userkey udp version reuse mode obfs-opts client-fingerprint",
             "hysteria" => "auth auth-str protocol obfs ports up down up-speed down-speed hop-interval recv-window-conn recv-window disable-mtu-discovery fast-open ech-opts " + Tls,
-            "hysteria2" => "password obfs obfs-password ports up down hop-interval udp-mtu cwnd bbr-profile ech-opts " + Tls,
+            "hysteria2" => "password obfs obfs-password ports up down hop-interval handshake-timeout udp-mtu cwnd bbr-profile ech-opts " + Tls,
             "tuic" => "token uuid password ip heartbeat-interval reduce-rtt request-timeout udp-relay-mode congestion-controller disable-sni max-udp-relay-packet-size fast-open max-open-streams recv-window recv-window-conn disable-mtu-discovery max-datagram-frame-size udp-over-stream udp-over-stream-version cwnd bbr-profile ech-opts " + Tls,
             _ => throw new InvalidNode("不支持此节点协议")
         };
@@ -520,7 +520,7 @@ static class ImportCodec
 
         Normalize(node,
             "udp tls tfo mptcp skip-cert-verify udp-over-tcp packet-addr xudp global-padding authenticated-length reuse fast-open disable-mtu-discovery disable-sni reduce-rtt udp-over-stream disable-reuse",
-            "port alterId version routing-mark udp-over-tcp-version up-speed down-speed recv-window recv-window-conn heartbeat-interval request-timeout max-udp-relay-packet-size max-open-streams max-datagram-frame-size udp-over-stream-version idle-session-check-interval idle-session-timeout min-idle-session cwnd udp-mtu" +
+            "port alterId version routing-mark udp-over-tcp-version up-speed down-speed recv-window recv-window-conn heartbeat-interval request-timeout max-udp-relay-packet-size max-open-streams max-datagram-frame-size udp-over-stream-version idle-session-check-interval idle-session-timeout min-idle-session cwnd handshake-timeout udp-mtu" +
                 (type == "hysteria" ? " hop-interval" : ""),
             "alpn", "headers", true);
         if (node.ContainsKey("ports")) node["ports"] = PortList(Get(node, "ports")).Text;
@@ -1392,7 +1392,7 @@ static class ImportCodec
             if (source.TryGetValue("version", out var socksVersion)) Integer(socksVersion, "SOCKS version", 5, 5);
             if (source.TryGetValue("udp_over_tcp", out var uot) &&
                 (uot is Map uotMap ? Flag(uotMap, "enabled") : Boolean(uot, "udp_over_tcp")))
-                throw new InvalidNode("mihomo SOCKS5 无法转换 UDP over TCP");
+                throw new InvalidNode("此 SOCKS5 配置要求通过 TCP 转发 UDP，当前不支持该选项");
         }
         if (type == "http")
         {

@@ -30,7 +30,7 @@ partial class Shell {
   }
 
   sealed class MiniWindow : Wpf.Window {
-    readonly Controls.Border capsule,shadowLayer,traffic,indicator,delayBadge;
+    readonly Controls.Border capsule,shadowLayer,traffic,indicator;
     readonly Controls.TextBlock statusText,nodeText,delayText,downLabel,upLabel,downText,upText;
     readonly Effects.DropShadowEffect shadow=new(){BlurRadius=12,ShadowDepth=3,Direction=270};
     MiniPalette palette;
@@ -54,7 +54,8 @@ partial class Shell {
       nodeText=Label(14,Wpf.FontWeights.SemiBold);
       nodeText.Margin=new Wpf.Thickness(0,3,0,0);
       nodeText.TextTrimming=Wpf.TextTrimming.CharacterEllipsis;
-      delayText=Label(10,Wpf.FontWeights.SemiBold);
+      delayText=Label(11,Wpf.FontWeights.SemiBold);
+      delayText.Margin=new Wpf.Thickness(8,0,0,0);
       downLabel=Label(11,Wpf.FontWeights.SemiBold,"↓ 下行");
       upLabel=Label(11,Wpf.FontWeights.SemiBold,"↑ 上行");
       downText=Label(12,Wpf.FontWeights.SemiBold);
@@ -63,16 +64,11 @@ partial class Shell {
       downText.TextTrimming=upText.TextTrimming=Wpf.TextTrimming.CharacterEllipsis;
 
       indicator=new Controls.Border{
-        Width=12,Height=12,CornerRadius=new Wpf.CornerRadius(6),
-        Margin=new Wpf.Thickness(0,0,6,0),VerticalAlignment=Wpf.VerticalAlignment.Center,
-        BorderThickness=new Wpf.Thickness(3)
-      };
-      delayBadge=new Controls.Border{
-        CornerRadius=new Wpf.CornerRadius(9),MinHeight=18,Padding=new Wpf.Thickness(7,0,7,0),
-        Margin=new Wpf.Thickness(9,0,0,0),Child=delayText
+        Width=7,Height=7,CornerRadius=new Wpf.CornerRadius(4),
+        Margin=new Wpf.Thickness(0,0,6,0),VerticalAlignment=Wpf.VerticalAlignment.Center
       };
       var statusRow=new Controls.StackPanel{
-        Orientation=Controls.Orientation.Horizontal,Children={indicator,statusText,delayBadge}
+        Orientation=Controls.Orientation.Horizontal,Children={indicator,statusText,delayText}
       };
       var identity=new Controls.StackPanel{
         VerticalAlignment=Wpf.VerticalAlignment.Center,Children={statusRow,nodeText}
@@ -92,7 +88,7 @@ partial class Shell {
       rates.Children.Add(downText);
       rates.Children.Add(upText);
       traffic=new Controls.Border{
-        CornerRadius=new Wpf.CornerRadius(22),BorderThickness=new Wpf.Thickness(1),
+        BorderThickness=new Wpf.Thickness(1,0,0,0),
         Padding=new Wpf.Thickness(10,3,10,3),Margin=new Wpf.Thickness(10,0,0,0),Child=rates
       };
       var body=new Controls.Grid{Children={identity,traffic}};
@@ -101,7 +97,7 @@ partial class Shell {
       Controls.Grid.SetColumn(traffic,1);
 
       capsule=new Controls.Border{
-        Width=394,Height=64,CornerRadius=new Wpf.CornerRadius(32),
+        Width=394,Height=64,CornerRadius=new Wpf.CornerRadius(17),
         Padding=new Wpf.Thickness(17,8,9,8),BorderThickness=new Wpf.Thickness(1),Child=body
       };
       // Shadow only the silhouette so the text is drawn independently.
@@ -140,17 +136,15 @@ partial class Shell {
         capsule.BorderBrush=palette.Rim;
         shadow.Color=palette.Shadow;
         shadow.Opacity=palette.ShadowOpacity;
-        traffic.Background=palette.Inset;
-        traffic.BorderBrush=palette.InsetRim;
+        traffic.BorderBrush=palette.Rim;
         nodeText.Foreground=downText.Foreground=upText.Foreground=palette.Text;
         downLabel.Foreground=palette.Down;
         upLabel.Foreground=palette.Up;
       }
 
       var connection=connected?palette.Fast:palette.Neutral;
-      indicator.BorderBrush=connection.Fill;
-      indicator.Background=connection.Ink;
-      statusText.Foreground=connection.Ink;
+      indicator.Background=connection;
+      statusText.Foreground=connection;
       SetText(statusText,status);
 
       string name=active?.Name;
@@ -162,9 +156,8 @@ partial class Shell {
       int ms=active?.Q.DisplayMs??0;
       var delay=ms<=0?palette.Neutral:
         ms<=ui.Fast?palette.Fast:ms<=ui.Good?palette.Good:ms<=ui.Slow?palette.Slow:palette.High;
-      delayBadge.Visibility=active==null?Wpf.Visibility.Collapsed:Wpf.Visibility.Visible;
-      delayBadge.Background=delay.Fill;
-      delayText.Foreground=delay.Ink;
+      delayText.Visibility=active==null?Wpf.Visibility.Collapsed:Wpf.Visibility.Visible;
+      delayText.Foreground=delay;
       SetText(delayText,active==null?"":ms>0?$"{ms} ms":"待测");
 
       SetText(downText,down);
@@ -196,39 +189,27 @@ partial class Shell {
 
     sealed class MiniPalette {
       public static readonly MiniPalette Light=new(false),Dark=new(true);
-      public readonly Media.Brush Surface,Rim,Inset,InsetRim,Text,Down,Up;
+      public readonly Media.Brush Surface,Rim,Text,Down,Up;
       public readonly Media.Color Shadow;
       public readonly double ShadowOpacity;
-      public readonly (Media.Brush Ink,Media.Brush Fill) Neutral,Fast,Good,Slow,High;
+      public readonly Media.Brush Neutral,Fast,Good,Slow,High;
 
       MiniPalette(bool dark){
-        Surface=Gradient(dark?0x302f2c:0xfffdf7,dark?0x232522:0xefe9dd);
-        Rim=Gradient(dark?0x54534d:0xffffff,dark?0x171916:0xdad1c0);
-        Inset=Gradient(dark?0x252623:0xeee7da,dark?0x2d2f2a:0xfbf7ee);
-        InsetRim=Gradient(dark?0x1c1e1a:0xe1d8ca,dark?0x42443b:0xfffdf7);
-        Text=Solid(dark?0xf4efe4:0x282b25);
-        Down=Solid(dark?0xa5d8c7:0x376858);
-        Up=Solid(dark?0xcac5ec:0x5c527b);
+        Surface=Solid(dark?0x292d29:0xfffdfa);
+        Rim=Solid(dark?0x454e46:0xe5e1d8);
+        Text=Solid(dark?0xf3f1e9:0x292d29);
+        Down=Solid(dark?0xafd2bd:0x395b4e);
+        Up=Neutral=Solid(dark?0xbac3ba:0x5c635c);
         Shadow=Rgb(dark?0x080908:0x51463b);
         ShadowOpacity=dark ? .55 : .24;
-        Neutral=Tone(dark,0x5e5c53,0xe5e0d5,0xd2ccc0,0x40413a);
-        Fast=Tone(dark,0x25634a,0xdcebdc,0xa7dfbe,0x284436);
-        Good=Tone(dark,0x285e77,0xddebf2,0xb3d9f2,0x263e4d);
-        Slow=Tone(dark,0x795117,0xf4e6c9,0xffd497,0x483824);
-        High=Tone(dark,0x883f3c,0xf3ddda,0xffbcb4,0x512f2e);
+        Fast=Solid(dark?0xa7d4b6:0x36664e);
+        Good=Solid(dark?0xb5cbd2:0x436472);
+        Slow=Solid(dark?0xebc48d:0x79512e);
+        High=Solid(dark?0xf3a7a4:0x92383f);
       }
-
-      static (Media.Brush Ink,Media.Brush Fill) Tone(bool dark,int ink,int fill,int darkInk,int darkFill)=>
-        (Solid(dark?darkInk:ink),Solid(dark?darkFill:fill));
 
       static Media.Brush Solid(int rgb){
         var brush=new Media.SolidColorBrush(Rgb(rgb));
-        brush.Freeze();
-        return brush;
-      }
-
-      static Media.Brush Gradient(int top,int bottom){
-        var brush=new Media.LinearGradientBrush(Rgb(top),Rgb(bottom),90);
         brush.Freeze();
         return brush;
       }

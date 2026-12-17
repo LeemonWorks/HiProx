@@ -7,6 +7,7 @@ checks/
 ui-checks/
 *.leemon
 *.proxyhelm
+*.hiprox
 *.mmdb
 vendor/mihomo.exe
 app.html

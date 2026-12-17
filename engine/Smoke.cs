@@ -9,28 +9,54 @@ class Smoke {
   catch(InvalidDataException e) when(e.Message.Contains(reason)){return;}
   throw new Exception("expected rejection: "+reason);
  }
+ sealed class SlowBody(int delay):MemoryStream(new byte[256*1024]){
+  public override async ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken ct=default){
+   if(Position>0)await Task.Delay(delay,ct);
+   return await base.ReadAsync(buffer[..Math.Min(buffer.Length,8192)],ct);
+  }
+ }
  sealed class FixtureApi:HttpMessageHandler{
+  readonly Dictionary<string,string> urls=new();
   public Dictionary<string,int> Delay=new(), Probes=new();
   public Dictionary<string,string> Selected=new();
+  public Func<string,Uri,HttpResponseMessage> DelayReply;
+  public bool LoseReadback;
+  public int Switches;
   public string Blocked;
   public TaskCompletionSource Release=new(TaskCreationOptions.RunContinuationsAsynchronously);
   protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken){
    var path=request.RequestUri.AbsolutePath.Split('/');
    string id=path[2];
    if(path.Length==4&&path[3]=="delay"){
-    Probes[id]=Probes.GetValueOrDefault(id)+1;
-    if(id==Blocked)await Release.Task.WaitAsync(cancellationToken);
-    int ms=request.RequestUri.Query.Contains("fail-target")?0:Delay[id];
-    return ms>0?new(HttpStatusCode.OK){Content=JsonContent.Create(new{delay=ms})}:new(HttpStatusCode.BadGateway);
+     urls[id]=Uri.UnescapeDataString(request.RequestUri.Query.Split("&url=")[1]);
+     Probes[id]=Probes.GetValueOrDefault(id)+1;
+     if(id==Blocked)await Release.Task.WaitAsync(cancellationToken);
+     var reply=DelayReply?.Invoke(id,request.RequestUri);
+     if(reply!=null)return reply;
+     int ms=request.RequestUri.Query.Contains("fail-target")?0:Delay[id];
+     return ms>0?new(HttpStatusCode.OK){Content=JsonContent.Create(new{delay=ms})}:
+      new(HttpStatusCode.ServiceUnavailable){Content=JsonContent.Create(new{message="An error occurred in the delay test"})};
    }
+   if(request.Method==HttpMethod.Get&&urls.TryGetValue(id,out var url))
+    return new(HttpStatusCode.OK){Content=JsonContent.Create(new{extra=new Map{[url]=new{alive=true}}})};
    if(request.Method==HttpMethod.Put){
     var body=await request.Content.ReadFromJsonAsync<JsonElement>(cancellationToken:cancellationToken);
+    Switches++;
     Selected[id]=body.GetProperty("name").GetString();
     return new(HttpStatusCode.NoContent);
    }
-   return new(HttpStatusCode.OK){Content=JsonContent.Create(new{now=Selected[id]})};
+    if(LoseReadback){
+     LoseReadback=false;
+     return new(HttpStatusCode.ServiceUnavailable);
+    }
+    return new(HttpStatusCode.OK){Content=JsonContent.Create(new{now=Selected[id]})};
   }
  }
+ static Engine FixtureEngine(Pref p,Action<string> log,FixtureApi api,Func<DateTime> now=null)=>new(p,log){
+  Api=new HttpClient(api){BaseAddress=new Uri("http://fixture.invalid/")},
+  TestUrl="http://first.invalid/delay",Alternate="http://second.invalid/delay",
+  UtcNow=now??(()=>DateTime.UtcNow),NetworkAvailable=()=>true
+ };
  static void QualityFixture(){
   var q=new Quality();var recent=new Quality();var now=DateTime.UtcNow;
   var measurements=Enumerable.Range(1,45).Select(i=>i%5==0?-1:i).ToArray();
@@ -52,10 +78,12 @@ class Smoke {
    Check(fast.Score>main.Score&&policy.Pick("main",nodes,now)=="main","sustained high latency changed active line");
   }
   Check(policy.Pick(null,nodes,now)=="fast","initial choice did not select the highest score");
+  for(int i=0;i<3;i++)main.Add(0,now);
+  Check(policy.Pick("main",nodes,now)=="main","single-target failures changed active line");
 
   for(int i=1;i<=3;i++){
    now=now.AddSeconds(1);
-   main.Add(0,now);
+    main.Add(0,now,true);
    string expected=i<3?"main":"fast";
    Check(policy.Pick("main",nodes,now)==expected,"wrong choice at failure count "+i);
   }
@@ -69,7 +97,7 @@ class Smoke {
 
   for(int i=1;i<=3;i++){
    now=now.AddSeconds(1);
-   main.Add(0,now);fast.Add(0,now);standby.Add(0,now);
+    main.Add(0,now,true);fast.Add(0,now,true);standby.Add(0,now,true);
    Check(policy.Pick("fast",nodes,now)=="fast","all lines down changed the active line");
   }
   Check(policy.Pick(null,nodes,now)==null,"all lines down produced an initial choice");
@@ -85,40 +113,31 @@ class Smoke {
     - {name: HK excluded, type: http, server: 127.0.0.1, port: 20106}
    """,DateTime.UtcNow)}};
   var api=new FixtureApi();
-  using var e=new Engine(p,log){
-   Api=new HttpClient(api){BaseAddress=new Uri("http://fixture.invalid/")},
-   TestUrl="http://fixture.invalid/delay",Alternate="http://fixture.invalid/delay"
-  };
+   using var e=FixtureEngine(p,log,api);
   var r=e.Routes[0];var split=e.Routes[1];
   var main=e.Lines[0];var preferred=e.Lines[1];var fast=e.Lines[2];var outside=e.Lines[3];
   (api.Delay[main.Id],api.Delay[preferred.Id],api.Delay[fast.Id],api.Delay[outside.Id])=(3000,900,20,10);
   var saved=p.Copy();saved.Last=main.Signature;saved.Backup=preferred.Signature;
   var restartApi=new FixtureApi();
-  using(var restarted=new Engine(saved,log){Api=new HttpClient(restartApi){BaseAddress=new Uri("http://fixture.invalid/")}}){
+   using(var restarted=FixtureEngine(saved,log,restartApi)){
    foreach(var line in restarted.Lines)restartApi.Delay[line.Id]=line.Signature==saved.Last?3000:20;
    await restarted.Warm();
    Check(restarted.Routes[0].Active?.Signature==saved.Last&&restarted.Routes[0].PreferredBackup?.Signature==saved.Backup,"restart lost slower active or backup");
    log("restart retention PASS");
-   var pinned=restarted.Routes[0].Active;
-   saved.Strategy=new StrategySettings{Mode="manual"};
-   restarted.Pref=saved;
-   for(int k=0;k<5;k++){pinned.Q.Add(0,DateTime.UtcNow);await restarted.Decide(restarted.Routes[0]);}
-   Check(restarted.Routes[0].Active==pinned,"manual changed on failure");
-   log("manual hold after five failures PASS");
   }
   // The displayed order must survive a score reversal and drive promotion.
-  using(var sticky=new Engine(p.Copy(),log)){
+   var mock=new FixtureApi();
+   using(var sticky=FixtureEngine(p.Copy(),log,mock)){
    var route=sticky.Routes[0];
    var a=sticky.Lines[0];var b=sticky.Lines[1];var c=sticky.Lines[2];
-   var mock=new FixtureApi();
-   sticky.Api=new HttpClient(mock){BaseAddress=new Uri("http://fixture.invalid/")};
-   sticky.TestUrl=sticky.Alternate="http://fixture.invalid/delay";
    mock.Delay[a.Id]=50;mock.Delay[b.Id]=20;mock.Delay[c.Id]=200;
    await sticky.Manual(a,false);await sticky.Probe(b);await sticky.Probe(c);
    Check(route.Backups.SequenceEqual(new[]{b,c}),"initial backup order");
    for(int i=0;i<21;i++){b.Q.Add(800,DateTime.UtcNow);c.Q.Add(10,DateTime.UtcNow);}
    Check(c.Q.Score>b.Q.Score&&route.Backups.SequenceEqual(new[]{b,c}),"backup order churned on latency");
-   for(int i=0;i<3;i++)a.Q.Add(0,DateTime.UtcNow);
+    sticky.ResumeAuto();
+    mock.Delay[a.Id]=0;
+    for(int i=0;i<3;i++)await sticky.Probe(a);
    await sticky.Decide(route);
    Check(route.Active==b,"failover ignored displayed standby");
    a.Q.Add(1,DateTime.UtcNow);await sticky.Decide(route);
@@ -140,15 +159,18 @@ class Smoke {
   dual.Backup2=fast.Signature;dual.Backup=preferred.Signature;dual.Last=dual.ManualPrimary=main.Signature;
   dual.Strategy=new(){SameRegion=true,StopOnExhaustion=true};
   var fake=new FixtureApi();
-  using(var resumed=new Engine(dual.Copy(),log){Api=new HttpClient(fake){BaseAddress=new Uri("http://fixture.invalid/")}}){
-   resumed.Alternate=resumed.TestUrl="http://fixture.invalid/delay";
+   var resumedAt=DateTime.UtcNow;
+   using(var resumed=FixtureEngine(dual.Copy(),log,fake,()=>resumedAt)){
    foreach(var line in resumed.Lines)fake.Delay[line.Id]=100;
    await resumed.Warm();
    var group=resumed.Routes[0];
-   Check(group.Pinned==group.Active&&group.PreferredBackup.Signature==dual.Backup&&group.Secondary.Signature==dual.Backup2,"dual restore");
-   Check(!group.Allowed(resumed.Lines[3]),"cross-region standby");
-   fake.Delay[group.PreferredBackup.Id]=0;
-   for(int i=0;i<3;i++)group.Active.Q.Add(0,DateTime.UtcNow);
+    Check(group.Pinned==group.Active&&group.PreferredBackup.Signature==dual.Backup&&group.Secondary.Signature==dual.Backup2,"dual restore");
+    Check(!group.Allowed(resumed.Lines[3]),"cross-region standby");
+    resumedAt=resumedAt.AddSeconds(15);
+    resumed.ResumeAuto();
+    fake.Delay[group.Active.Id]=0;
+    fake.Delay[group.PreferredBackup.Id]=0;
+    for(int i=0;i<3;i++)await resumed.Probe(group.Active);
    await resumed.Decide(group);
    Check(group.Active.Signature==dual.Backup2&&group.Secondary.Signature==dual.Last,"second backup not used");
    log("dual standby persistence, verification and promotion PASS");
@@ -156,7 +178,7 @@ class Smoke {
   var fallbackPref=p.Copy();
   fallbackPref.Strategy=new(){TestUrl="http://fail-target.invalid/",AlternateUrl="http://second.invalid/",Mode="performance"};
   var fallbackApi=new FixtureApi();
-  using(var test=new Engine(fallbackPref,log){Api=new HttpClient(fallbackApi){BaseAddress=new Uri("http://fixture.invalid/")}}){
+   using(var test=FixtureEngine(fallbackPref,log,fallbackApi)){
    var route=test.Routes[0];var a=test.Lines[0];var b=test.Lines[1];
    fallbackApi.Delay[a.Id]=800;fallbackApi.Delay[b.Id]=40;
    await test.Manual(a,false);test.ResumeAuto();
@@ -167,8 +189,8 @@ class Smoke {
    var unlocked=fallbackPref.Copy();unlocked.Strategy=unlocked.Strategy with{ProtectionMinutes=0};
    test.UpdateStrategy(unlocked);
    for(int i=0;i<3;i++){await test.Probe(a);await test.Probe(b);await test.Decide(route);}
-   Check(route.Active==b,"smart selection missed sustained improvement");
-   log("alternate target, protection and smart mode PASS");
+    Check(route.Active==b,"performance mode ignored sustained improvement");
+    log("alternate target and protected performance switch PASS");
   }
   var score=new StabilityRecord();var time=DateTime.UtcNow;
   score.Sample(100,time);score.Sample(110,time);Check(score.Score==null,"insufficient history");
@@ -214,13 +236,14 @@ class Smoke {
   await e.Decide(r);
   Check(r.Active==main&&r.Pinned==null&&r.PreferredBackup==preferred,"resume did not keep the healthy primary and preferred backup");
 
-  async Task FailMain(){
-   api.Delay[main.Id]=0;
+   async Task FailMain(){
+    e.ResumeAuto();
+    api.Delay[main.Id]=0;
    for(int i=1;i<=3;i++){
     await e.Probe(main);await e.Decide(r);
-    if(i<3)Check(r.Active==main&&r.Pinned==main,"pinned primary changed before three failures");
+     if(i<3)Check(r.Active==main,"primary changed before three confirmed failures");
    }
-   Check(r.Pinned==null,"confirmed failover retained manual priority");
+    Check(r.Pinned==null,"resume did not release the pin");
    api.Delay[main.Id]=3000;
   }
   await e.Manual(main,false);
@@ -236,7 +259,7 @@ class Smoke {
   Check(r.Active==main&&r.Pinned==main&&r.PreferredBackup==preferred,"failed manual probe changed selections");
   preferred.Q.Add(900,DateTime.UtcNow);
   await FailMain();
-  Check(r.Active==fast&&api.Probes[preferred.Id]==probes+2,"failed backup retest did not fall back to another line");
+  Check(r.Active==fast&&api.Probes[preferred.Id]==probes+4,"failed backup retest did not fall back to another line");
 
   await e.Manual(main,false);
   await e.Manual(outside,true);
@@ -255,8 +278,110 @@ class Smoke {
   using var strictEngine=new Engine(strict,log){Api=new HttpClient(new FixtureApi())};
   await Reject(strictEngine.Manual(strictEngine.Lines[3],false),"地区");
   await Reject(strictEngine.Manual(strictEngine.Lines[3],true),"地区");
-  log("manual, backup and quality fixture passed");
- }
+   log("manual, backup and quality fixture passed");
+  }
+  static async Task StabilityFixture(Action<string> log){
+   var p=new Pref{Global=true,Sources={new("fixture","","""
+    proxies:
+     - {name: first, type: http, server: 127.0.0.1, port: 20201}
+     - {name: second, type: http, server: 127.0.0.1, port: 20202}
+     - {name: third, type: http, server: 127.0.0.1, port: 20203}
+    """,DateTime.UtcNow)}};
+   var clock=DateTime.UtcNow;
+   var restoreApi=new FixtureApi();
+   using(var template=FixtureEngine(p,log,restoreApi)){
+    p.Last=template.Lines[0].Signature;
+    p.Selections["MAIN"]=p.Last;
+    p.ManualPrimary=template.Lines[1].Signature;
+    p.Backup=template.Lines[2].Signature;
+   }
+   foreach(string mode in new[]{"stable","manual"}){
+    var saved=p.Copy();
+    saved.Strategy=new(){Mode=mode,StopOnExhaustion=true};
+    if(mode=="manual")saved.ManualPrimary="";
+    var fixedApi=new FixtureApi();
+    using var restored=FixtureEngine(saved,log,fixedApi,()=>clock);
+    var route=restored.Routes[0];
+    var fixedLine=restored.Lines[mode=="manual"?0:1];
+    foreach(var l in restored.Lines)fixedApi.Delay[l.Id]=l==fixedLine?0:20;
+    await restored.Warm();
+    Check(route.Active==fixedLine&&fixedApi.Selected["MAIN"]==fixedLine.Id&&fixedApi.Switches==1,"saved fixed node was replaced at startup");
+    Check(fixedApi.Probes.Count==1,"fixed startup started a background sweep");
+    restored.ResetNetwork();
+    restored.Tick();
+    for(int retry=0;retry<100&&restored.Pending>0;retry++)await Task.Delay(10);
+    int requested=fixedApi.Probes.Values.Sum();
+    restored.Tick();
+    Check(restored.Pending==0&&requested==4&&fixedApi.Probes.Values.Sum()==requested,
+     "recovery grace repeated active probes or started background probes");
+    clock=clock.AddSeconds(15);
+    await restored.Probe(route.PreferredBackup);
+    for(int i=0;i<5;i++){await restored.Probe(fixedLine);await restored.Decide(route);}
+    Check(fixedLine.Q.ConfirmedFailures>=3&&route.Active==fixedLine&&!route.Paused&&fixedApi.Switches==1,
+     "fixed route switched or paused after confirmed failures");
+    if(mode=="stable"){
+     restored.ResumeAuto();
+     await restored.Decide(route);
+     Check(route.Active==route.Pool[2]&&fixedApi.Switches==2,"released pin did not permit verified failover");
+    }
+   }
+   var invalid=p.Copy();invalid.ManualPrimary="missing-signature";
+   var invalidApi=new FixtureApi();
+   using(var missing=FixtureEngine(invalid,log,invalidApi)){
+    await Reject(missing.Warm(),"已固定线路缺失");
+    Check(invalidApi.Switches==0&&invalidApi.Probes.Count==0,"missing pin silently selected another node");
+   }
+   var api=new FixtureApi();
+   using(var e=FixtureEngine(new Pref{Global=true,Sources=p.Sources},log,api,()=>clock)){
+    var route=e.Routes[0];var a=e.Lines[0];var b=e.Lines[1];
+    foreach(var l in e.Lines)api.Delay[l.Id]=20;
+    await e.Manual(a,false);e.ResumeAuto();
+    await e.Manual(b,true);
+    api.Delay[a.Id]=0;
+    e.Alternate="https://FIRST.invalid./another-path";
+    for(int i=0;i<4;i++){await e.Probe(a);await e.Decide(route);}
+    Check(route.Active==a&&a.Q.ConfirmedFailures==0&&api.Probes[a.Id]==5,"same host counted as two failure targets");
+    e.Alternate="http://second.invalid/delay";
+    foreach(var controllerStatus in new[]{HttpStatusCode.Unauthorized,HttpStatusCode.NotFound,HttpStatusCode.ServiceUnavailable,HttpStatusCode.OK}){
+     api.DelayReply=(id,uri)=>uri.Query.Contains("second.invalid")
+      ?new(controllerStatus){Content=JsonContent.Create(new{delay="bad",message="controller unavailable"})}:null;
+     int history=a.Q.History.Length;
+     await e.Probe(a);await e.Decide(route);
+     int probes=api.Probes[a.Id];
+     await e.Probe(a);
+     Check(a.Q.History.Length==history&&a.Q.ConfirmedFailures==0&&route.Active==a&&api.Probes[a.Id]==probes,
+      "controller error counted as a line sample or retried without backoff");
+     clock=clock.AddSeconds(15);
+    }
+    api.DelayReply=(id,uri)=>id==b.Id?new(HttpStatusCode.Unauthorized):
+     uri.Query.Contains("second.invalid")?new(HttpStatusCode.GatewayTimeout){Content=JsonContent.Create(new{message="Timeout"})}:null;
+    for(int i=0;i<3;i++)await e.Probe(a);
+    Check(a.Q.ConfirmedFailures==3,"Mihomo timeout did not count as a confirmed target failure");
+    await e.Decide(route);
+    Check(route.Active==a&&api.Switches==1&&a.Q.ConfirmedFailures==0,"controller error during backup verification changed route");
+    clock=clock.AddSeconds(5);
+    api.DelayReply=null;
+    for(int i=0;i<3;i++)await e.Probe(a);
+    await e.Probe(b);await e.Decide(route);
+    Check(route.Active==a&&api.Switches==1,"route switched inside recovery grace");
+    clock=clock.AddSeconds(10);
+    await e.Decide(route);
+    Check(route.Active==b&&api.Switches==2,"confirmed fault did not promote the freshly verified backup");
+    api.Delay[a.Id]=20;
+    api.LoseReadback=true;
+    await Reject(e.Manual(a,false),"内核未能完成线路切换");
+    Check(route.Active==b&&api.Selected["MAIN"]==a.Id,"failed readback committed an unconfirmed selector");
+    clock=clock.AddSeconds(5);
+    await e.Decide(route);
+    Check(route.Active==b&&api.Selected["MAIN"]==b.Id,"recovery did not restore the last confirmed selector");
+   }
+   var budget=new Engine.ProbeBudget(1);
+   for(int i=0;i<8;i++)budget.Observe(true,3);
+   Check(budget.Limit(3)==3,"healthy background samples did not restore capacity");
+   for(int i=0;i<4;i++)budget.Observe(false,3);
+   Check(budget.Limit(3)==1,"background failures did not throttle capacity");
+   log("fixed startup, recovery grace, controller isolation, verified failover and adaptive budget PASS");
+  }
  sealed class DiagnosticApi:HttpMessageHandler{
   protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token){
    var host=request.RequestUri.Host;
@@ -309,7 +434,35 @@ class Smoke {
   stop.Cancel();await cancelled.WaitAsync(TimeSpan.FromSeconds(2));
   Check(reports.IsEmpty,"cancelled site batch leaked results");
  }
- static async Task HealthFixture(){
+  static void MainExitFixture(){
+   var at=new DateTime(2026,1,1,0,0,0,DateTimeKind.Utc);
+   MainExitSample Sample(string ip,int seconds=0)=>new(at.AddSeconds(seconds),Shell.MainExitAddress(ip));
+   var v4=Sample("192.0.2.1");
+   var v6=Sample("2001:db8::1");
+   var missing=Sample("",30);
+   MainExitKind Classify(MainExitSample prior,MainExitSample sample,bool routeChanged=false,bool reset=false,int period=30)
+    =>Shell.ClassifyMainExit(prior,sample,routeChanged,reset,period);
+   Check(Classify(null,v4)==MainExitKind.Baseline,"first main exit sample");
+   Check(Classify(v4,Sample("192.0.2.1",30))==MainExitKind.Same,"same IPv4 observation");
+   Check(Classify(v6,Sample("2001:0DB8:0:0:0:0:0:0001",30))==MainExitKind.Same,"equivalent IPv6 spelling");
+   Check(Classify(v4,Sample("::ffff:192.0.2.1",30))==MainExitKind.Same,"IPv4-mapped equivalent");
+   Check(Classify(v4,Sample("192.0.2.2",30))==MainExitKind.AddressChanged,"same-node IPv4 change");
+   Check(Classify(v6,Sample("2001:db8::2",30))==MainExitKind.AddressChanged,"same-node IPv6 change");
+   Check(Classify(v4,Sample("2001:db8::1",30))==MainExitKind.FamilyChanged&&
+    Classify(v6,Sample("192.0.2.1",30))==MainExitKind.FamilyChanged,"address family switch");
+   Check(Classify(v4,Sample("192.0.2.1",30),routeChanged:true)==MainExitKind.RouteBaseline&&
+    Classify(null,v6,routeChanged:true,reset:true)==MainExitKind.RouteBaseline,"route change or core rebuild creates a baseline");
+   Check(Classify(v4,missing,routeChanged:true)==MainExitKind.Failed&&
+    Classify(v4,Sample("invalid",30))==MainExitKind.Failed,"missing or invalid exit address");
+   Check(Classify(missing,Sample("192.0.2.2",31))==MainExitKind.Gap&&
+    Classify(null,v4,reset:true)==MainExitKind.Gap,"failure or reset breaks continuity");
+   Check(Classify(v4,Sample("192.0.2.2",50))==MainExitKind.AddressChanged&&
+    Classify(v4,Sample("192.0.2.2",51))==MainExitKind.Gap&&
+    Classify(v4,Sample("192.0.2.2",-1))==MainExitKind.Gap,"automatic interval and clock discontinuity");
+   Check(Classify(v4,Sample("192.0.2.2",90),period:0)==MainExitKind.AddressChanged&&
+    Classify(v4,Sample("192.0.2.2",91),period:0)==MainExitKind.Gap,"manual comparison window");
+  }
+  static async Task HealthFixture(){
   using var client=new HttpClient(new DiagnosticApi());
   var exit=await Health.Read(client,"www.cloudflare.com",default);
     Check(exit.Ip=="198.51.100.2"&&exit.Region=="JP","main exit trace");
@@ -345,6 +498,8 @@ class Smoke {
  static async Task Reply(TcpListener t,CancellationToken stop){
   try{while(!stop.IsCancellationRequested){
    using var conn=await t.AcceptTcpClientAsync(stop);
+   // A cancelled probe may close this socket. Keep serving the next request.
+   try{
    var stream=conn.GetStream();var buf=new byte[8192];int n=await stream.ReadAsync(buf,stop);
    if(n==0)continue;
    var request=Encoding.ASCII.GetString(buf,0,n);
@@ -376,7 +531,8 @@ class Smoke {
     await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {ip.Length}\r\nConnection: close\r\n\r\n"+ip),stop);continue;
    }
    await Task.Delay(35,stop);await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"),stop);
-  }}catch(Exception e)when(e is OperationCanceledException or SocketException or IOException){}
+   }catch(IOException)when(!stop.IsCancellationRequested){}
+  }}catch(Exception e)when(e is OperationCanceledException or SocketException){}
  }
   static async Task LocalPortFixture(Pref fixture,Action<string> log){
    int port=Engine.FreePort();
@@ -461,11 +617,19 @@ class Smoke {
    Check(returned.RemoteEndPoint.Port==port&&returned.Buffer.SequenceEqual(datagram),"SOCKS5 UDP reply did not use the fixed port");
    log("fixed loopback port conflicts, cancelled handoff, HTTP/SOCKS5 and UDP forwarding PASS");
   }
-  public static async Task Run(string mode){
-  Store.Root=Path.Combine(AppContext.BaseDirectory,"checks");
-  Directory.CreateDirectory(Store.Root);
-  using var file=new StreamWriter(Store.FileOf("result.txt")){AutoFlush=true};
-  try{
+   public static async Task Run(string mode){
+   bool stabilityOnly=Environment.GetEnvironmentVariable("LEEMON_STABILITY_FIXTURE")=="1";
+   Store.Root=Path.Combine(AppContext.BaseDirectory,"checks");
+   Directory.CreateDirectory(Store.Root);
+    using var file=new StreamWriter(Store.FileOf(stabilityOnly?"stability-result.txt":"result.txt")){AutoFlush=true};
+    try{
+     MainExitFixture();file.WriteLine("offline main exit classification PASS");
+     if(stabilityOnly){
+     QualityFixture();PolicyFixture();
+     await ManualFixture(file.WriteLine);await StabilityFixture(file.WriteLine);
+     file.WriteLine("PASS");
+     return;
+    }
    var oldDir=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"HiProx-test-"+Guid.NewGuid().ToString("N"))).FullName;
    try{
     var legacy=new Pref{Region="JP",Favorites={"demo"},Rules={new("DOMAIN","example.com","MAIN")}};
@@ -489,6 +653,18 @@ class Smoke {
    Check(sampleQuality.DisplayMs==83&&sampleQuality.LastMs==700,"median");
    sampleQuality.Add(0,now);sampleQuality.Add(60,now);
    Check(sampleQuality.DisplayMs==60,"failed probe breaks median");
+   Check(!Engine.SampleReady(32768,5999)&&Engine.SampleReady(32768,6000)&&
+    !Engine.SampleReady(8192,11999)&&Engine.SampleReady(8192,12000)&&!Engine.SampleReady(100,18000),"adaptive download");
+   var partialRead=new BenchReading();
+   var stall=Reject(Engine.ReadDownload(new SlowBody(8000),CancellationToken.None),"停顿");
+   var partialSpeed=await Engine.ReadDownload(new SlowBody(1010),CancellationToken.None,partialRead);
+   await stall;
+   Check(partialSpeed>0&&partialRead.Bytes>=32768&&partialRead.Bytes<Engine.SpeedBytes&&partialRead.BodyMs>=6000,"slow download");
+   file.WriteLine("adaptive download and stalled transfer PASS");
+   var hy=new Pref{Sources={new("fixture","","proxies: [{name: QUIC, type: hysteria2, server: hy.example, port: 443, password: demo}, {name: other, type: hysteria2, server: hy.example, port: 444, password: demo, handshake-timeout: 7}]",DateTime.UtcNow)}};
+   using(var quic=new Engine(hy,file.WriteLine)){
+    Check(quic.Lines.Select(l=>Convert.ToInt32(l.Def["handshake-timeout"])).SequenceEqual(new[]{10,7}),"QUIC shared handshake");
+   }
    await Reject(Engine.ReadDownload(new MemoryStream(new byte[100]),CancellationToken.None),"提前结束");
    const string example="https://example.invalid/sub/%2Fabc?token=dummy%2Bkey%3D&name=one+two#test";
    var share=new Pref{Sources={new Source("Test",example,"",DateTime.UtcNow),new Source("Local","","",DateTime.UtcNow)}};
@@ -511,7 +687,8 @@ class Smoke {
    await SiteChecks.Run();await CheckSiteBatch();file.WriteLine("website status, selection, concurrency and cancellation PASS");
    QualityFixture();
    PolicyFixture();
-   await ManualFixture(file.WriteLine);
+    await ManualFixture(file.WriteLine);
+    await StabilityFixture(file.WriteLine);
    using var primary=new TcpListener(IPAddress.Loopback,0);primary.Start();
    using var backup=new TcpListener(IPAddress.Loopback,0);backup.Start();
    using var cancel=new CancellationTokenSource();
@@ -548,6 +725,10 @@ class Smoke {
     }
     file.WriteLine($"fixture first={other.Bench.First} ms unified={other.Q.DisplayMs} ms TCP={other.Bench.Tcp} ms");
     Check(other.Bench.First>=165&&other.Q.DisplayMs>0&&other.Q.DisplayMs<other.Bench.First&&other.Bench.Tcp>0&&other.Bench.Speed>0,"timing and body measurement");
+    Check(other.Bench.Bytes==Engine.SpeedBytes,"download bytes");
+    var cancelledDownload=all.Benchmark(other,"download");all.CancelBenchmark();await cancelledDownload;
+    Check(other.Bench.DownloadState=="已取消"&&other.Bench.Speed==null&&!all.ReduceProbes,"clear stale download");
+    all.ObserveTraffic(1024*1024);Check(all.ReduceProbes,"busy link");
     var job=all.Benchmark(other,"standard");all.CancelBenchmark();await job;
     Check(!all.SpeedBusy&&other.Bench.Error.Contains("取消")&&other.Q.History.Length==otherCount&&all.Routes[0].Active==before,"cancel and keep active");
     Check((await all.Api.GetFromJsonAsync<JsonElement>("proxies/BENCH")).GetProperty("now").GetString()=="REJECT","reset benchmark");
@@ -559,7 +740,7 @@ class Smoke {
     file.WriteLine("scoped probe, active line unchanged PASS");
     file.WriteLine("global forwarding PASS");
     var group=all.Routes[0];
-    for(int i=0;i<3;i++)before.Q.Add(0,DateTime.UtcNow);
+    for(int i=0;i<3;i++)before.Q.Add(0,DateTime.UtcNow,true);
     await all.Decide(group);
     Check(group.Paused,"group failed to pause");
     try{using var blocked=await via.GetAsync(all.TestUrl);Check(!blocked.IsSuccessStatusCode,"pause forwarded traffic");}
@@ -571,7 +752,7 @@ class Smoke {
     Check((await via.GetAsync(all.TestUrl)).StatusCode==HttpStatusCode.NoContent,"forward after pause");
     file.WriteLine("real core REJECT pause, five successful probes and resume PASS");
    }
-   using var e=new Engine(p,file.WriteLine){CheckUrl="http://192.0.2.1/check-ip",TestUrl="http://192.0.2.1/generate_204",Alternate="http://192.0.2.1/generate_204"};
+   using var e=new Engine(p,file.WriteLine){CheckUrl="http://192.0.2.1/check-ip",TestUrl="http://192.0.2.1/generate_204",Alternate="http://192.0.2.2/generate_204"};
    file.WriteLine("start core");
    await e.Start().WaitAsync(TimeSpan.FromSeconds(14));
    using(var db=new MaxMind.Db.Reader(Store.FileOf("Country.mmdb"))){
@@ -623,7 +804,8 @@ class Smoke {
    standby.Entry=old.Entry;e.MarkDuplicates();Check(standby.Duplicate=="入口重复","entry dedup");
    standby.Entry=null;e.MarkDuplicates();Check(!standby.Excluded,"unknown entry filtered");
    file.WriteLine("exit route and duplicate checks PASS");
-   await e.Manual(old,false);await e.Manual(standby,true);
+    await e.Manual(old,false);await e.Manual(standby,true);
+    e.ResumeAuto();
    (old.Id=="L1"?primary:backup).Stop();
    for(int i=1;i<=3;i++){
     await e.Probe(old);await e.Decide(r);
@@ -634,6 +816,12 @@ class Smoke {
    using var res=await client.GetAsync(e.TestUrl);
    if(res.StatusCode!=HttpStatusCode.NoContent)throw new Exception("forward failed");
    if(r.Pinned!=null||r.PreferredBackup!=old||r.Active!=standby)throw new Exception("priority not cleared");
+   var summary=await e.Traffic(false);
+   Check(summary.TryGetProperty("count",out _)&&!summary.TryGetProperty("connections",out _),"compact snapshot");
+   using(var mismatch=await e.Api.GetAsync("proxies/"+standby.Id+"/delay?timeout=4000&expected=204&strict=1&url="+Uri.EscapeDataString(e.CheckUrl))){
+    Check(mismatch.StatusCode==HttpStatusCode.ServiceUnavailable,"unexpected HTTP 200 counted as successful 204");
+   }
+   file.WriteLine("compact snapshot and strict HTTP check PASS");
    cancel.Cancel();await e.Traffic();
    file.WriteLine("PASS");
   }catch(Exception ex){file.WriteLine(ex.GetType()+" "+(ex.GetType()==typeof(Exception)||ex is InvalidDataException?ex.Message:"")+" "+ex.StackTrace);Environment.ExitCode=1;}

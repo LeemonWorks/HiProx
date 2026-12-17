@@ -126,7 +126,7 @@ partial class Shell {
  }
 
  static string VaultStage(string path,byte[] bytes){
-  var temporary=Path.Combine(Path.GetDirectoryName(path),".proxyhelm-vault-"+Guid.NewGuid().ToString("N")+".tmp");
+  var temporary=Path.Combine(Path.GetDirectoryName(path),".hiprox-vault-"+Guid.NewGuid().ToString("N")+".tmp");
   try{
    using var file=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None);
    file.Write(bytes);file.Flush(true);
@@ -557,11 +557,11 @@ partial class Shell {
     bool local=op=="vaultExport";
     string path=null;
     if(local){
-     var dialog=new SaveFileDialog{FileName="HiProx-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".proxyhelm",
-      DefaultExt=".proxyhelm",Filter="HiProx 加密备份|*.proxyhelm",AddExtension=true,OverwritePrompt=true};
+     var dialog=new SaveFileDialog{FileName="HiProx-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".hiprox",
+      DefaultExt=".hiprox",Filter="HiProx 加密备份|*.hiprox",AddExtension=true,OverwritePrompt=true};
      if(dialog.ShowDialog(this)!=true)throw new OperationCanceledException();
      path=dialog.FileName;
-     if(!Path.GetExtension(path).Equals(".proxyhelm",StringComparison.OrdinalIgnoreCase))throw new VaultProblem("备份文件须使用 .proxyhelm 扩展名");
+     if(!Path.GetExtension(path).Equals(".hiprox",StringComparison.OrdinalIgnoreCase))throw new VaultProblem("备份文件须使用 .hiprox 扩展名");
     }else if(!VaultSettings().WebDav)throw new VaultProblem("请先在保险库设置中启用 WebDAV");
     token.ThrowIfCancellationRequested();
     var config=pref.Copy();
@@ -585,7 +585,7 @@ partial class Shell {
     string password=legacy?null:VaultPassword(m,false);
     byte[] encrypted;
     if(local){
-     var dialog=new OpenFileDialog{Filter="HiProx 加密备份|*.proxyhelm;*.leemon|所有文件|*.*",CheckFileExists=true};
+     var dialog=new OpenFileDialog{Filter="HiProx 加密备份|*.hiprox;*.proxyhelm;*.leemon|所有文件|*.*",CheckFileExists=true};
      if(dialog.ShowDialog(this)!=true)throw new OperationCanceledException();
      encrypted=VaultReadLocal(dialog.FileName);
     }else encrypted=await VaultDav(m,null,token);

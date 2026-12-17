@@ -59,7 +59,7 @@ function siteSettings(){
  <label for="sitePeriod">刷新间隔</label><select id="sitePeriod">${[0,15,30,60,120,300].map(n=>`<option value="${n}" ${w.interval===n?'selected':''}>${n?n<60?n+' 秒':n/60+' 分钟':'仅手动'}</option>`).join('')}</select>
  <div class="between"><h3>首页显示的网站 · 拖动排序</h3><div class="row">${btn('全选','selectSites(true)','link')}${btn('清空','selectSites(false)','link')}</div></div>
  <div class="choices sitelist">${w.sites.map((s,i)=>`<label draggable="true" id="order${i}" ondragstart="dragging=this.id" ondragover="event.preventDefault()" ondrop="event.preventDefault();if(dragging)this.before($(dragging))"><input type="checkbox" id="website${i}" ${s.selected?'checked':''}>${siteIcon(s)}${esc(s.name)}</label>`).join('')}</div>
- <label>添加域名（用空格分隔，取消勾选即移除自定义项）<input id="newSites" placeholder="example.org"></label><label>超时秒数<input type="number" id="webTime" min="2" max="30" value="${d.ui?.WebTimeout||6}"></label><p>只向选中网站的首页发送不带账号凭据的 HTTPS 请求，读到响应头即停止。会消耗少量流量。Claude 出口监测和手动深度诊断单独运行。</p>
+ <label>添加域名（用空格分隔，取消勾选即移除自定义项）<input id="newSites" placeholder="example.org"></label><label>超时秒数<input type="number" id="webTime" min="2" max="30" value="${d.ui?.WebTimeout||6}"></label><p>只向选中网站的首页发送不带账号凭据的 HTTPS 请求，读到响应头即停止。会消耗少量流量。服务出口监测和手动深度诊断单独运行。</p>
  ${btn('保存设置','saveSites()','solid block')}`)
 }
 function selectSites(value){d.websites.sites.forEach((s,i)=>$('website'+i).checked=value)}

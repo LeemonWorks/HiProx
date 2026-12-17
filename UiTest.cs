@@ -1,5 +1,6 @@
 using Microsoft.Web.WebView2.Core;
 partial class Shell {
+ sealed class PickerOwner(IntPtr handle):System.Windows.Forms.IWin32Window { public IntPtr Handle=>handle; }
  async void VisualTest(){
   using var result=new StreamWriter(Store.FileOf("ui.txt")){AutoFlush=true};
   try{
@@ -31,6 +32,150 @@ partial class Shell {
     if(!int.TryParse(body,out var count)||count<10)throw new Exception("blank "+name);
     using var output=File.Create(Store.FileOf(name+".png"));await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
     result.WriteLine(name+" "+count);
+   }
+   if(Environment.GetCommandLineArgs().Contains("--cards")){
+    timer.Stop();
+    Width=1140;Height=840;
+    foreach(var pg in new[]{"home","subs","rules","connections","diagnostics","stats","settings","vault","events","tools"}){
+     await Script("go('"+pg+"')");
+     if(pg=="settings")await Script("searchPrefs('并发');if(prefTab!==2)throw Error('settings filter');searchPrefs('zzzz');if(prefEmpty.hidden)throw Error('settings empty');searchPrefs('');setPrefTab(0)");
+     await Screen("z"+pg.Substring(0,Math.Min(pg.Length,7)));
+     await Script("if(document.body.scrollWidth>innerWidth+1||document.body.getBoundingClientRect().bottom>document.querySelector('.dock').getBoundingClientRect().top+1)throw Error('dock or horizontal overflow')");
+    }
+    await Script("""
+    d.dead=false;d.settings.Compact=false;d.ui.Theme='light'
+    d.sources=[{name:'示例订阅'},{name:'备用网络 · 长名称测试订阅'},{name:'工作网络'}]
+    d.areas=['新加坡','日本','美国']
+    lines=d.lines=[210,42,108,0,340,116,64,90,0].map((ms,i)=>({
+     id:'L'+i,name:['新加坡01-流媒体','东京 02 · 日常','洛杉矶 03','新加坡 04 · 一条很长的节点名称测试','大阪 05','西雅图 06','新加坡 07','东京 08','纽约 09'][i],
+     sourceIndex:i%3,source:d.sources[i%3].name,region:d.areas[i%3],type:['anytls','vless','trojan'][i%3],ms,ready:!!ms,
+     history:ms?[ms+28,ms+95,ms,ms+16,ms+49,ms+8,ms-2,ms]:[],score:ms?82+i:null,fail:i===8?3:0,age:0,favorite:i===1,speed:i===2?6.25:null
+    }))
+    index=Object.fromEntries(lines.map(x=>[x.id,x]));d.active='L0';d.preferred='L1';d.secondary='L2';d.backups=['L1','L2']
+    d.on=d.system=true;d.seconds=330;d.down='1.2 MB/s';d.up='32 KB/s'
+    rates=[[2,1],[3,1],[6,2],[4,1],[2,1],[4,2],[7,1],[9,3],[6,2],[4,1]]
+    go('home')
+    """);
+    await Screen("active");
+    await Script("if(!document.querySelector('.rateTrend')||!document.body.innerText.includes(appVersion))throw Error('home metrics')");
+    await Script("go('lines')");
+    async Task Columns(int expected){
+     var value=await web.ExecuteScriptAsync("(()=>{const items=[...document.querySelectorAll('.node-card')];return [innerWidth,items.filter(x=>Math.abs(x.getBoundingClientRect().top-items[0].getBoundingClientRect().top)<2).length,items[0].clientWidth,items.some(el=>el.scrollWidth>el.clientWidth+1||el.scrollHeight>el.clientHeight+1)]})()");
+     result.WriteLine(value);
+     if(value.EndsWith("true]"))throw new Exception("overflow");
+     await Script($"if([...document.querySelectorAll('.node-card')].filter(x=>Math.abs(x.getBoundingClientRect().top-document.querySelector('.node-card').getBoundingClientRect().top)<2).length!=={expected}) throw Error('columns')");
+    }
+    await Screen("cards");
+    await Columns(3);
+    await Script("if(document.querySelectorAll('.node-card').length!==9)throw Error('card count');document.querySelector('.star').focus();list(true);if(!document.activeElement.matches('.star'))throw Error('focus')");
+    Width=MinWidth;Height=MinHeight;
+    await Script("d.ui.Theme='dark';appearance()");
+    await Screen("dark");
+    await Columns(2);
+    await Script("if(document.documentElement.scrollWidth>innerWidth||[...document.querySelectorAll('.node-card')].some(el=>el.scrollWidth>el.clientWidth+1||el.scrollHeight>el.clientHeight+1))throw Error('overflow')");
+    if(Environment.GetCommandLineArgs().Contains("--views")){
+     int i=0,failed=0;
+     async Task Check(string action,bool modal=false){
+      var id="v"+(++i).ToString("D2");
+      var answer=await web.ExecuteScriptAsync("(()=>{try{if(activeDialog)hide();"+action+";return 'ok'}catch(e){return String(e)}})()");
+      await Task.Delay(220);
+      var state=await web.ExecuteScriptAsync("""
+       (()=>{
+        const box=document.querySelector('#modal aside'),el=box||$('app'),r=el.getBoundingClientRect()
+        const error=(!r.width||!r.height||!el.innerText.trim()||el.scrollWidth>el.clientWidth+2||document.documentElement.scrollWidth>innerWidth+2||box&&(r.bottom>innerHeight+2||r.top< -2))?'overflow/blank':''
+        return [!!box,error,document.querySelector('#dialogTitle')?.innerText||page]
+       })()
+       """);
+      bool ok=answer=="\"ok\""&&state.StartsWith(modal?"[true,\"\",":"[false,\"\",");
+      result.WriteLine($"{id} {(ok?"OK":"ERROR")} {answer} {state} {action.Split('(')[0]}");
+      if(!ok)failed++;
+      using var file=File.Create(Store.FileOf(id+".png"));
+      await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
+     }
+     Width=1140;Height=840;await Task.Delay(300);
+     await Script("""
+      d.ui.Theme='light';appearance();d.runtime.core='HiProx-Core-1.2.0+Mihomo-1.19.33';d.port=7890;d.count=45;d.busy=false
+      d.sources[0].remote=true;d.log=['14:05    内核已启动']
+      d.monitor={fresh:true,available:true,epoch:1,asOf:new Date().toISOString(),rows:[{id:'test',host:'example.org',process:'Browser',network:'tcp',line:'东京 02',start:new Date().toISOString(),chain:'MAIN',up:1024,down:2048}]}
+      d.websites.sites=[{name:'GitHub',host:'github.com',enabled:true}]
+      window.chrome.webview.postMessage=msg=>{window.lastOp=msg}
+      receive({...d})
+      $('foot-port').click()
+      if(window.lastOp?.op!=='copyRuntimePort'||window.lastOp.port!==7890)throw Error('port request')
+      """);
+     foreach(var pg in new[]{"home","lines","subs","rules","connections","diagnostics","stats","vault","events","tools","settings"})await Check("go('"+pg+"')");
+     int panes=int.Parse(await web.ExecuteScriptAsync("document.querySelectorAll('.prefpane').length"));
+     for(int p=1;p<panes;p++)await Check($"setPrefTab({p})");
+     foreach(var action in new[]{
+      "runtimeDetails()","exitDialog()","privacyInfo()","palette()","customize()","schedules()","strategyDialog()","configureHealth()","clearHistory()","modeHelp()","d.global=false;changeMode(true)","d.global=true;changeMode(false)","d.global=false;d.tun=false;tunDialog()","d.tun=true;tunDialog()","d.tun=false;detailedIce()","udpHelp()",
+      "displayNotice({names:['notice.CHANGELOG.md'],key:'notice.CHANGELOG.md',text:'HiProx 4.5.0'})","legacyPrompt()","uninstallPrompt()","uninstallPrompt();$('purgeData').checked=true;removeInstalled()","showSupport()","showAppUpdate({version:'4.5.0',current:'4.4.1',path:'HiProx-Setup.exe',hash:'a'.repeat(64),token:'test'})",
+      "go('subs');addSource()","addSource('','L1')","editRemark(0)","showShare(0)","exportId='L0';intakeResult({request:intakeSeq,data:{text:'proxies: []',qr:''}})",
+      "go('lines');details('L0')","logs()","routing()","filters()","showLineReport('L0')","showLineReport('L0');reportResult({id:'L0',generation:d.generation,entries:[],observations:0,n:0,sites:0})",
+      "go('diagnostics');siteDetail('github.com')","siteSettings()",
+      "go('connections');document.querySelector('[data-monitor=close]').click()","document.querySelector('[data-monitor=rule]').click()",
+      "go('rules');openRuleTemplate(0)","editRule(-1)","editingRules=[{Type:'DOMAIN',Value:'example.org',Action:'MAIN',Enabled:true}];editRule(0)",
+      "ruleRequest={task:'save',generation:d.generation};ruleReply({id:ruleId,kind:'rulePreview',rows:editingRules,warnings:[]})",
+      "ruleDirty=true;go('home')","ruleDirty=false;go('settings');dirty=true;go('home')","dirty=false;exitPanel()","receive({kind:'removeConfirmation',name:'示例订阅',impact:'将移除相关线路',id:1})"
+     })await Check(action,true);
+     foreach(var op in new[]{"vaultExport","vaultImport","vaultUpload","vaultDownload"})await Check($"go('vault');vaultOpen('{op}')");
+     await Check("go('settings');toast('已保存')");
+     await Check("receive({...d,dead:true,monitor:{available:false,rows:[]}});go('connections')");
+     await Task.Delay(2800);
+     await Check("receive({...d,dead:false});go('settings');$('foot').scrollIntoView({block:'end'});if(!$('foot').innerText.includes('HiProx Core 1.2.0')||!$('foot').innerText.includes('127.0.0.1:7890'))throw Error('footer')");
+     await Check("document.querySelector('.foot-count').click();if(page!=='connections')throw Error('navigation')");
+     await Check("$('foot-core').click()",true);
+     await Script("if(activeDialog)hide()");
+     void SaveVisual(System.Windows.Window w,string name){
+      w.UpdateLayout();
+      var image=new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(w.ActualWidth),(int)Math.Ceiling(w.ActualHeight),96,96,System.Windows.Media.PixelFormats.Pbgra32);
+      image.Render(w);var enc=new System.Windows.Media.Imaging.PngBitmapEncoder();enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+      using var file=File.Create(Store.FileOf(name+".png"));enc.Save(file);result.WriteLine("OK "+name);
+     }
+     pref.Ui.Mini=true;pref.Ui.HideFull=false;
+     UpdateMini(true,"已连接");mini.Refresh(pref.Ui,true,"已连接",new Line{Name="东京 02 · 日常"},"1.2 MB/s","32 KB/s");await Task.Delay(350);SaveVisual(mini,"mini");mini.Hide();
+     UpdateMini(false,"未接管");await Task.Delay(300);SaveVisual(mini,"idle");mini.Hide();
+     var menu=tray.ContextMenuStrip;
+     menu.Show(new System.Drawing.Point(50,50));await Task.Delay(300);
+     using(var snap=new System.Drawing.Bitmap(menu.Width,menu.Height)){menu.DrawToBitmap(snap,menu.ClientRectangle);snap.Save(Store.FileOf("tray.png"),System.Drawing.Imaging.ImageFormat.Png);}
+     menu.Close();result.WriteLine("OK tray");
+     var closer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(500)};
+     closer.Tick+=(_,_)=>{closer.Stop();foreach(var w in System.Windows.Application.Current.Windows.Cast<System.Windows.Window>().ToArray())if(w!=this&&w!=mini&&w.IsVisible){SaveVisual(w,"notice");w.Close();}};
+     closer.Start();AppNotice.Show("启动失败","请检查用户数据目录是否可写，关闭其他实例后重试。",this);
+     if(Environment.OSVersion.Platform==PlatformID.Win32NT&&Environment.GetCommandLineArgs().Contains("--pickers")){
+      [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetLastActivePopup(IntPtr owner);
+      [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr handle,out System.Drawing.Rectangle bounds);
+      [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool PostMessageW(IntPtr handle,uint msg,IntPtr w,IntPtr l);
+      var owner=new System.Windows.Interop.WindowInteropHelper(this).Handle;
+      void InspectPicker(string name,Action show){
+       var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(1500)};
+       bool seen=false;
+       timer.Tick+=(_,_)=>{
+        var h=GetLastActivePopup(owner);
+        if(h==owner||h==IntPtr.Zero||!GetWindowRect(h,out var rect))return;
+        try{
+         using var snap=new System.Drawing.Bitmap(rect.Width-rect.X,rect.Height-rect.Y);
+         using(var g=System.Drawing.Graphics.FromImage(snap))g.CopyFromScreen(rect.X,rect.Y,0,0,snap.Size);
+         snap.Save(Store.FileOf(name+".png"),System.Drawing.Imaging.ImageFormat.Png);
+         seen=true;
+        }finally{PostMessageW(h,0x10,IntPtr.Zero,IntPtr.Zero);}
+       };
+       timer.Start();try{show();}finally{timer.Stop();}
+       result.WriteLine((seen?"OK ":"ERROR ")+name);
+       if(!seen)failed++;
+      }
+      InspectPicker("baksave",()=>new Microsoft.Win32.SaveFileDialog{FileName="HiProx.hiprox",Filter="HiProx 加密备份|*.hiprox"}.ShowDialog(this));
+      InspectPicker("bakopen",()=>new Microsoft.Win32.OpenFileDialog{Filter="HiProx 加密备份|*.hiprox;*.proxyhelm;*.leemon|所有文件|*.*"}.ShowDialog(this));
+      InspectPicker("nodefile",()=>new Microsoft.Win32.OpenFileDialog{Filter="节点配置|*.yaml;*.yml;*.json;*.txt;*.conf"}.ShowDialog(this));
+      InspectPicker("logsave",()=>new Microsoft.Win32.SaveFileDialog{FileName="HiProx-report.txt",Filter="文本|*.txt"}.ShowDialog(this));
+      #if !NET6_0
+      InspectPicker("dataopen",()=>new Microsoft.Win32.OpenFolderDialog{Title="选择旧版 HiProx 的 data 文件夹"}.ShowDialog(this));
+      #endif
+      using var folder=new System.Windows.Forms.FolderBrowserDialog{Description="选择安装文件夹"};
+      InspectPicker("dir",()=>folder.ShowDialog(new PickerOwner(owner)));
+     }
+     if(failed>0)throw new Exception("Views failed "+failed);
+    }
+    result.WriteLine("PASS");return;
    }
    await Screen("first");
    var elapsed=System.Diagnostics.Stopwatch.StartNew();busy=true;await Apply(new Pref{Sources=Store.Local(),Interval=10});busy=false;Render();

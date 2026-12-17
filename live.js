@@ -26,7 +26,7 @@ function toast(t,tone){
    tone='error'
   }else if(/^(?:请等待|上一项操作仍在进行|连接快照暂不可操作|该连接已结束|快捷键请输入|两次输入的备份密码不一致|暂未找到可用线路|内核无响应|TUN 网卡已失效|无法确认 TUN 网卡状态|自动快照已保存，部分旧快照未能清理|.+ 更新失败，保留缓存 · )/.test(t)){
    tone='warning'
-  }else if(/^(?:已保存|已关闭单条连接|已清空出口历史|已启用主线路出口检测|已导出当前 Windows 账户专用的加密配置|偏好设置已保存|线路策略已保存|策略已保存|订阅链接已复制|首选备用已保存|主线路已验证|规则已保存|自定义规则已应用|系统代理已开启|已恢复原系统代理|内核已就绪|TUN 已关闭)/.test(t)){
+  }else if(/^(?:已保存|已关闭单条连接|已清空出口历史|已启用主线路出口检测|已导出当前 Windows 账户专用的加密配置|偏好设置已保存|线路策略已保存|策略已保存|订阅链接已复制|本地代理地址已复制|首选备用已保存|主线路已验证|规则已保存|自定义规则已应用|系统代理已开启|已恢复原系统代理|内核已就绪|TUN 已关闭)/.test(t)){
    tone='success'
   }
  }
@@ -39,20 +39,23 @@ function toast(t,tone){
  toastTimer=setTimeout(()=>{el.textContent=''},4400)
 }
 document.addEventListener('change',e=>{if(page==='settings'&&e.target.closest('.prefs')){dirty=true;$('savePrefs').disabled=false;$('prefNote').textContent='有未保存的更改'}})
-function go(p){
+function go(p,focusId){
+ if(p===page&&focusId){$(focusId)?.focus();return}
  if(page==='rules'&&ruleDirty){
   if(p===page)return
-  confirmPanel('规则尚未保存','<p>当前修改仅保存在草稿中。</p>','放弃修改并离开',ok=>{if(ok){ruleDirty=false;go(p)}},'继续编辑')
+  confirmPanel('规则尚未保存','<p>当前修改仅保存在草稿中。</p>','放弃修改并离开',ok=>{if(ok){ruleDirty=false;go(p,focusId)}},'继续编辑')
   return
  }
  if(p==='rules'){editingRules=(d.rules||[]).map(x=>({...x}));ruleDirty=false;ruleHost='';ruleId++}
  if(page==='settings'&&dirty){
   if(p===page)return
-  confirmPanel('设置尚未保存','<p>离开前可以返回保存，或放弃刚才的修改。</p>','放弃修改并离开',ok=>{if(ok){dirty=false;go(p)}},'返回设置')
+  confirmPanel('设置尚未保存','<p>离开前可以返回保存，或放弃刚才的修改。</p>','放弃修改并离开',ok=>{if(ok){dirty=false;go(p,focusId)}},'返回设置')
   return
  }
  if(p==='rules')resetRuleTools()
+ if((page==='connections')!==(p==='connections'))window.chrome?.webview?.postMessage({op:'monitorView',active:p==='connections'})
  hide();page=p;dirty=false;render();scrollTo(0,0)
+ if(focusId)$(focusId)?.focus()
 }
 function service(){
  const r=(area,id)=>!d.on?'未接管流量':!area?'跟随主线路':!usable(node(id))?'等待验证 · '+esc(area):short(node(id))
@@ -74,16 +77,22 @@ const deepGreenLimit=fast=>Math.min(80,fast-1)
 function standardMs(x){
  return x.ms
 }
-const downloadValue=x=>Number.isFinite(x.speed)?x.speed.toFixed(2)+' MB/s':'未测'
-function latency(x,withStatus=false){
-  const {Fast,Good,Slow}=latencyThresholds(),ms=standardMs(x)
-  const level=d.dead||x.excluded||x.testing||x.fail||!ms?0:ms<=deepGreenLimit(Fast)?5:ms<=Fast?4:ms<=Good?3:ms<=Slow?2:1
-  let tone=''
-  if(withStatus&&!d.dead&&!x.excluded){
-    if(x.testing)tone=' pending'
-    else if(x.fail)tone=x.fail>=failLimit()?' failed':' pending'
-  }
-  return `<strong class="delay rank${level}${tone}" title="统一延迟 · ${['暂无有效检测','较慢','一般','良好','快','很快'][level]}">${level?`<i aria-hidden="true">${[1,2,3,4,5].map(n=>`<em style="height:${n*3}px;opacity:${n<=level?1:.19}"></em>`).join('')}</i>`:''}${withStatus?'延迟 ':''}${esc(metric(x))}</strong>`
+const downloadValue=x=>x.speedTest==='download'?'采样中':x.downloadState||(Number.isFinite(x.speed)?x.speed<1?(x.speed*1000).toFixed(1)+' KB/s':x.speed.toFixed(2)+' MB/s':'未测')
+function latency(x,format){
+   const {Fast,Good,Slow}=latencyThresholds(),ms=standardMs(x)
+   const level=d.dead||x.excluded||x.testing||x.fail||!ms?0:ms<=deepGreenLimit(Fast)?5:ms<=Fast?4:ms<=Good?3:ms<=Slow?2:1
+   let tone=''
+   if(format&&!d.dead&&!x.excluded){
+     if(x.testing)tone=' pending'
+     else if(x.fail)tone=x.fail>=failLimit()?' failed':' pending'
+   }
+   const reading=metric(x),signal=level?`<i aria-hidden="true">${[1,2,3,4,5].map(n=>`<em style="height:${n*3}px;opacity:${n<=level?1:.19}"></em>`).join('')}</i>`:''
+   const title=`统一延迟 · ${['暂无有效检测','较慢','一般','良好','快','很快'][level]}`
+   if(format==='card'){
+     const value=level?`${esc(ms)} <small>ms</small>`:esc(reading)
+     return `<strong class="delay rank${level}${tone}" title="${title} · ${esc(reading)}">${signal}<span>${value}</span>${level&&x.age>90?'<small class="node-stale">待复测</small>':''}</strong>`
+   }
+   return `<strong class="delay rank${level}${tone}" title="${title}">${signal}${format?'延迟 ':''}${esc(reading)}</strong>`
 }
 function editRemark(i){
  const s=d.sources[i]
@@ -102,7 +111,7 @@ function metric(x){
 function home(){
  let a=node(d.active),bs=backups(),fresh=!d.sources.length
  let status=d.paused?'主线已暂停':fresh?'添加第一份订阅':d.dead?'内核未就绪':!a?'正在寻找线路':a.fail>=failLimit()?'连接异常':a.fail?'正在复查':d.on?'已连接':'未连接'
- let tip=d.paused?'正在复测，恢复前拒绝该组新连接':fresh?'支持从本机 Clash Verge 导入，也可以添加订阅地址。':d.dead?'请检查订阅或查看运行记录':!a?'后台正在检测可用节点':a.fail>=failLimit()?(d.strategy?.Mode==="manual"?"手动固定，请自行选择其他线路":"等待可用的备用线路"):a.fail?`连续 ${a.fail} 次未响应，保持当前线路`:d.on?captureLabel():'开启系统代理后，应用可通过当前线路连接'
+ let tip=d.paused?'正在复测，恢复前拒绝该组新连接':fresh?'支持从本机 Clash Verge 导入，也可以添加订阅地址。':d.dead?'请检查订阅或查看运行记录':!a?'后台正在检测可用节点':a.fail>=failLimit()?(d.pinned||d.strategy?.Mode==="manual"?"手动固定，请自行选择其他线路":"等待可用的备用线路"):a.fail?`连续 ${a.fail} 次未响应，保持当前线路`:d.on?captureLabel():'开启系统代理后，应用可通过当前线路连接'
  let hero=clayHero(a,fresh,status,tip)
  return composeHome(hero,`<section class="panel stack"><div class="between"><h2>当前线路</h2>${btn('服务分流'+ico('right'),'routing()','link')}</div>${[a,...bs.slice(0,2)].map((x,i)=>x?btn(`<span class="role">${i?'备用 '+i:'主线路'}</span>${marker(x.region)}<b>${short(x)}${sourceChip(x.sourceIndex)}</b><small>${age(x)}</small>${latency(x)}${ico('right')}`,`details('${x.id}')`,'track',`title="${esc(x.name)} · ${esc(sourceLabel(x))}"`):'<p>等待检测结果</p>').join('')}<div class="between rule"><span>${policyLabel()}</span><small>${bs.length?bs.length+' 条备用':'正在寻找备用'}</small></div></section>`+(!d.global&&(d.settings.Google||d.settings.AI)?service():''))
 }
@@ -127,22 +136,34 @@ function clearSearch(){
 }
 let area=-3
 const nodeChip=(text,kind='')=>`<small class="node-chip${kind?' '+kind:''}">${esc(text)}</small>`
+const nodeRole=x=>x.id===d.active?'主线路':d.preferred===x.id?'指定备用 1':d.secondary===x.id?'指定备用 2':d.backups?.includes(x.id)?'备用':x.info?'订阅提示':''
 function nodeTags(x){
-  const role=x.id===d.active?'主线路':d.preferred===x.id?'指定备用 1':d.secondary===x.id?'指定备用 2':d.backups?.includes(x.id)?'备用':x.info?'订阅提示':''
+  const role=nodeRole(x)
   return [
     x.region&&nodeChip(x.region,'node-region'),
     role&&nodeChip(role,role==='订阅提示'?'node-attention':'node-role'),
     x.type&&nodeChip(x.type,'node-protocol'),
-    latency(x,true),
+    latency(x,'status'),
     nodeChip('下载 '+downloadValue(x),Number.isFinite(x.speed)?'node-download':'')
   ].filter(Boolean).join(' ')
 }
-function quality(x){
+function quality(x,card=false){
   const h=(x.history||[]).slice(-20),ok=h.filter(n=>n>0)
   const jitter=ok.length<2?'—':Math.round(ok.slice(1).reduce((sum,n,i)=>sum+Math.abs(n-ok[i]),0)/(ok.length-1))+' ms'
-  const score=x.score!=null?'评分 '+x.score+' 分':'评分 采样中'
-  const success='成功率 '+(h.length?Math.round(100*ok.length/h.length)+'%':'—')
-  return `<span class="quality node-chips" title="成功率和抖动取最近 ${h.length} 次，评分取近 7 个 UTC 日">${nodeChip(score,'node-score')} ${nodeChip(success)} ${nodeChip('抖动 '+jitter)}${x.cooling?' '+nodeChip('恢复中','node-attention'):''}${x.fail?' '+nodeChip('连败 '+x.fail,'node-attention'):''}</span>`
+  const score=x.score!=null?x.score+' 分':'采样中'
+  const success=h.length?Math.round(100*ok.length/h.length)+'%':'—'
+  const title=`成功率和抖动取最近 ${h.length} 次，评分取近 7 个 UTC 日。柱形越高延迟越大，红色表示失败。`
+  const warnings=[x.cooling&&nodeChip('恢复中','node-attention'),x.fail&&nodeChip('连败 '+x.fail,'node-attention')].filter(Boolean).join(' ')
+  if(card){
+    const bars=h.length>=6?'<svg class="mini-quality" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 60 14">'+h.map((n,i)=>{
+      const height=n>0?Math.min(13,Math.max(3,Math.round(n/27))):13
+      return `<rect x="${i*56/(h.length-1)}" y="${14-height}" width="3" height="${height}" rx="1" fill="${n<=0?'#c44b47':n>250?'#c18a3d':'currentColor'}"/>`
+    }).join('')+'</svg>':''
+    const readings=[['评分',score],['成功率',success],['抖动',jitter]].map(([label,value])=>
+      `<span><small>${label}</small><strong>${esc(value)}${label==='评分'?bars:''}</strong></span>`).join('')
+    return `<span class="node-card-quality" title="${title}">${readings}${warnings?`<span class="node-card-warnings">${warnings}</span>`:''}</span>`
+  }
+  return `<span class="quality node-chips" title="${title}">${nodeChip('评分 '+score,'node-score')} ${nodeChip('成功率 '+success)} ${nodeChip('抖动 '+jitter)}${warnings?' '+warnings:''}</span>`
 }
 function visibleLines(){
  return lines.filter(x=>inSource(x)&&(area===-1?x.excluded:!x.excluded&&(area===-3||(area===-2?x.favorite:x.region===d.areas[area])))&&(x.name+x.region+x.type+x.source+sourceLabel(x)).toLowerCase().includes(search.trim().toLowerCase()))
@@ -181,10 +202,13 @@ function list(tick=false){
  let items=visibleLines()
  const sortableMs=x=>x.fail?Infinity:standardMs(x)||Infinity
  if(sort==='稳定评分')items.sort((a,b)=>Number(!!a.cooling)-Number(!!b.cooling)||(b.score??-1)-(a.score??-1));else if(sort==='默认顺序')items.sort((a,b)=>Number(a.info)-Number(b.info));else items.sort((a,b)=>sort==='延迟从低到高'?sortableMs(a)-sortableMs(b):(a.age<0?Infinity:a.age)-(b.age<0?Infinity:b.age))
- let tmp=document.createElement('div');tmp.id='list';tmp.className=d.settings.Compact?'dense':''
-  tmp.innerHTML=items.map(x=>{
-  let active=x.id===d.active
-  return `<article data-id="${x.id}" class="station ${active?'current':''}">${btn(`<b>${short(x)}</b>${sourceChip(x.sourceIndex)}<span class="node-chips">${nodeTags(x)}</span>${quality(x)}`,`details('${x.id}')`,'inspect node-facts',`title="${esc(x.name)} · ${esc(sourceLabel(x))}"`)}${btn(ico('star',16,x.favorite),`send('favorite',{id:'${x.id}'})`,'star '+(x.favorite?'fav':''),`aria-label="收藏 ${esc(x.name)}" aria-pressed="${x.favorite}"`)}</article>`
+ const compact=d.settings.Compact
+ let tmp=document.createElement('div');tmp.id='list';tmp.className=compact?'dense':''
+ tmp.innerHTML=items.map(x=>{
+  const content=compact?`<b>${short(x)}</b>${sourceChip(x.sourceIndex)}<span class="node-chips">${nodeTags(x)}</span>${quality(x)}`:clayNodeCard(x)
+  const inspect=btn(content,`details('${x.id}')`,compact?'inspect node-facts':'inspect node-card',`title="${esc(x.name)} · ${esc(sourceLabel(x))}"`)
+  const favorite=btn(ico('star',16,x.favorite),`send('favorite',{id:'${x.id}'})`,'star '+(x.favorite?'fav':''),`aria-label="收藏 ${esc(x.name)}" aria-pressed="${!!x.favorite}"`)
+  return `<article data-id="${x.id}" class="station ${x.id===d.active?'current':''}">${inspect}${favorite}</article>`
  }).join('')||`<div class="blank">${area===-2&&!search?'点击线路右上角的星标即可收藏':'没有符合条件的线路'}${btn('清除筛选','clearSearch()','link')}</div>`
  let dest=$('list')
  dest.className=tmp.className
@@ -318,7 +342,9 @@ function benchmarkReadings(x){
  return reading('TCP 入口',x?.tcpSupported===false?'不适用':msValue(x?.tcp),x?.tcpAge)+
   reading('标准统一延迟',msValue(x&&standardMs(x)),x?.age)+
   reading('完整首次请求耗时',msValue(x?.first),x?.firstAge)+
-  reading('下载速度',x?downloadValue(x):'未测',x?.speedAge)
+  reading('下载速度',x?downloadValue(x):'未测',x?.speedAge)+
+  (x?.downloadBytes?reading('首块响应',msValue(x.downloadFirst))+reading('已接收',Math.round(x.downloadBytes/1024)+' KiB')+
+   reading('正文用时',(x.bodyMs/1000).toFixed(2)+' s')+reading('最长读取间隔',x.gap+' ms'):'')
 }
 function benchmarkPanel(x){
  const control=(mode,label,cls='outline')=>btn(label,`runBenchmark('${mode}')`,cls,
@@ -327,7 +353,7 @@ function benchmarkPanel(x){
   <dl id="benchmark-readings">${benchmarkReadings(x)}</dl>
   <small>标准统一延迟取最近连续 3 次成功的中位数；不足 3 次时显示最近结果。下方历史保留原始探测值。</small>
   <div class="benchmark-actions">${control('standard','测标准延迟')}${control('tcp','测 TCP 入口')}${control('first','测完整首次响应')}</div>
-  <small id="benchmark-traffic">下载测速单次最多传输 8 MiB 正文，另有协议开销，可能计入订阅流量。</small>
+  <small id="benchmark-traffic">收到首块后按时间和数据量采样，慢线路可延长采样。下载测速单次最多传输 8 MiB 正文，另有协议开销，可能计入订阅流量。</small>
   <div class="benchmark-actions">${control('download','手动测下载','solid')}${control('cancel','取消测速')}</div>
   <p id="benchmark-status" role="status">${benchmarkStatus(x)}</p>
   <p id="benchmark-error" role="alert">${esc(x.speedError)}</p></section>`
@@ -372,10 +398,10 @@ function details(id){
  ${localActions(x)}
  <div class="hint">${d.global?"<b>全局模式 · 已接管的公网流量跟随主线路</b>":`<b>跟随主线路</b><br>默认流量${d.settings.Google?'':'、Google / Gemini'}${d.settings.AI?'':'、ChatGPT / Claude'}${d.settings.Google||d.settings.AI?'<br><br><b>保持独立选路</b><br>'+[d.settings.Google?'Google / Gemini':'',d.settings.AI?'ChatGPT / Claude':''].filter(Boolean).join('、'):''}`}</div>
  <p>${policyLabel()}</p>
- ${active&&d.pinned===id&&d.strategy?.Mode==='performance'?btn('允许按性能自动优化',"hide();send('auto')",'outline block'):''}
+ ${active&&d.pinned===id&&d.strategy?.Mode!=='manual'?btn('解除固定，恢复自动策略',"hide();send('auto')",'outline block'):''}
  ${btn('稳定评分与出口记录  '+ico('right',14),`showLineReport('${id}')`,'outline block')}
- ${!x.excluded&&!active?'<p>切换主线路可能中断当前连接并改变出口 IP。未通过验证会保留原线路。</p>':''}
- ${x.excluded||active?'':btn('验证并切换到此线路',`hide();send('manual',{id:'${id}'})`,'solid block')+(d.preferred===id?btn('清除第一备用',"hide();send('clearBackup')",'outline block'):d.secondary===id?btn('清除第二备用',"hide();send('clearSecond')",'outline block'):btn('设为第一备用',`hide();send('backup',{id:'${id}'})`,'outline block')+btn('设为第二备用',`hide();send('backup2',{id:'${id}'})`,'outline block'))}
+ ${!x.excluded&&!active?'<p>手动选择会固定主线，故障时不自动切换。更换可能中断连接并改变出口 IP。</p>':''}
+ ${x.excluded||active?'':btn('验证并固定到此线路',`hide();send('manual',{id:'${id}'})`,'solid block')+(d.preferred===id?btn('清除第一备用',"hide();send('clearBackup')",'outline block'):d.secondary===id?btn('清除第二备用',"hide();send('clearSecond')",'outline block'):btn('设为第一备用',`hide();send('backup',{id:'${id}'})`,'outline block')+btn('设为第二备用',`hide();send('backup2',{id:'${id}'})`,'outline block'))}
  ${btn(x.favorite?'取消收藏':'加入收藏',`hide();send('favorite',{id:'${id}'})`,'outline block')}
   ${btn('调整排除条件',`filters('${id}')`,'outline block')}<small>收藏仅用于快速查找。探测结果不代表特定服务已登录或可用。</small>`,'nodeDetail')
 }
@@ -445,9 +471,39 @@ function shareReply(m){
  $('maskAction').hidden=false
  shareTimer=setTimeout(forgetSecret,60000)
 }
-function refreshFoot(){ $('foot').innerHTML=`<span>${d.dead?'内核未运行':'Mihomo　·　127.0.0.1:'+d.port+'　·　'+d.count+' 个连接'}</span><span>↓ ${esc(d.down)}　↑ ${esc(d.up)}</span>`}
+function copyRuntimePort(){
+ if(runtimeAddress())send('copyRuntimePort',{port:d.port})
+}
+function refreshFoot(){
+ const foot=$('foot'),running=String(!d.dead)
+ if(foot.dataset.running===undefined){
+  foot.innerHTML=`<div class="foot-controls">
+  ${btn('<span id="foot-core-name"></span><span id="foot-status"></span>','runtimeDetails()','foot-core','id="foot-core" aria-haspopup="dialog" title="运行详情"')}
+  ${btn('<span>端口</span><bdi id="foot-address"></bdi>','copyRuntimePort()','foot-port','id="foot-port" title="复制本地代理地址"')}
+  ${btn('<span>连接数</span><span id="foot-count"></span>',"go('connections','monitor-title')",'foot-count','title="查看活动连接"')}
+  </div><div class="foot-rates">
+  <span class="foot-down"><span aria-hidden="true">↓</span> <span>下载</span> <bdi id="foot-down"></bdi></span>
+  <span class="foot-up"><span aria-hidden="true">↑</span> <span>上传</span> <bdi id="foot-up"></bdi></span>
+  </div>`
+ }
+ if(foot.dataset.running!==running){
+  foot.dataset.running=running
+  $('foot-status').textContent=runtimeStatus()
+ }
+ const address=runtimeAddress()
+ const port=$('foot-port'),disabled=String(!address)
+ if(port.getAttribute('aria-disabled')!==disabled)port.setAttribute('aria-disabled',disabled)
+ for(const [id,text] of [
+  ['foot-core-name',runtimeCoreLabel()],['foot-address',address||'—'],
+  ['foot-count',String(d.dead?'—':d.count??'—')],
+  ['foot-down',d.dead?'—':d.down||'—'],['foot-up',d.dead?'—':d.up||'—']
+ ]){
+  const el=$(id)
+  if(el.textContent!==text)el.textContent=text
+ }
+}
 function render(){
- if(document.body.dataset)document.body.dataset.page=page;appearance();header();if(page!=='home')refreshFoot();$('app').innerHTML=({connections:monitorPage,stats:statsPage,vault:vaultPage,events:eventsPage,tools:toolsPage,home,rules:rulesView,lines:linesView,settings,subs,diagnostics:()=>extraTabs()+diagnostics()})[page]();list()
+ if(document.body.dataset)document.body.dataset.page=page;appearance();header();$('app').innerHTML=({connections:monitorPage,stats:statsPage,vault:vaultPage,events:eventsPage,tools:toolsPage,home,rules:rulesView,lines:linesView,settings,subs,diagnostics:()=>extraTabs()+diagnostics()})[page]();list()
 }
 window.addEventListener('error',e=>{if(window.chrome?.webview)window.chrome.webview.postMessage({op:'error',line:e.lineno})})
 // Keep focused controls and open lists in place while live metrics change.
@@ -515,7 +571,7 @@ function receive(next){
  if(!d.on)rates=[]
  if(JSON.stringify(was?.ui)!==JSON.stringify(d.ui))appearance()
  lines=d.lines||[];index=Object.fromEntries(lines.map(x=>[x.id,x]))
- if(first){prevGen=d.generation;if(sourcePick>=0&&(!d.sources[sourcePick]||d.sources[sourcePick].name!==was?.sources[sourcePick]?.name))sourcePick=-1;if(area>=0&&!lines.some(x=>inSource(x)&&!x.excluded&&x.region===d.areas[area]))area=-3;if(activeDialog&&activeDialog!=='appUpdate')hide()}
+  if(first){prevGen=d.generation;if(sourcePick>=0&&(!d.sources[sourcePick]||d.sources[sourcePick].name!==was?.sources[sourcePick]?.name))sourcePick=-1;if(area>=0&&!lines.some(x=>inSource(x)&&!x.excluded&&x.region===d.areas[area]))area=-3;if(activeDialog&&!['appUpdate','runtime'].includes(activeDialog))hide()}
  if(page==='settings'&&was&&(was.downloading!==d.downloading||was.updateStatus!==d.updateStatus||was.autoUpdates!==d.autoUpdates||was.updateReady!==d.updateReady)){
   const entry=document.querySelector('.app-update-entry')
   if(entry)entry.outerHTML=appUpdateEntry()
@@ -530,7 +586,9 @@ function receive(next){
  if(activeDialog==='strategy')refreshStrategy()
  if(d.notice)toast(d.notice)
  $('busy').hidden=!d.busy
- if(page!=='home')refreshFoot()
+ refreshFoot()
+ if(activeDialog==='runtime'&&(was?.dead!==d.dead||was?.port!==d.port||was?.elevated!==d.elevated||
+  JSON.stringify(was?.runtime)!==JSON.stringify(d.runtime)))$('runtime-rows').innerHTML=runtimeReadings()
  if(activeDialog==='nodeDetail'){updateNodeDetail();return}
  if(!first&&was&&['connections','stats','events','tools','vault'].includes(page)){
  if(!activeDialog){

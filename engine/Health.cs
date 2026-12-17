@@ -131,7 +131,7 @@ partial class Shell {
    bool changed=false;
    foreach(var result in results){
     if(pref.NotifyExit&&result.Host is ("claude.ai" or "api.anthropic.com")&&result.Ip==""&&samples.GetValueOrDefault(result.Host)?.Ip.Length>0&&!IsVisible&&tray.Visible)
-     tray.ShowBalloonTip(5000,"Claude 出口暂时未知",result.Host+" · "+result.State+"，保持当前线路。",System.Windows.Forms.ToolTipIcon.Warning);
+     tray.ShowBalloonTip(5000,"服务出口暂时未知",result.Host+" · "+result.State+"，保持当前线路。",System.Windows.Forms.ToolTipIcon.Warning);
     samples[result.Host]=result;
     if(result.Host is not ("claude.ai" or "api.anthropic.com" or "www.cloudflare.com"))continue;
     if(result.Ip=="")streaks.Remove(result.Host);
@@ -144,7 +144,7 @@ partial class Shell {
     changed=true;
     if(kind=="出口变化"){
      Log((result.Host=="www.cloudflare.com"?"同线路参考":result.Host)+" 出口 IP 已变化，保持当前线路");
-     if(pref.NotifyExit&&!IsVisible&&tray.Visible)tray.ShowBalloonTip(5000,result.Host=="www.cloudflare.com"?"参考出口变化":"Claude 出口变化",result.Host+" 的出口 IP 已变化，未自动换线。",System.Windows.Forms.ToolTipIcon.Info);
+     if(pref.NotifyExit&&!IsVisible&&tray.Visible)tray.ShowBalloonTip(5000,result.Host=="www.cloudflare.com"?"参考出口变化":"服务出口变化",result.Host+" 的出口 IP 已变化，未自动换线。",System.Windows.Forms.ToolTipIcon.Info);
     }
    }
    if(changed)Store.Save("exits.bin",book);

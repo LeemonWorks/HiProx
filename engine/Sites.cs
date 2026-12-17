@@ -66,7 +66,7 @@ partial class Shell {
  void SitePulse(){
   if(smoke||quitting)return;
   if(sitePath!=null&&sitePath!=PathKey)ResetSites();
-  if(Scene!="pause"&&!busy&&siteRun==null&&pref.SiteSeconds>0&&pref.SiteHosts.Count>0&&connectedNow&&DateTime.UtcNow>=nextSites)StartSites();
+  if(live?.ReduceProbes!=true&&Scene!="pause"&&!busy&&siteRun==null&&pref.SiteSeconds>0&&pref.SiteHosts.Count>0&&connectedNow&&DateTime.UtcNow>=nextSites)StartSites();
  }
  async void StartSites(string only=null){
   if(only!=null&&(!pref.SiteHosts.Contains(only)))throw new InvalidDataException("请选择已启用的网站");

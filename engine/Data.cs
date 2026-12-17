@@ -63,6 +63,16 @@ sealed record StrategySettings {
  public bool StopOnExhaustion {get;init;}
  public int DownloadMinutes {get;init;}
  public int BackgroundParallel {get;init;}=4;
+ public bool TcpConcurrent {get;init;}=true;
+ public bool IPv6 {get;init;}=true;
+ public int KeepAliveIdle {get;init;}
+ public string NodeDns {get;init;}="";
+ public string TunStack {get;init;}="mixed";
+ public int Mtu {get;init;}
+ public int UdpTimeout {get;init;}
+ internal bool RequiresReload(StrategySettings old)=>Dns!=old.Dns||NodeDns!=old.NodeDns||
+  KeepAliveSeconds!=old.KeepAliveSeconds||KeepAliveIdle!=old.KeepAliveIdle||TcpConcurrent!=old.TcpConcurrent||
+  IPv6!=old.IPv6||TunStack!=old.TunStack||Mtu!=old.Mtu||UdpTimeout!=old.UdpTimeout;
  public int KeepAliveSeconds {get;init;}
  public string AlternateUrl {get;init;}="";
  public int MainTimeoutSeconds {get;init;}=8;
@@ -77,7 +87,7 @@ sealed record StrategySettings {
    if(port!=0&&(port<1024||port>65535))throw new InvalidDataException("本地混合端口须在 1024–65535 之间，或选择自动分配");
   }
 
- internal string[] NameServers()=>(Dns??"").Split(new[]{',','，',' ','\t','\r','\n'},StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
+ internal string[] NameServers(bool node=false)=>((node?NodeDns:Dns)??"").Split(new[]{',','，',' ','\t','\r','\n'},StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
 
  internal StrategySettings Validate(){
   static void Range(int value,int min,int max,string label){
@@ -108,10 +118,17 @@ sealed record StrategySettings {
   var test=(TestUrl??"").Trim();
   if(test.Length>2048||test!=""&&!WebAddress(test,false))
    throw new InvalidDataException("测速地址须为有效的 HTTP(S) URL，不能含凭据或片段");
-  var dns=NameServers().Distinct(StringComparer.Ordinal).ToArray();
+  if(KeepAliveIdle!=0)Range(KeepAliveIdle,15,3600,"保活空闲时间");
+  if(Mtu!=0)Range(Mtu,1280,9000,"TUN MTU");
+  if(UdpTimeout!=0)Range(UdpTimeout,10,600,"UDP 超时");
+  if(TunStack is not ("mixed" or "system" or "gvisor"))throw new InvalidDataException("无效的 TUN 协议栈");
+  string NormalizeDns(bool node){
+   var dns=NameServers(node).Distinct(StringComparer.Ordinal).ToArray();
   if(dns.Length>4||dns.Any(x=>x.Length>512||!IPAddress.TryParse(x,out _)&&!WebAddress(x,true)))
    throw new InvalidDataException("DNS 最多填写 4 个 IP 地址或 HTTPS DoH URL");
-  return this with {AlternateUrl=alternate,TestUrl=test,Dns=string.Join(", ",dns)};
+   return string.Join(", ",dns);
+  }
+  return this with {AlternateUrl=alternate,TestUrl=test,Dns=NormalizeDns(false),NodeDns=NormalizeDns(true)};
  }
 }
 static class Store {
@@ -192,6 +209,8 @@ class Line {
     string signature=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(d.OrderBy(k=>k.Key))));
     string id="L"+n;
     d["name"]=id;
+    // A separate timeout lets sing-quic share the pending handshake across callers.
+    if(type=="hysteria2")d.TryAdd("handshake-timeout",10);
     lines.Add(new(){Name=name,Source=sub.Name,SourceIndex=sourceIndex,Entry=d["server"]+"|"+d.GetValueOrDefault("port"),Type=type,Signature=signature,Def=d,Id=id,Region=Areas.FirstOrDefault(x=>Regex.IsMatch(name,x.Value,RegexOptions.IgnoreCase)).Key??"其他"});
    }
   }

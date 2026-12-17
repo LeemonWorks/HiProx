@@ -4,7 +4,7 @@ using System.Security.Principal;
 partial class Engine {
  public bool PrepareTun;
  public bool TunOn {get;private set;}
- public const string DeviceName="ProxyHelmTun";
+ public const string DeviceName="HiProx TUN";
  public static readonly UserRule[] Lan=new[]{"127.0.0.0/8","10.0.0.0/8","192.168.0.0/16","172.16.0.0/12","169.254.0.0/16","::1/128","fc00::/7","fe80::/10"}
   .Select(x=>new UserRule(x.Contains(':')?"IP-CIDR6":"IP-CIDR",x,"DIRECT")).ToArray();
  public static List<string> BuildRules(Pref p){
@@ -19,10 +19,15 @@ partial class Engine {
   rules.Add("MATCH,MAIN");
   return rules;
  }
- internal static Map TunConfig(bool enable)=>new(){
-  ["enable"]=enable,["device"]=DeviceName,["stack"]="mixed",["auto-route"]=true,
+ internal static Map TunConfig(bool enable,StrategySettings settings=null){
+  var tun=new Map{
+  ["enable"]=enable,["device"]=DeviceName,["stack"]=settings?.TunStack??"mixed",["auto-route"]=true,
   ["auto-detect-interface"]=true,["strict-route"]=true,["dns-hijack"]=new[]{"any:53","tcp://any:53"}
- };
+  };
+  if(settings?.Mtu>0)tun["mtu"]=settings.Mtu;
+  if(settings?.UdpTimeout>0)tun["udp-timeout"]=settings.UdpTimeout;
+  return tun;
+ }
  public static bool Admin(){
   using var id=WindowsIdentity.GetCurrent();
   return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
@@ -35,8 +40,8 @@ partial class Engine {
  public bool AdapterMissing()=>TunOn&&!AdapterUp();
  public async Task SetTun(bool enable){
   if(enable&&(!PrepareTun||!Admin()))throw new InvalidDataException("请退出后以管理员身份运行，再开启 TUN。");
-  if(enable&&AdapterUp())throw new InvalidDataException("ProxyHelmTun 网卡已在使用，请检查其他实例。");
-  using var resp=await Api.PatchAsJsonAsync("configs",new{tun=TunConfig(enable)});
+  if(enable&&NetworkInterface.GetAllNetworkInterfaces().Any(a=>(a.Name is DeviceName or "ProxyHelmTun")&&a.OperationalStatus==OperationalStatus.Up))throw new InvalidDataException("虚拟网卡已在使用，请先关闭其他版本的 HiProx 再试。");
+  using var resp=await Api.PatchAsJsonAsync("configs",new{tun=TunConfig(enable,Strategy)});
   if(!resp.IsSuccessStatusCode)throw new InvalidDataException("内核拒绝修改 TUN · HTTP "+(int)resp.StatusCode);
   if(!enable)TunOn=false;
   for(int i=0;i<20&&!Closed;i++){

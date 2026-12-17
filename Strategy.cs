@@ -21,7 +21,7 @@ partial class Shell{
      if(live is {Dead:false}&&live.Routes.Any(r=>r.Changing))
       throw new InvalidDataException("线路正在验证或切换，请稍后再更改策略");
      var p=pref.Copy();p.Strategy=settings;
-     if(p.Sources.Count>0&&(settings.Dns!=old.Dns||settings.KeepAliveSeconds!=old.KeepAliveSeconds))await Apply(p);
+     if(p.Sources.Count>0&&settings.RequiresReload(old))await Apply(p);
      else SaveStrategy(p,"线路策略");
     }
    }catch(Exception e){

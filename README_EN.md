@@ -7,7 +7,9 @@
 
 **[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-⭐ Less hassle, more stability. If HiProx helps you, give us a **Star**!
+**New in 4.5.0** · Improved AnyTLS and Hysteria2 recovery. Exit checks distinguish IP changes, address family switches and gaps in monitoring. Click the status bar to copy your local proxy address or inspect active connections.
+
+If HiProx makes your day easier, please **⭐ star the project** or share the [repository](https://github.com/LeemonWorks/HiProx) with a friend. [Screenshots and sample posts](docs/promotion.md)
 
 [简体中文](README.md) · [Installation and updates](docs/installation.md) · [Configuration](docs/configuration.md) · [FAQ](docs/faq.md) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/LeemonWorks/HiProx/discussions)
 
@@ -42,7 +44,7 @@ These screenshots show the actual interface with example routes, port settings, 
 | --- | --- |
 | ![Routes](docs/images/lines.png) | ![Port settings](docs/images/port.png) |
 
-[About and licenses](docs/images/about.png) · [License viewer](docs/images/license.png) · [Share images and copy](docs/promotion.md)
+[About and licenses](docs/images/about.png) · [Runtime details](docs/images/runtime.png) · [Share images and copy](docs/promotion.md)
 
 ## 🚀 What's next
 
@@ -80,7 +82,7 @@ I'll read every comment with an open mind and do my best to act on your feedback
 
 Copyright © 2026 LeemonWorks. HiProx’s own code is licensed under [GPL-3.0-only](LICENSE). When distributing a modified version, follow the GPL requirements for licensing, modification notices, and corresponding source. Third-party components retain their own licenses. See [third-party notices](THIRD_PARTY_NOTICES.md) and [trademarks](TRADEMARK.md).
 
-Powered by [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo) ([v1.19.33](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)). IP Geolocation by [DB-IP](https://db-ip.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Powered by [HiProx Core 1.2.0](core/HIPROX.md), a fork of [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo) ([v1.19.33](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)). IP Geolocation by [DB-IP](https://db-ip.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Support the author
 

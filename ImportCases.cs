@@ -100,6 +100,8 @@ static class ImportCases
         Read("""["socks5://proxy.example:1080", "http://proxy.example:8888"]""", 2);
         Read("ss://YWVzLTEyOC1nY206cHc=@ss.example:8388", 1);
         Read("hy2://demo@hy.example", 1);
+        var explicitTimeout=Read("proxies: [{name: QUIC, type: hysteria2, server: hy.example, port: 443, password: demo, handshake-timeout: 7}]",1);
+        Equal(explicitTimeout[0],"handshake-timeout",7);
     }
 
     static void Outbounds()

@@ -1,5 +1,8 @@
 name: Build Windows installer
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v4.5.0']
 permissions:
   contents: read
 jobs:
@@ -25,7 +28,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Input download failed' }
           if ((Get-FileHash $zip).Hash -ne '07060a5639fa319a44151181ae3c84cb82c25b2bf1f93080555a0931838b4fd1') {throw 'Input archive mismatch'}
           Expand-Archive $zip "$env:RUNNER_TEMP/inputs"
-          Copy-Item "$env:RUNNER_TEMP/inputs/vendor/mihomo.exe","$env:RUNNER_TEMP/inputs/vendor/Country.mmdb" vendor
+          Copy-Item "$env:RUNNER_TEMP/inputs/vendor/Country.mmdb" vendor
+          ./core/build-hiprox.ps1 -Output vendor/mihomo.exe -Test
           $nsis="$env:RUNNER_TEMP/nsis.7z"
           curl.exe --fail --location --retry 3 -o "$nsis" https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-3.0.4.1/nsis-3.0.4.1.7z
           if ((Get-FileHash $nsis).Hash -ne '9877DF902530F96357D13A7A31AE2B9DF67F48B11FFC9A1700A7C961574EC5FA') {throw 'NSIS mismatch'}
@@ -51,3 +55,38 @@ jobs:
           path: dist/
           compression-level: 0
           if-no-files-found: error
+  publish:
+    if: github.repository == 'LeemonWorks/HiProx' && github.ref == 'refs/tags/v4.5.0' && github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: HiProx-Windows-x64
+          path: dist
+      - name: Verify assets and publish the tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          test -f "dist/HiProx-$version-full.nupkg"
+          test -s dist/HiProx-Setup.exe
+          test -s dist/releases.win.json
+          (cd dist && sed 's/\r$//' SHA256SUMS | sha256sum --check)
+          git archive --format=zip --prefix="HiProx-$version/" -o "dist/HiProx-$version-source.zip" HEAD
+          git archive --format=zip --prefix=HiProx-Core-1.2.0/ -o dist/HiProx-Core-1.2.0-source.zip HEAD:core
+          (cd dist && sha256sum *.exe *.nupkg *.json *.zip > SHA256SUMS)
+          gh release create "$tag" --draft --verify-tag --title "HiProx $version · 线路稳定性与出口检测" --notes-file "docs/release-$version.md" dist/*
+          gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$tag\" and .draft)" > "$RUNNER_TEMP/assets.json"
+          for file in dist/*; do
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            jq -e --arg n "${file##*/}" --arg d "$digest" '.assets[] | select(.name == $n and .digest == $d)' "$RUNNER_TEMP/assets.json" > /dev/null
+          done
+          gh release edit "$tag" --draft=false --latest

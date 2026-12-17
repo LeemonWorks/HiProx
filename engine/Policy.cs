@@ -15,13 +15,21 @@ public class Quality
         Math.Max(Math.Min(lastMs,previousMs), Math.Min(Math.Max(lastMs,previousMs),olderMs));
     private DateTime lastAt;
 
-    public void Add(int ms, DateTime now)
+    public void Add(int ms, DateTime now) => Add(ms, now, false);
+
+    internal void Add(int ms, DateTime now, bool confirmed)
     {
-        manualMedian=0;
-        if(now-lastAt>Freshness)olderMs=previousMs=0;
-        else{olderMs=previousMs;previousMs=lastMs;}
         SampleCount++;
+        if(ms<=0)LastFailureSample=SampleCount;
+        manualMedian=0;
+        if(now-lastAt>Freshness)
+        {
+            olderMs=previousMs=0;
+            ConsecutiveSuccesses=ConfirmedFailures=0;
+        }
+        else{olderMs=previousMs;previousMs=lastMs;}
         ConsecutiveSuccesses=ms>0?Math.Min(10,ConsecutiveSuccesses+1):0;
+        ConfirmedFailures=ms<=0&&confirmed?Math.Min(10,ConfirmedFailures+1):0;
         if (samples.Count == HistoryLimit)
             samples.Dequeue();
         samples.Enqueue(Math.Max(0, ms));
@@ -29,10 +37,7 @@ public class Quality
         if (ms > 0)
             failures = 0;
         else if (failures < int.MaxValue)
-        {
             failures++;
-            LastFailureSample = SampleCount;
-        }
 
         lastMs = ms;
         lastAt = now;
@@ -82,12 +87,15 @@ public class Quality
     public int ConsecutiveSuccesses {get;private set;}
     internal void SetManualMedian(int ms,DateTime now){ manualMedian=ms;manualAt=now; }
     public DateTime DisplayAt => manualMedian>0?manualAt:lastAt;
-    internal void ResetFailureStreak(){failures=0;ConsecutiveSuccesses=0;olderMs=previousMs=lastMs=manualMedian=0;lastAt=default;}
+    internal void ResetFailureStreak(){failures=ConfirmedFailures=ConsecutiveSuccesses=0;olderMs=previousMs=lastMs=manualMedian=0;lastAt=default;}
+    internal long SampleCount {get;private set;}
+    internal long LastFailureSample {get;private set;}
     public int Failures { get { return failures; } }
     public int LastMs { get { return lastMs; } }
     public DateTime LastAt { get { return lastAt; } }
-    internal long SampleCount { get; private set; }
-    internal long LastFailureSample { get; private set; }
+    internal int ConfirmedFailures { get; private set; }
+    internal bool Failed(DateTime now,int needed) =>
+        ConfirmedFailures >= needed && now >= lastAt && now - lastAt <= Freshness;
 
     public bool Ready(DateTime now)
     {
@@ -103,19 +111,6 @@ public class Policy
     private Quality challenger;
     private long activeSample, challengerSample;
     private int improvements;
-
-    public string Pick(string current, Dictionary<string, Quality> nodes, DateTime now)
-    {
-        if (nodes == null || nodes.Count == 0)
-            return current;
-
-        Quality active;
-        if (!string.IsNullOrEmpty(current)
-            && (!nodes.TryGetValue(current, out active) || active == null || active.Failures < 3))
-            return current;
-
-        return BestReady(current, nodes, now) ?? current;
-    }
 
     internal void Selected(DateTime now,int minutes=2)
     {
@@ -155,6 +150,19 @@ public class Policy
             improvements++;
         }
         return improvements >= ImprovementSamples;
+    }
+
+    public string Pick(string current, Dictionary<string, Quality> nodes, DateTime now)
+    {
+        if (nodes == null || nodes.Count == 0)
+            return current;
+
+        Quality active;
+        if (!string.IsNullOrEmpty(current)
+            && (!nodes.TryGetValue(current, out active) || active == null || !active.Failed(now, 3)))
+            return current;
+
+        return BestReady(current, nodes, now) ?? current;
     }
 
     private static string BestReady(string current, Dictionary<string, Quality> nodes, DateTime now)

@@ -95,7 +95,7 @@ partial class Engine {
     MarkDuplicates();
     Log($"判重完成 · 排除 {Lines.Count(x=>x.Duplicate!=null)} 条 · 未完全确认 {unknown} 条");
    }
-  }catch(Exception ex){if(!Closed)Log("判重未完成 · "+ex.GetType().Name);}
+  }catch(Exception ex){if(!Closed)Log("判重未完成 · "+Shell.ErrorHint(ex));}
   finally{Checking=false;}
  }
 }

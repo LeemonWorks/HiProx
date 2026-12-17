@@ -29,6 +29,7 @@ internal sealed class SetupWindow : Window
     private static readonly Brush ErrorPaper = Paint(0xFBEDE8);
 
     private readonly bool _upgrading;
+    private readonly string _operation;
     private readonly Func<string, string> _validate;
     private readonly Func<string, bool, bool, bool, bool, IProgress<string>, CancellationToken, Task> _install;
     private readonly TextBlock _heading;
@@ -49,9 +50,10 @@ internal sealed class SetupWindow : Window
     private bool _completed;
 
     public SetupWindow(string initialDir, bool upgrading, Func<string, string> validate,
-        Func<string, bool, bool, bool, bool, IProgress<string>, CancellationToken, Task> install)
+        Func<string, bool, bool, bool, bool, IProgress<string>, CancellationToken, Task> install, bool repair = false)
     {
         _upgrading = upgrading;
+        _operation = repair ? "修复" : upgrading ? "升级" : "安装";
         _validate = validate;
         _install = install;
 
@@ -137,8 +139,8 @@ internal sealed class SetupWindow : Window
             Child = BrandMark()
         };
         identity.Children.Add(badge);
-        _heading = Label((upgrading ? "升级到 " : "安装 ") + label, Ink, 26, true);
-        _description = Label(!Setup.WebReady() ? "安装时会联网补齐微软 WebView2 运行组件。" : upgrading ? "将升级当前安装，沿用原有设置。" : "已检测到 WebView2，可直接安装。",
+        _heading = Label((repair ? "修复 " : upgrading ? "升级到 " : "安装 ") + label, Ink, 26, true);
+        _description = Label(!Setup.WebReady() ? "安装时会联网补齐微软 WebView2 运行组件。" : upgrading ? "自动退出并重启 HiProx，保留设置。连接会短暂中断。" : "已检测到 WebView2，可直接安装。",
             Muted, top: 4);
         var introduction = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         introduction.Children.Add(_heading);
@@ -183,7 +185,7 @@ internal sealed class SetupWindow : Window
                 Padding = new Thickness(12, 9, 12, 9),
                 Background = SoftGreen,
                 CornerRadius = new CornerRadius(10),
-                Child = Label("升级使用现有安装目录，并保留原有快捷方式和自启动设置。", Pine, 12)
+                Child = Label("使用现有安装目录，保留原有快捷方式和自启动设置。", Pine, 12)
             });
         }
         else
@@ -225,7 +227,7 @@ internal sealed class SetupWindow : Window
         };
         body.Children.Add(_status);
 
-        _primary = MakeButton(upgrading ? "开始升级" : "开始安装", primary: true);
+        _primary = MakeButton("开始" + _operation, primary: true);
         _primary.IsDefault = true;
         _primary.HorizontalAlignment = HorizontalAlignment.Right;
         _primary.Click += InstallOrClose;
@@ -238,6 +240,13 @@ internal sealed class SetupWindow : Window
         };
         Grid.SetRow(footer, 2);
         layout.Children.Add(footer);
+    }
+
+    internal void ActivateWizard()
+    {
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -292,6 +301,7 @@ internal sealed class SetupWindow : Window
         _installCancellation = cancellation;
         _primary.IsEnabled = false;
         _form.IsEnabled = false;
+        bool keepOpen = false;
         try
         {
             var error = _validate(path);
@@ -304,7 +314,7 @@ internal sealed class SetupWindow : Window
                 return;
             }
 
-            ShowStatus(_upgrading ? "正在升级…" : "正在安装…", "正在准备，请稍候。", running: true);
+            ShowStatus("正在" + _operation + "…", "正在准备，请稍候。", running: true);
             IProgress<string> progress = new Progress<string>(message =>
             {
                 if (_installCancellation == cancellation && _cancelRequest == null &&
@@ -325,14 +335,21 @@ internal sealed class SetupWindow : Window
 
             _completed = true;
             _form.Visibility = Visibility.Collapsed;
-            _heading.Text = _upgrading ? "升级完成" : "安装完成";
+            _heading.Text = _operation + "完成";
             _description.Text = "HiProx 已就绪，点击「完成」关闭向导。";
             ShowStatus("安装位置", path);
         }
         catch (Exception ex)
         {
-            if (_cancelRequest == null)
-                ShowStatus(_upgrading ? "升级未完成，可重试" : "安装未完成，可重试", ex.Message, error: true);
+            keepOpen = ex is not OperationCanceledException;
+            if (_cancelRequest == null || keepOpen)
+                ShowStatus(_operation + "未完成", ex switch
+                {
+                    UnauthorizedAccessException => "无法写入安装目录，请检查访问权限后重试。",
+                    System.IO.PathTooLongException => "安装路径过长，请选择更短的目录。",
+                    OperationCanceledException => "已取消操作，可重新开始。",
+                    _ => ex.Message
+                }, error: true);
         }
         finally
         {
@@ -352,9 +369,9 @@ internal sealed class SetupWindow : Window
             _installCancellation = null;
             _cancelRequest = null;
             _form.IsEnabled = true;
-            _primary.Content = _completed ? "完成" : _upgrading ? "开始升级" : "开始安装";
+            _primary.Content = _completed ? "完成" : "开始" + _operation;
             _primary.IsEnabled = true;
-            if (cancelRequest != null)
+            if (cancelRequest != null && !keepOpen)
                 Close();
             else if (_completed && IsActive)
                 _primary.Focus();

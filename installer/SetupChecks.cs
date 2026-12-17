@@ -1,12 +1,81 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 static partial class Setup {
+ static int VerifyUpgrade(){
+  const string report="verify-upgrade.txt";
+  try{
+   var temp=CreatePrivateTemp("HiProx-upgrade-check-");
+   try{
+    var package=Path.Combine(temp,"update.nupkg");
+    Extract(package,true);
+    var root=Path.Combine(temp,"原安装");
+    var work=Path.Combine(temp,"准备");
+    var current=Path.Combine(root,"current");
+    Directory.CreateDirectory(current);
+    Directory.CreateDirectory(work);
+    var marker=Path.Combine(current,"old.txt");
+    File.WriteAllText(marker,"previous");
+    PreventDowngrade(TargetVersion);
+    try{
+     PreventDowngrade(new Version(TargetVersion.Major+1,0,0,0));
+     throw new InvalidOperationException("downgrade accepted");
+    }catch(IOException){}
+
+    var files=new UpgradeFiles(root,work);
+    try{
+     files.Apply();
+     throw new InvalidOperationException("missing stage accepted");
+    }catch(IOException){files.Rollback();}
+    if(File.ReadAllText(marker)!="previous")throw new InvalidDataException("rollback after move failed");
+
+    foreach(bool legacy in new[]{false,true}){
+     files=new UpgradeFiles(root,work);
+     if(legacy)StageLegacy(files.Stage,package);
+     else StageModern(files.Stage,package,CancellationToken.None);
+     ValidateStaged(files.Stage);
+     files.Apply();
+     ValidateStaged(current);
+     if(File.Exists(marker))throw new InvalidDataException("old files still active");
+     files.Rollback();
+     if(File.ReadAllText(marker)!="previous")throw new InvalidDataException("rollback after replacement failed");
+     ValidateStaged(files.Stage);
+     Directory.Delete(files.Stage,true);
+    }
+   }finally{DeleteWork(temp);}
+   File.WriteAllText(report,"PASS: payload, modern and legacy staging, same-version admission, downgrade block, both rollback paths");
+   return 0;
+  }catch(Exception ex){
+   File.WriteAllText(report,ex.ToString());
+   return 1;
+  }
+ }
+ static int VerifyInstalledUpgrade(Application app,string path){
+  const string report="verify-upgrade-installed.txt";
+  app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
+  app.Startup+=async (_,_)=>{
+   using var log=new StreamWriter(report){AutoFlush=true};
+   int result=1;
+   try{
+    if(path==null||!WebReady()){
+     log.WriteLine("Requires an existing HiProx installation and WebView2 Runtime.");
+     result=2;
+    }else{
+     await Install(path,path,false,false,false,false,new Progress<string>(Console.WriteLine),CancellationToken.None);
+     log.WriteLine("PASS: "+InstalledVersion(path)+" at "+path);
+     result=0;
+    }
+   }catch(Exception ex){log.WriteLine(ex);}
+   finally{app.Shutdown(result);}
+  };
+  return app.Run();
+ }
  static int Verify(){
   try{
    foreach(var os in new[]{"6.1","6.2","6.3","10.0.10240","10.0.14393","10.0.19045","10.0.22631"})
@@ -47,6 +116,7 @@ static partial class Setup {
      }finally{File.Delete(file);}
 
      var window=new SetupWindow(@"D:\Programs\HiProx",upgrade,p=>"",(_,_,_,_,_,_,_)=>Task.CompletedTask);
+     window.Show();
      var content=(FrameworkElement)window.Content;
      content.Measure(new Size(580,double.PositiveInfinity));
      var size=new Size(580,Math.Ceiling(content.DesiredSize.Height));
@@ -58,6 +128,7 @@ static partial class Setup {
      encoder.Frames.Add(BitmapFrame.Create(bitmap));
      using var image=File.Create(upgrade?"upgrade.png":"install.png");
      encoder.Save(image);
+     window.Close();
     }
    }finally{Directory.Delete(temp);}
    return 0;

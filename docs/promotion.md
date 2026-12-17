@@ -4,6 +4,10 @@
 
 截图使用示例数据。Screenshots show example data.
 
+**4.5.0 转发短句** · 想固定一条线路，又想知道出口 IP 为什么变了？HiProx 支持固定线路、并发测延迟和出口变化记录。免费开源，Windows x64 可用，需自备线路。欢迎分享 https://github.com/LeemonWorks/HiProx
+
+**Share 4.5.0** · Pin a route, compare latency across proxies and see when your exit IP changes. HiProx is free and open source for Windows x64. Bring your own proxies. https://github.com/LeemonWorks/HiProx
+
 ## 中文短帖
 
 开着会，线路因为延迟抖了一下就自动切走？我做了 HiProx，一款开源的 Windows 代理管理工具。默认连续三次探测失败，且备用线路验证通过，才会自动切换。也可以完全手动。支持并发测延迟、按需测下载速度，需自备订阅或线路。

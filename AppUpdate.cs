@@ -52,7 +52,7 @@ partial class Shell {
    var version=Version.Parse(info.GetProperty("tag_name").GetString().TrimStart('v'));
     var available=info.GetProperty("assets").EnumerateArray().Any(x=>x.GetProperty("name").GetString()=="HiProx-Setup.exe");
    readyRelease=available&&version>typeof(Program).Assembly.GetName().Version?version:null;
-    updateStatus=readyRelease==null?"暂无更新":"发现新版本 "+version+"，请前往 GitHub 下载统一安装包 HiProx-Setup.exe，退出 HiProx 后手动安装。";
+    updateStatus=readyRelease==null?"暂无更新":"发现新版本 "+version+"，请前往 GitHub 下载统一安装包 HiProx-Setup.exe，运行安装包即可升级。";
    #else
    updater??=AppUpdate.Manager();
    if(!updater.IsInstalled)throw new InvalidDataException("仅安装版支持在线更新。");
@@ -127,10 +127,10 @@ partial class Shell {
   }
   #if !NET6_0
   if(readyRelease==null||updateToken==""||msg.GetProperty("token").GetString()!=updateToken)throw new InvalidDataException("请重新检查更新。");
-  var args=new List<string>{"--updated"};
-  if(owned)args.Add("--resume-proxy");
-  if(live?.TunOn==true)args.Add("--resume-tun");
-  updater.WaitExitThenApplyUpdates(readyRelease,false,true,args.ToArray());
+   if(!Version.TryParse(readyRelease.Version.ToString(),out var target)||target.Build<0||
+      new Version(target.Major,target.Minor,target.Build)<=new Version(typeof(Program).Assembly.GetName().Version.ToString(3)))
+    throw new InvalidDataException("更新包不是更新的版本，请重新检查。");
+   updater.WaitExitThenApplyUpdates(readyRelease,false,true,CaptureRestart().Arguments().ToArray());
   updateToken="";Quit();
   #endif
  }

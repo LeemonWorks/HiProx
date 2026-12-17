@@ -20,7 +20,7 @@ partial class Shell {
  DateTimeOffset? monitorAt;
  long monitorStamp,monitorUp,monitorDown;
  int monitorEpoch;
- bool monitorPaused,monitorReading,monitorClosing;
+ bool monitorPaused,monitorDetails,monitorClosing,processPending,processEnabled;
  string monitorError="",monitorProcessError="";
  DateTimeOffset monitorProcessRetry;
 
@@ -33,7 +33,7 @@ partial class Shell {
   monitorAt=null;
   monitorUp=monitorDown=0;
   monitorError=monitorProcessError="";
-  monitorProcessRetry=default;
+  monitorProcessRetry=default;processEnabled=false;
  }
 
  void MonitorTick(){
@@ -41,28 +41,20 @@ partial class Shell {
   var now=DateTimeOffset.UtcNow;
   MonitorPersist(now);
   MonitorAlignEngine();
-  if(!monitorPaused&&!monitorReading&&!monitorClosing&&monitorEngine!=null)MonitorRead(monitorEngine,monitorEpoch);
+  bool wanted=monitorDetails&&!monitorPaused&&backgroundPowerDelay==null;
+  if(!processPending&&monitorEngine!=null&&processEnabled!=wanted&&now>=monitorProcessRetry)
+   SetProcessMode(monitorEngine,wanted);
  }
 
  bool MonitorCurrent(Engine engine,int epoch)=>
   !quitting&&!monitorPaused&&engine==monitorEngine&&engine==live&&!engine.Dead&&epoch==monitorEpoch;
 
- async void MonitorRead(Engine engine,int epoch){
-  monitorReading=true;
+ void MonitorRead(Engine engine,int epoch,JsonElement root){
+  if(!monitorDetails||monitorClosing||backgroundPowerDelay!=null||!MonitorCurrent(engine,epoch))return;
   try{
-   if(DateTimeOffset.UtcNow>=monitorProcessRetry){
-    // Strict mode may omit process metadata when the config has no process rules.
-    string warning=await MonitorEnableProcess(engine);
-    if(!MonitorCurrent(engine,epoch))return;
-    monitorProcessError=warning;
-    monitorProcessRetry=warning==""?DateTimeOffset.MaxValue:DateTimeOffset.UtcNow.AddMinutes(1);
-   }
-   using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(4));
-   var root=await engine.Api.GetFromJsonAsync<JsonElement>("connections",stop.Token);
-   if(!MonitorCurrent(engine,epoch))return;
    if(root.ValueKind!=JsonValueKind.Object||!root.TryGetProperty("connections",out var rows)||
       rows.ValueKind is not (JsonValueKind.Null or JsonValueKind.Array))
-    throw new JsonException("Invalid Mihomo connections snapshot.");
+     throw new JsonException("Invalid core connections snapshot.");
 
    var now=DateTimeOffset.UtcNow;
    long stamp=Stopwatch.GetTimestamp();
@@ -91,17 +83,23 @@ partial class Shell {
    monitorStamp=stamp;
    monitorError="";
   }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or JsonException or ObjectDisposedException or IOException){
-   if(MonitorCurrent(engine,epoch))monitorError="无法读取 Mihomo 连接，显示上次快照";
-  }finally{monitorReading=false;}
+    if(MonitorCurrent(engine,epoch))monitorError="无法读取内核连接快照";
+  }
  }
 
- static async Task<string> MonitorEnableProcess(Engine engine){
+ async void SetProcessMode(Engine engine,bool enabled){
+  processPending=true;
   try{
    using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(2));
-   using var reply=await engine.Api.PatchAsJsonAsync("configs",new Map{["find-process-mode"]="always"},stop.Token);
-   if(reply.IsSuccessStatusCode)return "";
-  }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or ObjectDisposedException or IOException){}
-  return "未能开启内核进程识别；没有进程信息的连接归入未知应用";
+   using var reply=await engine.Api.PatchAsJsonAsync("configs",new Map{["find-process-mode"]=enabled?"always":"strict"},stop.Token);
+   reply.EnsureSuccessStatusCode();
+   if(engine==monitorEngine){processEnabled=enabled;monitorProcessError="";monitorProcessRetry=default;}
+  }catch(Exception e) when(e is HttpRequestException or OperationCanceledException or ObjectDisposedException or IOException){
+   if(engine==monitorEngine){
+    monitorProcessError="无法切换进程识别模式，请确认内核正在运行后重试。";
+    monitorProcessRetry=DateTimeOffset.UtcNow.AddSeconds(20);
+   }
+  }finally{processPending=false;}
  }
 
  static string MonitorText(JsonElement item,string key){
@@ -136,11 +134,23 @@ partial class Shell {
  }
 
  async Task<bool> MonitorCommand(string op,JsonElement m){
-  if(op is not ("monitorPause" or "monitorClose" or "monitorRule" or "monitorStats"))return false;
+   if(op is not ("monitorPause" or "monitorClose" or "monitorRule" or "monitorStats" or "copyRuntimePort"))return false;
   if(!m.TryGetProperty("generation",out var revision)||revision.ValueKind!=JsonValueKind.Number||
      !revision.TryGetInt32(out int expected)||expected!=generation)
-   throw new InvalidDataException("配置已变化，请重新选择");
-  MonitorAlignEngine();
+    throw new InvalidDataException("配置已变化，请重新选择");
+   if(op=="copyRuntimePort"){
+    if(live is not {Dead:false,Port:>0} current||!m.TryGetProperty("port",out var port)||
+       port.ValueKind!=JsonValueKind.Number||!port.TryGetInt32(out int displayed)||displayed!=current.Port){
+     notice="本地代理端口已变化，请重试";
+     return true;
+    }
+    try{
+     SubscriptionShare.Copy($"127.0.0.1:{current.Port}");
+     notice="本地代理地址已复制";
+    }catch(InvalidDataException e){notice=e.Message;}
+    return true;
+   }
+   MonitorAlignEngine();
   if(op=="monitorPause"){
    if(!m.TryGetProperty("paused",out var paused)||paused.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
     throw new InvalidDataException("无效的暂停状态");
@@ -185,7 +195,7 @@ partial class Shell {
     using var result=await engine.Api.DeleteAsync("connections/"+Uri.EscapeDataString(row.id),stop.Token);
     if(!MonitorCurrent(engine,closeEpoch))return true;
     bool gone=result.StatusCode==HttpStatusCode.NotFound;
-    if(!result.IsSuccessStatusCode&&!gone)throw new InvalidDataException("Mihomo 未确认关闭连接 · HTTP "+(int)result.StatusCode);
+     if(!result.IsSuccessStatusCode&&!gone)throw new InvalidDataException("内核未确认关闭连接 · HTTP "+(int)result.StatusCode);
     monitorRows=monitorRows.Where(x=>x.id!=id).ToArray();
     Log(gone?"该连接已结束":"已关闭单条连接");
    }finally{monitorClosing=false;}
@@ -207,13 +217,14 @@ partial class Shell {
  bool MonitorFresh()=>
   monitorAt.HasValue&&Stopwatch.GetTimestamp()-monitorStamp<=5L*Stopwatch.Frequency&&monitorError=="";
 
- object MonitorState(){
-  MonitorAlignEngine();
-  var now=DateTimeOffset.UtcNow;
-  return new{
-   available=monitorEngine!=null,paused=monitorPaused,epoch=monitorEpoch,asOf=monitorAt,
-   fresh=!monitorPaused&&MonitorFresh(),error=monitorError,processWarning=monitorProcessError,
-   rows=monitorRows,upTotal=monitorUp,downTotal=monitorDown,stats=MonitorQuality(now)
+  object MonitorState(){
+   MonitorAlignEngine();
+   var now=DateTimeOffset.UtcNow;
+   string error=monitorError==""?"":"无法读取内核连接快照"+(monitorAt.HasValue?"，显示上次快照":"");
+   return new{
+    available=monitorEngine!=null,paused=monitorPaused,epoch=monitorEpoch,asOf=monitorAt,
+    fresh=!monitorPaused&&MonitorFresh(),error,processWarning=monitorProcessError,
+   rows=monitorDetails?monitorRows:Array.Empty<MonitorConnection>(),upTotal=monitorUp,downTotal=monitorDown,stats=MonitorQuality(now)
   };
  }
 
@@ -370,7 +381,7 @@ partial class Shell {
  static string MonitorSave(List<MonitorSeries> snapshot){
   try{Store.Save(MonitorFile,snapshot);return "";}
   catch(Exception e) when(e is IOException or UnauthorizedAccessException or CryptographicException or JsonException){
-   return "无法保存加密质量历史 · "+e.GetType().Name;
+   return "无法保存加密质量历史，请检查数据目录权限和可用空间。";
   }
  }
 

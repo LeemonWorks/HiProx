@@ -1,6 +1,6 @@
 const fs=require("node:fs"),read=p=>fs.readFileSync(p,'utf8')
 function bundle(){
- const release='4.1.0'
+ const release=read('HiProx.csproj').match(/<Version>(\d+\.\d+\.\d+)<\/Version>/)[1]
  let html=read('base.html').split('</style>')[0].replace(' · 交互原型','').replace('<title>',`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><title>`)
  // SVG Logos by Gil Barbara (@iconify-json/logos 1.2.21, CC0), https://github.com/gilbarbara/logos
  // Wikipedia from https://github.com/simple-icons/simple-icons . Trademarks belong to their owners.

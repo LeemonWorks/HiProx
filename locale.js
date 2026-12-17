@@ -42,6 +42,14 @@
     ['删除', ['Delete', '刪除']],
     ['正在处理，请稍候…', ['Working…', '處理中，請稍候…']],
     ['内核未运行', ['Core stopped', '核心未執行']],
+    ['内核状态', ['Core status', '核心狀態']],
+    ['上游项目', ['Upstream project', '上游專案']],
+    ['上游版本', ['Upstream version', '上游版本']],
+    ['端口', ['Port', '連接埠']],
+    ['复制本地代理地址', ['Copy local proxy address', '複製本機代理位址']],
+    ['本地代理地址已复制', ['Local proxy address copied', '已複製本機代理位址']],
+    ['本地代理端口已变化，请重试', ['Local proxy port changed. Try again.', '本機代理連接埠已變更，請重試']],
+    ['查看活动连接', ['View active connections', '查看作用中連線']],
 
     // Home, route selection, and proxy controls.
     ['添加第一份订阅', ['Add your first subscription', '新增第一份訂閱']],
@@ -186,8 +194,8 @@
     ['地区、协议与节点排除', ['Region, protocol and node exclusions', '地區、通訊協定與節點排除']],
     ['按各订阅周期自动更新', ['Update on each subscription schedule', '依各訂閱週期自動更新']],
     ['在订阅页提醒余量不足或即将到期', ['Show low-quota and expiry alerts on Subs', '在訂閱頁提醒流量不足或即將到期']],
-    ['最小化时提醒出口变化及 Claude 观测中断', ['Alert on exit changes or missed Claude checks while minimized', '最小化時提醒出口變更及 Claude 監測中斷']],
-    ['Claude 出口监测', ['Claude exit monitoring', 'Claude 出口監測']],
+    ['最小化时提醒出口变化及服务检测中断', ['Alert on exit changes or missed service checks while minimized', '最小化時提醒出口變更及 服務檢測中斷']],
+    ['服务出口监测', ['Service exit monitoring', '服務出口監測']],
     ['每轮结束后的等待时间', ['Delay between checks', '每輪結束後的等待時間']],
     ['同时通过 Cloudflare 查询同线路参考出口', ['Check the reference exit on the same route via Cloudflare', '同時透過 Cloudflare 查詢同線路參考出口']],
     ['关闭自动检测', ['Disable auto-checks', '關閉自動檢測']],
@@ -285,6 +293,12 @@
     ['解析 claude.ai', ['Resolve claude.ai', '解析 claude.ai']],
 
     // Connections, quality, and configuration vault.
+    ['等待内核连接快照', ['Waiting for a core connection snapshot', '等待核心連線快照']],
+    ['无法读取内核连接快照', ['Could not read the core connection snapshot', '無法讀取核心連線快照']],
+    ['无法读取内核连接快照，显示上次快照', ['Could not read the core connection snapshot. Showing the last snapshot.', '無法讀取核心連線快照，顯示上次快照']],
+    ['内核运行后会显示实时连接', ['Live connections appear when the core is running', '核心執行後會顯示即時連線']],
+    ['暂无内核连接快照', ['No core connection snapshot yet', '尚無核心連線快照']],
+    ['只显示当前内核跟踪的连接。暂停刷新不会中断流量。', ['Shows connections tracked by the core. Pausing refresh does not interrupt traffic.', '只顯示目前核心追蹤的連線。暫停重新整理不會中斷流量。']],
     ['继续刷新', ['Resume', '繼續重新整理']],
     ['暂停刷新', ['Pause', '暫停重新整理']],
     ['连接明细', ['Details', '連線明細']],
@@ -386,7 +400,8 @@
     button[onclick^="ruleDirty=false;go("], button[onclick^="dirty=false;go("]
   ))`
   const textSlots = [
-    '#busy', '#foot > span:first-child', '#hdr nav > button[onclick^="go("] > span', '.clayScope :is(.state,.change,h2,.badge,.ok,.seg button,.retest,.rates small,.route small,.addr)', '#hdr button:is([onclick="palette()"],[onclick="logs()"])',
+    '#busy', '#foot :is(#foot-status,.foot-port > span,.foot-count > span,.foot-rates span)', '#toast .toast-card > span:last-child',
+    '#hdr nav > button[onclick^="go("] > span', '.clayScope :is(.state,.change,h2,.badge,.ok,.seg button,.retest,.rates small,.route small,.addr,.runtimeLine b)', '#hdr button:is([onclick="palette()"],[onclick="logs()"])',
     '#app .bigtitle', '#app > .hero:not(.compact) > :is(h1,p)', '#app > .hero > .row > button',
     '#app > .hero.compact > h2', '#app > .stack > :is(h2,p)', '#app > .stack > .between > h2', '#app .track > .role',
     '#app .service h2', '#app .serviceitem b', '#app .modes :is(b,small,button)',
@@ -401,11 +416,13 @@
     '#app .ipgrid h2', '#app .healthlog h2', '#app .udpbox h2', '#app .sitehead h2', '#app .sitehead button',
     '#app .healthlog > button', '#app .monitor-toolbar > label', '#app .monitor-filters > label',
     '#app #stats .monitor-panel h2', '#app .monitor-metric > small:first-child', '#app #monitor-head th',
+    '#connections :is(#monitor-status,.monitor-note,.monitor-empty)',
     '#app :is(#connections,#stats) button[data-monitor]:not(#monitor-app-filter)',
     '#vault .vault-heading h1', '#vault .vault-section h2', '#vault thead th',
     '#vault button[data-vault-action]', '#vault :is(#vaultOptions,.vault-fields) label', '#vault :is(#vaultCancel,button[onclick="vaultCloseEditor()"])',
      `${staticDialogs} > .between:first-child > h2`, `${staticDialogs} > label[for]`,
      '#modal aside[data-dialog="confirmation"] :is(.dialog-heading > h2,.dialog-actions > button), #modal aside[data-dialog="confirmation"] > p',
+     '#modal aside[data-dialog="runtime"] :is(h2,dt,.runtime-copy,.dialog-actions > button)',
     `${staticDialogs} > label:has(> :is(#strict,#reference,#ruleEnabled,#newSites,#webTime))`,
     `${staticDialogs} > .between > :is(label,h3)`, `${staticDialogs} > .between > .row > button`,
     '#modal :is(.warnshare,.shareactions > button,#maskAction,.asideFooter > button,#names > p,[data-monitor="confirm"],#strategy-refresh,#strategy-save,[for="strategy-Mode"],[for="strategy-TestUrl"],[for="strategy-Dns"])',
@@ -426,9 +443,9 @@
     'aria-label': [
       '#hdr button[onclick="exitPanel()"]', '#app :is(#q,#sourcePick,.findrow > select:not([id]),#ruleHost)',
       '#app .monitor-toolbar > [role="group"]', '#app .monitor-scroll', '#app .monitor-panel .seg[role="group"]',
-      '#modal aside > .between:first-child > button', staticDialogs, '#secret > textarea'
+      '#modal aside > .between:first-child > button', staticDialogs, '#secret > textarea', '.runtimeLine'
     ].join(','),
-    title: '#hdr button[onclick="exitPanel()"], #app :is(#sourcePick,.rulehandle)',
+    title: '#hdr button[onclick="exitPanel()"], #app :is(#sourcePick,.rulehandle), #foot button',
     placeholder: '#app :is(#q,#ruleHost,input[data-monitor-filter]), #modal :is(#remark,#words,#find)',
     alt: '#secret > img'
   }
