@@ -1,0 +1,8 @@
+# HiProx
+
+HiProx 是基于 Mihomo 源码自研优化的 Windows x64 开源代理管理工具（HiProx Core 1.2.1，应用版本 5.0.1）。默认稳定优先：延迟变高不换线，连续 3 轮多目标失败后先复核原线路，再验证备用线路，通过后才切换；原线路恢复不自动切回。节点测速并列展示手测代理延迟（探测三次，取成功样本的中位数，并显示成功次数）与下载估速 MB/s，提供快速、智能、深度测速与 30 天本地测速历史；定时下载测速默认关闭，每日自动下载预算默认 100 MiB。支持订阅自动命名与更新预览、智能 DNS（默认关闭，不改网卡 DNS）、增强规则与连接诊断。需自备订阅或线路；同一线路上游出口 IP 可能轮换，不承诺固定出口 IP；下载测速消耗流量，估速不代表绝对速度。
+
+- 官网：https://leemonworks.github.io/HiProx/
+- 下载：https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe
+- 发布页：https://github.com/LeemonWorks/HiProx/releases/latest
+- 源码：https://github.com/LeemonWorks/HiProx

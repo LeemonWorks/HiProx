@@ -1,0 +1,1332 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231F3A30'/%3E%3Ctext x='32' y='44' font-family='Arial,sans-serif' font-size='36' font-weight='900' fill='%23FAF7F2' text-anchor='middle'%3EH%3C/text%3E%3C/svg%3E">
+<title>HiProx — 基于 Mihomo 源码自研优化内核的 Windows 代理客户端</title>
+<meta name="description" content="HiProx 5.0.1 是 Windows x64 开源代理客户端，内置基于 Mihomo 源码自研优化的 HiProx Core 1.2.1 内核。节点延迟与下载估速并列展示、快速/智能/深度测速、稳定优先切换、订阅自动命名与更新预览、智能 DNS、增强规则与诊断。GPL-3.0 开源，需自备订阅。">
+<link rel="canonical" href="https://leemonworks.github.io/HiProx/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://leemonworks.github.io/HiProx/">
+<meta property="og:site_name" content="HiProx">
+<meta property="og:title" content="HiProx — 基于 Mihomo 源码自研优化内核的 Windows 代理客户端">
+<meta property="og:description" content="HiProx 5.0.1，Windows x64 开源代理客户端，内置基于 Mihomo 源码自研优化的 HiProx Core 1.2.1。延迟与下载估速并列、稳定优先切换、规则分流与 TUN。需自备订阅。">
+<meta property="og:image" content="https://leemonworks.github.io/HiProx/docs/images/dashboard.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="HiProx — Windows x64 开源代理客户端">
+<meta name="twitter:description" content="HiProx 5.0.1，内置基于 Mihomo 源码自研优化的 HiProx Core 1.2.1。延迟与下载估速并列、稳定优先切换、规则分流与 TUN。需自备订阅。">
+<meta name="twitter:image" content="https://leemonworks.github.io/HiProx/docs/images/dashboard.png">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"HiProx","applicationCategory":"UtilitiesApplication","operatingSystem":"Windows 10, Windows 11 (x64)","softwareVersion":"5.0.1","license":"https://www.gnu.org/licenses/gpl-3.0.html","downloadUrl":"https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe","codeRepository":"https://github.com/LeemonWorks/HiProx","description":"HiProx 5.0.1，Windows x64 开源代理客户端，内置基于 Mihomo 源码自研优化的 HiProx Core 1.2.1 内核。需自备订阅。","offers":{"@type":"Offer","price":"0","priceCurrency":"CNY"}}
+</script>
+<style>
+:root{
+  --bg:#FAF7F2; --card:#FFFDF9; --card2:#F3EFE6; --ink:#22302A; --muted:#5F6D63;
+  --line:#E2DACA; --green:#2E4F42; --green-deep:#1F3A30; --green-soft:#DFEBE1;
+  --orange:#C65D0A; --orange-soft:#FBEEDD; --blue:#3D6FB4; --blue-soft:#E4EDF7;
+  --violet:#7A5FB0; --violet-soft:#EEE7F7; --red:#B4453A; --red-soft:#F7E3DF;
+  --shadow:0 18px 44px rgba(46,64,52,.13); --radius:20px;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#121714; --card:#1D2621; --card2:#242F29; --ink:#ECE7D8; --muted:#A8B2A5;
+    --line:#33413A; --green:#8FC3A9; --green-deep:#DCEBE0; --green-soft:#26392F;
+    --orange:#F0A35E; --orange-soft:#3D2E1C; --blue:#93B8E4; --blue-soft:#24344A;
+    --violet:#C0A9E8; --violet-soft:#322A47; --red:#E89A90; --red-soft:#45302C;
+    --shadow:0 18px 44px rgba(0,0,0,.45);
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important;animation:none!important}}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,-apple-system,sans-serif;
+  line-height:1.72;padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))}
+a{color:inherit}
+.mono,code{font-family:ui-monospace,"JetBrains Mono","Cascadia Mono",Consolas,monospace}
+.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+img{max-width:100%;height:auto;display:block}
+svg{display:block}
+
+/* header */
+header{position:sticky;top:0;z-index:50;background:color-mix(in srgb,var(--bg) 90%,transparent);
+  backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.nav{display:flex;align-items:center;gap:14px;min-height:60px;flex-wrap:nowrap;padding-top:6px;padding-bottom:6px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:900;font-size:21px;text-decoration:none}
+.logo .mark{width:34px;height:34px;border-radius:10px;background:#1F3A30;color:#FAF7F2;display:grid;place-items:center;font-size:18px}
+.nav nav{display:flex;gap:2px;margin-left:auto;flex-wrap:nowrap;overflow-x:auto;min-width:0;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.nav nav::-webkit-scrollbar{display:none}
+.nav nav a{text-decoration:none;color:var(--muted);font-weight:500;font-size:15px;padding:8px 11px;border-radius:999px;min-height:38px;display:inline-flex;align-items:center;white-space:nowrap;flex:none}
+.nav nav a:hover{color:var(--ink);background:var(--card2)}
+.btn{display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-weight:700;border-radius:999px;
+  padding:10px 20px;min-height:46px;border:1px solid transparent;cursor:pointer;font-size:15px;font-family:inherit;
+  transition:transform .15s ease}
+.btn:active{transform:scale(.98)}
+.btn-primary{background:var(--green);color:#F7F3E8}
+@media (prefers-color-scheme:dark){.btn-primary{background:#2E4F42;color:#EEF5EF}}
+.btn-ghost{background:var(--card);border-color:var(--line);color:var(--ink)}
+.nav .btn{padding:8px 16px;min-height:40px;flex:none;white-space:nowrap}
+.logo{flex:none}
+.ver{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;font-weight:700;background:var(--orange);
+  color:#FFF7EA;border-radius:999px;padding:2px 9px;white-space:nowrap}
+@media (prefers-color-scheme:dark){.ver{color:#2A1A08}}
+@media (max-width:760px){
+  .nav{gap:8px;min-height:54px}
+  .logo{font-size:18px}.logo .mark{width:30px;height:30px;font-size:16px}
+  .nav nav a{padding:6px 8px;font-size:14px;min-height:34px}
+  .nav .btn{padding:7px 12px;min-height:36px;font-size:14px}
+}
+@media (max-width:480px){.logo{font-size:0;gap:0}}
+
+/* hero — screen 1 */
+.hero{padding:56px 0 36px;display:grid;grid-template-columns:1fr 1.05fr;gap:44px;align-items:center}
+@media (max-width:920px){.hero{grid-template-columns:1fr;padding-top:36px;gap:30px}}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;background:var(--green-soft);color:var(--green-deep);
+  font-weight:700;font-size:13.5px;padding:5px 14px;border-radius:999px;flex-wrap:wrap}
+.eyebrow .dot{width:8px;height:8px;border-radius:50%;background:#4C9A6D;flex:none}
+h1{font-size:clamp(34px,5.4vw,54px);line-height:1.24;font-weight:900;margin:18px 0 16px}
+h1 .hl{color:var(--green);box-shadow:inset 0 -0.42em 0 var(--orange-soft)}
+.lede{font-size:17.5px;color:var(--muted);margin:0 0 24px;max-width:34em}
+.lede strong{color:var(--ink)}
+.cta-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.cta-note{font-size:13.5px;color:var(--muted);margin-top:12px}
+.hero-links{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:16px;font-size:14.5px}
+.hero-links a{font-weight:700;color:var(--green-deep);text-underline-offset:3px;padding:6px 0}
+.boundary-strip{margin-top:22px;background:var(--orange-soft);border:1px solid color-mix(in srgb,var(--orange) 35%,transparent);
+  border-radius:14px;padding:12px 16px;font-size:14px;display:flex;gap:10px}
+.boundary-strip .ic{color:var(--orange);font-weight:900;flex:none}
+.shot{margin:0}
+.shot button{padding:0;border:1px solid var(--line);background:var(--card);border-radius:22px;overflow:hidden;
+  cursor:zoom-in;box-shadow:var(--shadow);width:100%}
+.shot figcaption{font-size:13px;color:var(--muted);margin-top:10px;text-align:center;line-height:1.6}
+.mode-tag{display:inline-block;background:var(--green-soft);color:var(--green-deep);font-weight:700;
+  font-size:12.5px;padding:1px 10px;border-radius:999px;margin-right:6px}
+
+/* sections */
+section{padding:52px 0 6px}
+.sec-head{max-width:46em;margin-bottom:28px}
+.sec-head h2{font-size:clamp(26px,3.6vw,36px);font-weight:900;margin:0 0 10px;line-height:1.32}
+.sec-head p{color:var(--muted);margin:0;font-size:16.5px}
+
+/* mechanism cards — screen 2 */
+.mech{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+@media (max-width:980px){.mech{grid-template-columns:1fr 1fr}}
+@media (max-width:560px){.mech{grid-template-columns:1fr}}
+.mcard{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:22px}
+.mcard .ic{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;margin-bottom:13px;background:var(--green-soft);color:var(--green-deep)}
+.mcard:nth-child(2) .ic{background:var(--blue-soft);color:var(--blue)}
+.mcard:nth-child(3) .ic{background:var(--card2);color:var(--green-deep)}
+.mcard:nth-child(4) .ic{background:var(--violet-soft);color:var(--violet)}
+.mcard h3{margin:0 0 8px;font-size:17.5px;line-height:1.45}
+.mcard p{margin:0;color:var(--muted);font-size:14.5px}
+.mcard p strong{color:var(--ink)}
+.threshold{display:inline-block;background:var(--orange);color:#FFF7EA;font-weight:900;font-size:13px;
+  padding:2px 11px;border-radius:999px;margin-bottom:10px}
+@media (prefers-color-scheme:dark){.threshold{color:#2A1A08}}
+.addr-row{display:flex;align-items:center;gap:8px;background:var(--card2);border:1px solid var(--line);
+  border-radius:12px;padding:7px 7px 7px 12px;margin-top:10px}
+.addr-row code{font-size:12px;white-space:normal;overflow-wrap:anywhere;word-break:break-all;min-width:0;line-height:1.55}
+.copy-btn{margin-left:auto;flex:none;font:inherit;font-size:13px;font-weight:700;border:none;cursor:pointer;
+  background:var(--green);color:#F7F3E8;border-radius:9px;padding:8px 13px;min-height:36px}
+@media (prefers-color-scheme:dark){.copy-btn{background:#2E4F42;color:#EEF5EF}}
+
+/* simulator */
+.sim{margin-top:18px;background:var(--card);border:1px solid var(--line);border-radius:26px;box-shadow:var(--shadow);
+  padding:26px;display:grid;grid-template-columns:1fr 1fr;gap:30px}
+@media (max-width:860px){.sim{grid-template-columns:1fr;padding:20px}}
+.sim h3{margin:0 0 6px;font-size:18px}
+.sim .hint{color:var(--muted);font-size:14.5px;margin:0 0 18px}
+.sim-btns{display:flex;flex-wrap:wrap;gap:10px}
+.sim-btn{font:inherit;font-weight:700;font-size:14.5px;border:1px solid var(--line);background:var(--card2);
+  color:var(--ink);border-radius:14px;padding:11px 16px;min-height:46px;cursor:pointer;text-align:left;line-height:1.5}
+.sim-btn small{display:block;font-weight:500;color:var(--muted);font-size:12.5px}
+.sim-btn:hover{border-color:var(--green)}
+.sim-btn.reset{background:transparent;color:var(--muted)}
+.sim-state{background:var(--card2);border:1px solid var(--line);border-radius:18px;padding:18px}
+.sim-route{display:flex;align-items:center;gap:10px;font-weight:900;font-size:17px;flex-wrap:wrap}
+.sim-route .tag{font-size:12px;font-weight:700;padding:2px 10px;border-radius:999px;background:var(--green-soft);color:var(--green-deep)}
+.sim-route .tag.backup{background:var(--orange-soft);color:var(--orange)}
+.fail-dots{display:flex;gap:8px;align-items:center;margin:16px 0 4px;font-size:13.5px;color:var(--muted);flex-wrap:wrap}
+.fail-dots i{width:16px;height:16px;border-radius:50%;border:2px solid var(--line);background:var(--card);flex:none}
+.fail-dots i.hit{background:var(--red);border-color:var(--red)}
+.sim-log{margin:14px 0 0;padding:0;list-style:none;font-size:14.5px}
+.sim-log li{padding:8px 0;border-top:1px dashed var(--line);display:flex;gap:10px}
+.sim-log li:first-child{border-top:none}
+.sim-log .ic{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:900;margin-top:3px}
+.sim-log .ok{background:var(--green-soft);color:var(--green-deep)}
+.sim-log .warn{background:var(--orange-soft);color:var(--orange)}
+.sim-log .bad{background:var(--red-soft);color:var(--red)}
+.sim-note{font-size:13.5px;color:var(--muted);margin-top:14px}
+
+/* HiProx Core */
+.core-panel{background:var(--card);border:1px solid var(--line);border-radius:26px;box-shadow:var(--shadow);padding:30px}
+@media (max-width:640px){.core-panel{padding:22px 18px}}
+.lineage{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:12px;align-items:stretch;margin-bottom:26px}
+@media (max-width:760px){.lineage{grid-template-columns:1fr}.lineage .arrow{transform:rotate(90deg);justify-self:center}}
+.lineage .node{background:var(--card2);border:1px solid var(--line);border-radius:18px;padding:18px;text-align:center}
+.lineage .node.self{background:var(--green-soft);border-color:color-mix(in srgb,var(--green) 45%,transparent)}
+.lineage .node .k{font-size:12.5px;font-weight:900;letter-spacing:.04em;color:var(--muted);text-transform:uppercase}
+.lineage .node.self .k{color:var(--green-deep)}
+.lineage .node .v{font-size:20px;font-weight:900;margin:4px 0 2px;line-height:1.35}
+.lineage .node p{margin:0;color:var(--muted);font-size:13.5px;line-height:1.65}
+.lineage .arrow{display:grid;place-items:center;color:var(--orange);font-weight:900;font-size:20px}
+.core-intro{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-bottom:26px}
+@media (max-width:760px){.core-intro{grid-template-columns:1fr}}
+.core-intro h3{margin:0 0 8px;font-size:18px}
+.core-intro p{margin:0;color:var(--muted);font-size:15px}
+.core-intro p strong{color:var(--ink)}
+.opt-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:26px}
+@media (max-width:880px){.opt-grid{grid-template-columns:1fr}}
+.opt{background:var(--bg);border:1px solid var(--line);border-radius:var(--radius);padding:20px}
+.opt .tag{display:inline-block;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;font-weight:900;
+  background:var(--orange-soft);color:var(--orange);padding:2px 10px;border-radius:999px;margin-bottom:10px}
+.opt h3{margin:0 0 8px;font-size:16.5px;line-height:1.45}
+.opt p{margin:0;color:var(--muted);font-size:14.5px}
+.opt p strong{color:var(--ink)}
+.core-timeline{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+@media (max-width:1100px){.core-timeline{grid-template-columns:1fr 1fr}}
+@media (max-width:640px){.core-timeline{grid-template-columns:1fr}}
+.ct{border-top:3px solid var(--line);padding-top:16px}
+.ct.latest{border-top-color:var(--orange)}
+.ct .cv{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;margin-bottom:6px}
+.ct .cv b{font-family:ui-monospace,Consolas,monospace;font-size:16px}
+.ct .cv span{font-size:13px;font-weight:700;color:var(--muted)}
+.ct p{margin:0;color:var(--muted);font-size:14.5px}
+.ct p strong{color:var(--ink)}
+.core-links{display:flex;flex-wrap:wrap;gap:10px 22px;margin-top:24px;padding-top:20px;border-top:1px dashed var(--line)}
+.core-links a{font-weight:700;color:var(--green-deep);text-underline-offset:3px;padding:6px 0;font-size:15px}
+.core-sub{font-size:15px;font-weight:900;margin:0 0 14px}
+
+/* scenes — screen 3 */
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+.tab{font:inherit;font-weight:700;font-size:15px;border:1px solid var(--line);background:var(--card);
+  color:var(--muted);border-radius:999px;padding:10px 20px;min-height:46px;cursor:pointer;line-height:1.4}
+.tab[aria-selected="true"]{background:#1F3A30;color:#FAF7F2;border-color:#1F3A30}
+@media (prefers-color-scheme:dark){.tab[aria-selected="true"]{background:#2E4F42;border-color:#2E4F42}}
+.scene{background:var(--card);border:1px solid var(--line);border-radius:26px;box-shadow:var(--shadow);
+  padding:26px;display:grid;grid-template-columns:1.25fr .75fr;gap:30px;align-items:start}
+@media (max-width:880px){.scene{grid-template-columns:1fr;padding:18px}}
+.scene[hidden]{display:none}
+.scene h3{margin:10px 0 8px;font-size:20px}
+.scene p,.scene li{color:var(--muted);font-size:15px}
+.scene ul{padding-left:20px;margin:10px 0}
+.scene li{margin:7px 0}
+.scene li strong,.scene p strong{color:var(--ink)}
+
+/* boundaries — screen 4 */
+.honest{background:#1F3A30;color:#E9E4D2;border-radius:26px;padding:34px;display:grid;
+  grid-template-columns:.85fr 1.15fr;gap:34px;border:2px solid color-mix(in srgb,var(--orange) 55%,transparent)}
+@media (prefers-color-scheme:dark){.honest{background:#1D2B24}}
+@media (max-width:860px){.honest{grid-template-columns:1fr;padding:24px}}
+.honest h2{margin:0 0 12px;font-size:clamp(24px,3.4vw,32px);line-height:1.38;color:#F7F3E8}
+.honest .risk{display:inline-flex;gap:8px;align-items:center;background:var(--orange);color:#FFF7EA;
+  font-weight:900;font-size:13px;padding:3px 13px;border-radius:999px;margin-bottom:14px}
+@media (prefers-color-scheme:dark){.honest .risk{color:#2A1A08}}
+.honest p{margin:0;color:#C6CDBC}
+.honest ul{margin:0;padding:0;list-style:none}
+.honest li{padding:11px 0;border-top:1px solid rgba(233,228,210,.18);display:flex;gap:12px;font-size:15px}
+.honest li:first-child{border-top:none;padding-top:2px}
+.honest li b{color:#F7F3E8}
+.honest .tick{flex:none;color:var(--orange);font-weight:900}
+@media (prefers-color-scheme:dark){.honest .tick{color:#F0A35E}}
+
+/* quick start + download — screen 5 */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px}
+@media (max-width:860px){.steps{grid-template-columns:1fr}}
+.step{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:22px}
+.step .no{width:36px;height:36px;border-radius:50%;background:#1F3A30;color:#FAF7F2;font-weight:900;
+  display:grid;place-items:center;margin-bottom:12px}
+.step h3{margin:0 0 7px;font-size:17px}
+.step p{margin:0;color:var(--muted);font-size:14.5px}
+.step p strong{color:var(--ink)}
+.dl-card{background:var(--card);border:1px solid var(--line);border-radius:26px;box-shadow:var(--shadow);
+  padding:30px;display:grid;grid-template-columns:1.1fr .9fr;gap:30px;align-items:start}
+@media (max-width:860px){.dl-card{grid-template-columns:1fr;padding:22px}}
+.dl-card h2{margin:0 0 10px;font-size:clamp(24px,3.4vw,32px)}
+.dl-card p{color:var(--muted);margin:0 0 18px}
+.sys-req{background:var(--card2);border:1px solid var(--line);border-radius:18px;padding:18px 20px;font-size:14.5px}
+.sys-req h3{margin:0 0 10px;font-size:15.5px}
+.sys-req ul{margin:0;padding-left:18px;color:var(--muted)}
+.sys-req li{margin:6px 0;overflow-wrap:anywhere}
+.sys-req b{color:var(--ink)}
+
+/* docs */
+.doc-panel{background:var(--card);border:1px solid var(--line);border-radius:26px;padding:30px}
+@media (max-width:640px){.doc-panel{padding:22px 18px}.tab{flex:1 1 calc(50% - 8px);padding:10px 12px}}
+.doc-panel[hidden]{display:none}
+.doc-panel h3{margin:26px 0 8px;font-size:18px}
+.doc-panel h3:first-child{margin-top:0}
+.doc-panel p,.doc-panel li{color:var(--muted);font-size:15.5px;overflow-wrap:anywhere}
+.doc-panel p strong,.doc-panel li strong{color:var(--ink)}
+.doc-panel ol,.doc-panel ul{padding-left:22px;margin:8px 0}
+.doc-panel li{margin:7px 0}
+.doc-panel code{font-size:13.5px;background:var(--card2);border:1px solid var(--line);border-radius:6px;
+  padding:1px 7px;color:var(--ink);overflow-wrap:anywhere;word-break:break-all}
+.callout{background:var(--orange-soft);border-radius:14px;padding:14px 18px;font-size:14.5px;margin:16px 0}
+.callout b{color:var(--ink)}
+details{border-top:1px solid var(--line);padding:4px 0}
+details:first-of-type{border-top:none}
+summary{font-weight:700;font-size:16px;cursor:pointer;padding:12px 2px;min-height:46px;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;list-style:none;line-height:1.55}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-size:20px;color:var(--muted);flex:none}
+details[open] summary::after{content:"–"}
+details p{margin:0 2px 14px}
+.doc-links{display:flex;flex-wrap:wrap;gap:12px;margin-top:6px}
+
+/* fit cards */
+.fit{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px}
+@media (max-width:700px){.fit{grid-template-columns:1fr}}
+.fit-card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:22px}
+.fit-card h3{margin:0 0 10px;font-size:17px}
+.fit-card ul{margin:0;padding:0;list-style:none}
+.fit-card li{padding:7px 0;border-top:1px dashed var(--line);color:var(--muted);font-size:14.5px;display:flex;gap:10px}
+.fit-card li:first-child{border-top:none}
+.fit-card li b{color:var(--ink)}
+.fit-card .sign{flex:none;font-weight:900}
+.fit-yes .sign{color:var(--green)}
+.fit-no .sign{color:var(--red)}
+
+/* roadmap */
+.platforms{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
+@media (max-width:980px){.platforms{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:620px){.platforms{grid-template-columns:1fr 1fr}}
+.pcard{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:20px 18px}
+.pcard.now{border-color:color-mix(in srgb,var(--green) 55%,transparent);background:var(--green-soft)}
+.pcard .ic{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;margin-bottom:12px;background:var(--card2);color:var(--green-deep)}
+.pcard.now .ic{background:var(--card)}
+.pcard h3{margin:0 0 4px;font-size:17px}
+.pcard p{margin:0;color:var(--muted);font-size:13.5px;line-height:1.65}
+.pstatus{display:inline-block;font-size:12px;font-weight:900;padding:2px 10px;border-radius:999px;margin-bottom:10px;
+  background:var(--card2);color:var(--muted)}
+.pstatus.on{background:var(--green);color:#F7F3E8}
+@media (prefers-color-scheme:dark){.pstatus.on{background:#2E4F42;color:#EEF5EF}}
+.pstatus.next{background:var(--orange-soft);color:var(--orange)}
+.road-note{margin-top:18px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  padding:20px 22px;display:flex;flex-wrap:wrap;gap:14px 26px;align-items:center}
+.road-note p{margin:0;color:var(--muted);font-size:15px;flex:1 1 340px}
+.road-note p strong{color:var(--ink)}
+
+/* journal + major changes */
+.journal-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:26px;align-items:start}
+@media (max-width:880px){.journal-grid{grid-template-columns:1fr}}
+.timeline{margin:0;padding:0;list-style:none;position:relative}
+.timeline::before{content:"";position:absolute;left:7px;top:10px;bottom:10px;width:2px;background:var(--line)}
+.timeline li{position:relative;padding:0 0 22px 36px}
+.timeline li:last-child{padding-bottom:2px}
+.timeline li::before{content:"";position:absolute;left:0;top:7px;width:12px;height:12px;border-radius:50%;
+  background:var(--card);border:3px solid var(--green)}
+.timeline li.latest::before{background:var(--orange);border-color:var(--orange)}
+.timeline .tver{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}
+.timeline .tver b{font-family:ui-monospace,Consolas,monospace;font-size:16px}
+.timeline .tver span{font-weight:700;font-size:15.5px}
+.timeline p{margin:4px 0 0;color:var(--muted);font-size:14.5px;max-width:38em}
+.timeline p strong{color:var(--ink)}
+.major{background:var(--orange-soft);border:1px solid color-mix(in srgb,var(--orange) 38%,transparent);
+  border-radius:26px;padding:26px}
+.major h3{margin:0 0 6px;font-size:19px}
+.major>p{margin:0 0 8px;color:var(--muted);font-size:14.5px}
+.major ul{margin:0;padding:0;list-style:none}
+.major li{padding:12px 0;border-top:1px dashed color-mix(in srgb,var(--orange) 40%,transparent);font-size:14.5px;color:var(--muted)}
+.major li:first-child{border-top:none}
+.major li b{color:var(--ink)}
+.major .todo{display:block;margin-top:3px}
+.major .todo::before{content:"处理方式：";font-weight:900;color:var(--orange)}
+
+/* support / star */
+.support{background:#1F3A30;color:#E9E4D2;border-radius:26px;padding:34px;display:grid;
+  grid-template-columns:1fr 1fr;gap:36px}
+@media (prefers-color-scheme:dark){.support{background:#1D2B24}}
+@media (max-width:860px){.support{grid-template-columns:1fr;padding:24px;gap:26px}}
+.support h2{margin:0 0 10px;font-size:clamp(23px,3.2vw,30px);line-height:1.4;color:#F7F3E8}
+.support p{margin:0 0 18px;color:#C6CDBC;font-size:15px}
+.support .btn-ghost{background:transparent;border-color:rgba(233,228,210,.4);color:#F7F3E8}
+.support .copy-btn{border:1px solid rgba(233,228,210,.4);font-size:15px;padding:10px 20px;min-height:46px;margin-left:0}
+.star-btn{background:var(--orange);color:#FFF7EA}
+@media (prefers-color-scheme:dark){.star-btn{color:#2A1A08}}
+.tiers{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px}
+@media (max-width:480px){.tiers{grid-template-columns:1fr}}
+.tier{display:block;text-decoration:none;background:rgba(247,243,232,.07);
+  border:1px solid rgba(233,228,210,.22);border-radius:18px;padding:16px;text-align:center}
+.tier:hover{border-color:var(--orange)}
+.tier .amt{font-size:24px;font-weight:900;color:#F7F3E8}
+.tier .amt small{font-size:13px;font-weight:700}
+.tier .what{display:block;color:#C6CDBC;font-size:13.5px;margin-top:2px}
+.support .fine{font-size:13px;color:#A9B8A4;margin:0}
+
+/* feedback + transparency */
+.feedback{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px}
+@media (max-width:860px){.feedback{grid-template-columns:1fr}}
+.fcard{display:block;text-decoration:none;background:var(--card);border:1px solid var(--line);
+  border-radius:var(--radius);padding:22px}
+.fcard:hover{border-color:var(--green)}
+.fcard h3{margin:0 0 7px;font-size:17px}
+.fcard h3 .arrow{color:var(--orange);font-weight:900}
+.fcard p{margin:0;color:var(--muted);font-size:14.5px}
+.transparency{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  padding:20px 22px;display:flex;flex-wrap:wrap;gap:10px 26px;align-items:center}
+.transparency p{margin:0;color:var(--muted);font-size:14.5px;flex:1 1 300px}
+.transparency p strong{color:var(--ink)}
+.transparency nav{display:flex;flex-wrap:wrap;gap:4px 20px}
+.transparency nav a{font-weight:700;color:var(--green-deep);text-underline-offset:3px;padding:7px 0;font-size:14.5px}
+
+footer{margin-top:70px;border-top:1px solid var(--line);padding:34px 0 44px;color:var(--muted);font-size:14px}
+.foot{display:flex;flex-wrap:wrap;gap:16px 34px;align-items:center}
+.foot .logo{font-size:17px;color:var(--ink)}
+.foot nav{display:flex;flex-wrap:wrap;gap:6px 22px;margin-left:auto}
+.foot nav a{text-decoration:none;font-weight:500;padding:8px 2px;min-height:38px;display:inline-flex;align-items:center}
+.foot nav a:hover{color:var(--ink)}
+.foot-note{width:100%;margin:6px 0 0}
+
+/* verify box + core table + anchors */
+section[id],details[id],div[id]{scroll-margin-top:78px}
+.verify-box{margin-top:14px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:13.5px;color:var(--muted)}
+.verify-box b{color:var(--ink)}
+.verify-box a{font-weight:700;color:var(--green-deep);text-underline-offset:3px}
+.verify-box .addr-row{margin-top:9px}
+.hash-note{margin-top:9px;font-size:12.5px;line-height:1.6}
+.hash-note .addr-row{margin-top:5px}
+.cmp-wrap{overflow-x:auto;margin-bottom:26px}
+table.cmp{width:100%;border-collapse:collapse;font-size:14.5px;min-width:640px}
+table.cmp th,table.cmp td{border:1px solid var(--line);padding:12px 14px;text-align:left;vertical-align:top;line-height:1.65}
+table.cmp thead th{background:var(--green-soft);color:var(--green-deep);font-size:13.5px}
+table.cmp tbody th{background:var(--card2);white-space:nowrap;font-size:14.5px}
+table.cmp td{color:var(--muted)}
+table.cmp td strong{color:var(--ink)}
+@media (max-width:700px){
+  .cmp-wrap{overflow-x:visible}
+  table.cmp{min-width:0}
+  table.cmp thead{display:none}
+  table.cmp tr{display:block;border:1px solid var(--line);border-radius:14px;margin-bottom:12px;overflow:hidden}
+  table.cmp tbody th,table.cmp td{display:block;border:none;border-top:1px dashed var(--line)}
+  table.cmp tbody th{border-top:none}
+  table.cmp td::before{content:attr(data-label);display:block;font-weight:900;color:var(--green-deep);font-size:12.5px;margin-bottom:2px}
+}
+details:target{background:var(--orange-soft);border-radius:12px;padding-left:10px;padding-right:10px}
+.support .afdian-note{font-size:13px;color:#A9B8A4;margin:12px 0 0}
+
+/* lightbox */
+dialog.lightbox{border:none;padding:0;background:transparent;max-width:min(1100px,94vw)}
+dialog.lightbox::backdrop{background:rgba(18,24,20,.82)}
+dialog.lightbox img{border-radius:16px;width:100%}
+dialog.lightbox .close{position:absolute;top:10px;right:10px;width:44px;height:44px;border-radius:50%;border:none;
+  background:rgba(31,58,48,.92);color:#FAF7F2;font-size:20px;cursor:pointer}
+.lb-wrap{position:relative}
+.lb-cap{color:#E9E4D2;text-align:center;font-size:13.5px;margin-top:10px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="#top"><span class="mark">H</span>HiProx</a>
+    <nav aria-label="主导航">
+      <a href="#mechanism">功能</a>
+      <a href="#core">内核</a>
+      <a href="#docs">文档</a>
+      <a href="#journal">版本记录</a>
+      <a href="#support">支持作者</a>
+    </nav>
+    <a class="btn btn-primary" href="https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe" target="_blank" rel="noopener">下载 <span class="ver">v5.0.1</span></a>
+  </div>
+</header>
+
+<main id="top" class="wrap">
+
+  <!-- 1 Hero -->
+  <div class="hero">
+    <div>
+      <span class="eyebrow"><span class="dot"></span>v5.0.1 · HiProx Core 1.2.1 · Windows x64 · GPL-3.0-only</span>
+      <h1>HiProx</h1>
+      <p class="lede">Windows x64 开源代理客户端，<strong>内置基于 Mihomo 源码自研优化的 HiProx Core 1.2.1 内核</strong>，重点优化弱网与长连接。节点延迟与下载估速并列展示，快速 / 智能 / 深度三种测速；稳定优先切换、订阅自动命名与更新预览、智能 DNS、增强规则与诊断。GPL-3.0 开源，需自备订阅。</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe" target="_blank" rel="noopener">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16"/></svg>
+          下载 v5.0.1（Windows x64）
+        </a>
+        <a class="btn btn-ghost" href="#docs">看文档</a>
+      </div>
+      <div class="verify-box">
+        <b>安装包未签名，建议核对 SHA-256。</b>下载后在 PowerShell 中运行以下命令，将结果与发布页附件 <a href="https://github.com/LeemonWorks/HiProx/releases/latest/download/SHA256SUMS" target="_blank" rel="noopener">SHA256SUMS</a> 中 <span class="mono">HiProx-Setup.exe</span> 一行比对一致后再运行。
+        <div class="addr-row"><code>Get-FileHash .\HiProx-Setup.exe -Algorithm SHA256</code><button type="button" class="copy-btn" data-copy="Get-FileHash .\HiProx-Setup.exe -Algorithm SHA256">复制命令</button></div>
+        <div class="hash-note">5.0.1 安装包 <span class="mono">HiProx-Setup.exe</span> 的 SHA-256 为：
+          <div class="addr-row"><code>7a9d629a5e4ed917cd93875fec86f62d284866cf48c74cc83a030ee93d223a65</code><button type="button" class="copy-btn" data-copy="7a9d629a5e4ed917cd93875fec86f62d284866cf48c74cc83a030ee93d223a65">复制校验值</button></div>
+        </div>
+      </div>
+      <div class="hero-links">
+        <a href="https://github.com/LeemonWorks/HiProx" target="_blank" rel="noopener">GitHub 源码</a>
+        <a href="https://github.com/LeemonWorks/HiProx/releases" target="_blank" rel="noopener">全部版本</a>
+        <span>协议：<span class="mono">GPL-3.0-only</span></span>
+      </div>
+      <div class="boundary-strip"><span class="ic">!</span><span>HiProx 不提供节点或订阅，需自备订阅。固定的是所选线路，<strong>同一线路的出口 IP 仍可能被上游轮换</strong>，不承诺固定出口 IP。</span></div>
+    </div>
+    <figure class="shot">
+      <button type="button" data-lightbox="docs/images/dashboard.png" data-cap="HiProx 5.0 系列界面 · 首页截图 · 规则模式、TUN 关闭 · 示例数据，点击图片可放大" aria-label="放大查看 HiProx 首页截图">
+        <img src="docs/images/dashboard.png" width="1028" height="749" alt="HiProx 5.0 系列界面首页截图：已连接状态、当前主线路新加坡01-流媒体、规则与全局模式、TUN 开关和主线路出口 IP 检测入口，数据为示例">
+      </button>
+      <figcaption><span class="mode-tag">规则模式 · TUN 关闭</span>5.0 系列界面 · 示例数据，节点与数值不代表实际线路表现。点击可放大。</figcaption>
+    </figure>
+  </div>
+
+
+
+
+
+
+
+
+
+
+  <!-- 5 Quick start + download -->
+  <section id="start">
+    <div class="sec-head">
+      <h2>快速开始</h2>
+      <p>使用前需自备订阅。</p>
+    </div>
+    <div class="steps">
+      <div class="step"><div class="no">1</div><h3>添加订阅</h3><p>在「订阅」页添加订阅链接或节点配置，支持<strong>自动命名</strong>；更新前可<strong>预览变化</strong>再确认。HiProx <strong>不提供节点</strong>。</p></div>
+      <div class="step"><div class="no">2</div><h3>选择线路</h3><p>在「线路」页并列查看<strong>手测代理延迟与下载估速</strong>，可选快速 / 智能 / 深度测速；下载测速消耗流量。设置<strong>主线路、指定备用</strong>及接管顺序。</p></div>
+      <div class="step"><div class="no">3</div><h3>建立连接</h3><p>在首页开启连接，选择规则/全局模式及系统代理或 TUN。切换策略默认为<strong>稳定优先</strong>：不因延迟变高换线，连续 3 轮多目标失败后先复核原线路、再验证备用。可改为手动。</p></div>
+    </div>
+    <div class="dl-card" id="download">
+      <div>
+        <span class="ver">v5.0.1 · Windows x64</span>
+        <h2>下载</h2>
+        <p>统一安装包 <span class="mono">HiProx-Setup.exe</span>（HiProx Core 1.2.1），向导按系统自动选择版本。升级沿用原安装位置与设置。安装包未签名，可对照发布页的 <span class="mono">SHA256SUMS</span> 校验。版本信息以<a href="https://github.com/LeemonWorks/HiProx/releases/latest" target="_blank" rel="noopener">发布页</a>为准。</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe" target="_blank" rel="noopener">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16"/></svg>
+            下载 v5.0.1（Windows x64）
+          </a>
+          <a class="btn btn-ghost" href="#docs">安装文档</a>
+        </div>
+        <div class="hero-links">
+          <a href="https://github.com/LeemonWorks/HiProx" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/LeemonWorks/HiProx/releases/latest" target="_blank" rel="noopener">发布页</a>
+      <a href="https://github.com/LeemonWorks/HiProx/releases" target="_blank" rel="noopener">全部版本</a>
+          <a href="https://github.com/LeemonWorks/HiProx/issues" target="_blank" rel="noopener">Issues</a>
+          <a href="https://github.com/LeemonWorks/HiProx/discussions" target="_blank" rel="noopener">Discussions</a>
+        </div>
+      </div>
+      <div class="sys-req">
+        <h3>系统要求</h3>
+        <ul>
+          <li><b>标准版：</b>Windows 10 1607 及以上、Windows 11（x64）</li>
+          <li><b>兼容版：</b>Windows 7 SP1、8、8.1 与早期 Windows 10（x64）；旧系统安装与 TUN 尚待实机验证</li>
+          <li>自带 .NET 与所需运行库；缺少 WebView2 Runtime 时向导会联网调用微软官方引导程序安装</li>
+          <li>个人数据保存在 <span class="mono">%LocalAppData%\HiProx\data</span>，卸载默认保留</li>
+        </ul>
+      </div>
+    </div>
+    <div class="fit">
+      <div class="fit-card fit-yes">
+        <h3>适用场景</h3>
+        <ul>
+          <li><span class="sign">✓</span><span>已有订阅，需要<b>固定主线路</b>，延迟变高时不切换</span></li>
+          <li><span class="sign">✓</span><span>长连接场景较多，<b>连接连续性优先于延迟</b></span></li>
+          <li><span class="sign">✓</span><span>需要手动指定主线路与备用，并列查看<b>延迟与下载估速</b>，并<b>查看连接实际去向</b></span></li>
+        </ul>
+      </div>
+      <div class="fit-card fit-no">
+        <h3>不适用场景</h3>
+        <ul>
+          <li><span class="sign">×</span><span>需要<b>节点或订阅</b>——HiProx 不提供线路</span></li>
+          <li><span class="sign">×</span><span>要求<b>固定出口 IP</b>——同一线路的上游仍可能轮换 IP</span></li>
+          <li><span class="sign">×</span><span>使用<b>移动端或 macOS</b>，或需要按速度自动选线——目前仅 Windows x64，默认不按速度切换</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+  <!-- 2 Core mechanism -->
+  <section id="mechanism">
+    <div class="sec-head">
+      <h2>功能特性</h2>
+      <p>以下为 v5.0.1 的主要功能，底层为基于 Mihomo 源码自研优化的 HiProx Core 1.2.1 内核（见<a href="#core">内核</a>）。切换条件、测速口径与流量消耗均在对应条目中注明；版本信息以发布页为准。</p>
+    </div>
+    <div class="mech">
+      <div class="mcard">
+        <div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 5-3.2 8.2-7 10-3.8-1.8-7-5-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+        <span class="threshold">连续 3 轮多目标失败</span>
+        <h3>稳定优先的切换策略</h3>
+        <p>默认稳定优先：<strong>不因延迟变高换线</strong>。连续 <strong>3 轮多目标探测失败</strong>后，先<strong>复核原线路</strong>，仍失败再<strong>验证备用线路</strong>，验证通过才切换并驻留；原线路恢复后不自动切回，可手动切回。</p>
+      </div>
+      <div class="mcard">
+        <div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg></div>
+        <h3>延迟与下载估速并列展示</h3>
+        <p>每个节点并列显示<strong>手测代理延迟</strong>（ms，<strong>探测三次，取成功样本的中位数</strong>，并显示成功次数）与<strong>下载估速</strong>（MB/s，限流量估算、非绝对速度）。快速 / 智能 / 深度三种测速，<strong>30 天测速历史本地保存、不上传</strong>；失败与旧值分别标注，各自记录时间。下载测速<strong>消耗流量</strong>。</p>
+      </div>
+      <div class="mcard">
+        <div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h13"/><circle cx="16" cy="6" r="2.2"/><circle cx="10" cy="12" r="2.2"/><circle cx="19" cy="18" r="2.2"/></svg></div>
+        <h3>增强规则、智能 DNS 与 TUN</h3>
+        <p>由<strong>基于 Mihomo 源码自研优化的 HiProx Core</strong> 内核处理分流。支持规则模式与全局模式、系统代理与 TUN，自定义规则优先于服务分流，并支持<strong>进程 / 关键词 / 远程规则</strong>。<strong>智能 DNS 默认关闭</strong>，开启后只调整 HiProx 解析设置，<strong>不改网卡 DNS</strong>。<strong>启用 TUN 可能需要管理员权限。</strong></p>
+      </div>
+      <div class="mcard">
+        <div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0V7ZM12 16v5"/></svg></div>
+        <h3>订阅、固定端口与连接诊断</h3>
+        <p>订阅支持<strong>自动命名与更新预览</strong>（更新前预览变化）。HTTP 与 SOCKS5 共用固定本机混合端口。连接诊断显示每条连接的实际去向；<strong>出口变化分类检测</strong>主动记录出口 IP 变化并区分上游轮换与线路故障——不换线不等于上游出口 IP 不轮换，变化过程可查。</p>
+        <div class="addr-row"><code>http://127.0.0.1:7890</code><button type="button" class="copy-btn" data-copy="http://127.0.0.1:7890">复制</button></div>
+        <div class="addr-row"><code>socks5://127.0.0.1:7890</code><button type="button" class="copy-btn" data-copy="socks5://127.0.0.1:7890">复制</button></div>
+      </div>
+    </div>
+
+    <div class="sim">
+      <div>
+        <h3>切换策略模拟（机制演示，非真实网络测速）</h3>
+        <p class="hint">按默认稳定优先策略演示切换机制，不测量真实网络。切换条件：连续 3 轮多目标探测失败后先复核原线路，仍失败再验证备用线路，验证通过才切换；延迟变高不换线。</p>
+        <div class="sim-btns">
+          <button type="button" class="sim-btn" id="sim-spike">延迟升高<small>示例：60 ms 升至 320 ms</small></button>
+          <button type="button" class="sim-btn" id="sim-fail">本轮多目标探测失败<small>连续失败轮次 +1</small></button>
+          <button type="button" class="sim-btn" id="sim-ok">本轮探测成功<small>连续失败轮次清零</small></button>
+          <button type="button" class="sim-btn reset" id="sim-reset">重置模拟</button>
+        </div>
+        <p class="sim-note">连续点击三次「本轮多目标探测失败」可查看复核原线路、验证备用线路的完整切换过程。节点名称为示例。</p>
+      </div>
+      <div class="sim-state" aria-live="polite">
+        <div class="sim-route"><span id="sim-route-name">新加坡 01 · 流媒体</span><span class="tag" id="sim-route-tag">主线路</span></div>
+        <div class="fail-dots">连续失败轮次
+          <i id="fd1"></i><i id="fd2"></i><i id="fd3"></i>
+          <span id="sim-fail-text">0 / 3 轮，未达到切换阈值</span>
+        </div>
+        <ul class="sim-log" id="sim-log">
+          <li><span class="ic ok">✓</span><span>当前使用主线路。稳定优先策略已启用。</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+  <!-- HiProx Core -->
+  <section id="core">
+    <div class="sec-head">
+      <h2>HiProx Core 内核（基于 Mihomo 源码自研优化）</h2>
+      <p>HiProx 内置的 HiProx Core 基于开源 Mihomo 源码自研优化、持续迭代，当前版本 1.2.1，随应用 v5.0.1 同步；不是简单套壳官方内核，也不是从零重写。版本信息以发布页为准。</p>
+    </div>
+    <div class="core-panel">
+      <div class="lineage" aria-label="内核来源与版本关系">
+        <div class="node">
+          <div class="k">上游基础</div>
+          <div class="v">Mihomo 源码</div>
+          <p>开源源码作为基础</p>
+        </div>
+        <div class="arrow" aria-hidden="true">→</div>
+        <div class="node self">
+          <div class="k">基于源码自研优化</div>
+          <div class="v">HiProx Core <span class="mono">1.2.1</span></div>
+          <p>弱网与长连接方向持续改进</p>
+        </div>
+        <div class="arrow" aria-hidden="true">→</div>
+        <div class="node">
+          <div class="k">当前应用</div>
+          <div class="v">HiProx <span class="mono">v5.0.1</span></div>
+          <p>Windows x64 · GPL-3.0-only</p>
+        </div>
+      </div>
+
+      <div class="core-intro">
+        <div>
+          <h3>基础与定位</h3>
+          <p>HiProx Core 基于开源 <strong>Mihomo</strong> 源码持续改进（早期版本基于 Mihomo v1.19.33 源码构建，上游同步以仓库说明为准）。优化重点是<strong>弱网和长连接</strong>：网络波动时能建好新连接，也尽量不打断已有连接。</p>
+        </div>
+        <div>
+          <h3>与直接使用官方内核的区别</h3>
+          <p>官方内核提供通用能力；HiProx Core 在其基础上针对实际使用中遇到的连接问题逐项修改，并随应用版本迭代发布，保留上游著作权及 GPL v3 许可。上游同步方面，跟随上游版本评估合并，安全更新处理以仓库说明为准。改动记录与构建方法公开可查（见本节末尾链接）。</p>
+        </div>
+      </div>
+
+      <p class="core-sub">优化对照 · 问题 → 改动 → 结果（HiProx Core 1.0.0–1.2.1）</p>
+      <div class="cmp-wrap">
+      <table class="cmp">
+        <thead><tr><th scope="col">领域</th><th scope="col">问题</th><th scope="col">改动</th><th scope="col">结果</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">弱网拨号</th><td data-label="问题">竞争拨号与双栈回退产生多余连接，占用资源</td><td data-label="改动"><strong>取消未胜出拨号</strong>，调整 IPv4 / IPv6 双栈回退计时</td><td data-label="结果">连接成功后及时取消多余拨号，减少无效连接占用</td></tr>
+          <tr><th scope="row">DNS / UDP</th><td data-label="问题">过期 DNS 刷新并发重复，UDP 地址转换开销高</td><td data-label="改动"><strong>合并过期 DNS 刷新</strong>，优化 UDP 地址映射键</td><td data-label="结果">减少重复刷新与地址转换开销</td></tr>
+          <tr><th scope="row">AnyTLS</th><td data-label="问题">复用会话开流失败即判定连接失败，确认等待固定</td><td data-label="改动"><strong>会话恢复</strong>（开流失败尝试新建会话）、按流编号核对确认帧、等待窗口按已确认耗时在 3–8 秒内动态调整</td><td data-label="结果">复用会话失败时尝试恢复，而不是直接判定连接失败</td></tr>
+          <tr><th scope="row">Hysteria2</th><td data-label="问题">新建 QUIC 流遇空闲超时、无状态重置或流数上限；并发连接握手时限互相影响</td><td data-label="改动">开流失败<strong>至多重试一次且不重发已写入数据</strong>；独立握手时限供并发连接共用</td><td data-label="结果">尝试恢复开流，同时避免重复发送</td></tr>
+          <tr><th scope="row">测速</th><td data-label="问题">单次延迟样本易受波动影响，下载测速消耗流量</td><td data-label="改动">手测延迟<strong>探测三次，取成功样本的中位数</strong>并显示成功次数，响应由<strong>内核直接核验</strong>；下载估速<strong>限流量分段采样</strong>，快速 / 智能 / 深度三档</td><td data-label="结果">延迟与下载估速并列展示、口径可查，下载测速流量可控</td></tr>
+          <tr><th scope="row">升级安全</th><td data-label="问题">内核与应用更新失败风险，更新报错原因不明确</td><td data-label="改动">内核 <strong>SHA-256 校验</strong>与异常<strong>回滚</strong>；更新限流、超时与校验失败<strong>分别提示</strong></td><td data-label="结果">更新异常可回滚，失败原因可区分处理</td></tr>
+        </tbody>
+      </table>
+      </div>
+
+      <p class="core-sub">内核迭代记录</p>
+      <div class="core-timeline">
+        <div class="ct">
+          <div class="cv"><b>Core 1.0.0</b><span>随应用 4.3.0</span></div>
+          <p>基于 <strong>Mihomo v1.19.33</strong> 源码构建。提前取消未胜出拨号、合并过期 DNS 刷新、减少 UDP 地址转换开销，测速响应由内核直接核验。</p>
+        </div>
+        <div class="ct">
+          <div class="cv"><b>Core 1.1.0</b><span>随应用 4.4.0</span></div>
+          <p><strong>AnyTLS</strong> 复用会话开流失败时新建会话；<strong>Hysteria2</strong> 独立握手时限，供并发连接共用。</p>
+        </div>
+        <div class="ct">
+          <div class="cv"><b>Core 1.2.0</b><span>随应用 4.5.0</span></div>
+          <p><strong>Hysteria2</strong> 开流重试（不重发已写入数据）；<strong>AnyTLS</strong> 按流匹配确认与动态等待窗口。</p>
+        </div>
+        <div class="ct latest">
+          <div class="cv"><b>Core 1.2.1</b><span>随应用 5.0.1 · 当前</span></div>
+          <p>基于 <strong>Mihomo</strong> 改进，配合 5.0.1 的节点测速（延迟探测三次取成功样本中位数、与下载估速并列）、稳定优先复核逻辑与增强规则与诊断。</p>
+        </div>
+      </div>
+
+      <nav class="core-links" aria-label="内核源码与文档">
+        <a href="https://github.com/LeemonWorks/HiProx/tree/main/core" target="_blank" rel="noopener">内核源码 →</a>
+        <a href="https://github.com/LeemonWorks/HiProx/blob/main/core/HIPROX.md" target="_blank" rel="noopener">内核改动记录 →</a>
+        <a href="https://github.com/LeemonWorks/HiProx/blob/main/docs/SOURCES.md" target="_blank" rel="noopener">构建方法与来源 →</a>
+      </nav>
+    </div>
+  </section>
+  <!-- 3 Scenes -->
+  <section id="scenes">
+    <div class="sec-head">
+      <h2>界面预览</h2>
+      <p>以下为 5.0 系列界面 · 示例数据，节点与数值不代表实际线路表现。点击图片可放大。</p>
+    </div>
+    <div class="tabs" role="tablist" aria-label="界面预览">
+      <button type="button" class="tab" role="tab" aria-selected="true" data-panel="scene-debug">线路管理</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-panel="scene-benchmark">测速详情</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-panel="scene-speed">测速设置</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-panel="scene-strategy">线路策略</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-panel="scene-daily">首页</button>
+    </div>
+
+    <div class="scene" id="scene-daily" role="tabpanel" hidden>
+      <figure class="shot">
+        <button type="button" data-lightbox="docs/images/dashboard.png" data-cap="5.0 系列界面 · 首页 · 规则模式、TUN 关闭 · 示例数据" aria-label="放大查看首页截图">
+          <img src="docs/images/dashboard.png" width="1028" height="749" loading="lazy" alt="HiProx 5.0 系列界面首页截图：已连接、当前线路、规则模式与 TUN 开关，示例数据">
+        </button>
+        <figcaption><span class="mode-tag">规则模式 · TUN 关闭</span>首页截图（5.0 系列界面）· 示例数据 · Windows x64，点击放大</figcaption>
+      </figure>
+      <div>
+        <span class="mode-tag">规则模式</span>
+        <h3>首页与连接状态</h3>
+        <p>系统代理与规则分流为默认接管方式：流量按规则决定代理或直连。</p>
+        <ul>
+          <li>默认策略下，<strong>延迟变高不触发切换</strong>；连续 3 轮多目标失败后先复核原线路，再验证备用，验证通过才切换。</li>
+          <li>首页显示连接状态、当前线路、延迟与上下行流量。</li>
+          <li>「主线路出口 IP」提供出口检测。出口 IP 可能被上游轮换，变化记录可查。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="scene" id="scene-benchmark" role="tabpanel" hidden>
+      <figure class="shot">
+        <button type="button" data-lightbox="docs/images/benchmark.png" data-cap="5.0 系列界面 · 节点测速详情 · 手测代理延迟与下载估速 · 示例数据" aria-label="放大查看测速详情截图">
+          <img src="docs/images/benchmark.png" width="1028" height="749" loading="lazy" alt="HiProx 5.0 系列界面 节点测速详情截图：后台健康曲线、手测代理延迟中位数与 3/3 成功样本、最近实测下载速度，以及快速/智能/深度测速按钮，示例数据">
+        </button>
+        <figcaption><span class="mode-tag">测速详情</span>节点详情截图（5.0 系列界面）· 示例数据 · Windows x64，点击放大</figcaption>
+      </figure>
+      <div>
+        <span class="mode-tag">测速与诊断</span>
+        <h3>节点测速详情</h3>
+        <ul>
+          <li>手测代理延迟<strong>探测三次，取成功样本的中位数</strong>，并显示<strong>成功次数</strong>（如 3/3）；失败与旧值分别标注。</li>
+          <li><strong>快速</strong>仅测代理延迟；<strong>智能</strong>最多选 3 条健康线路，延迟测试全部成功后再测下载；<strong>深度</strong>逐条测延迟、首次响应和下载。</li>
+          <li>下载估速为限流量估算、非绝对速度；单次或整队下载正文上限 8 MiB，协议开销另计。<strong>30 天测速历史本地保存、不上传</strong>。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="scene" id="scene-speed" role="tabpanel" hidden>
+      <figure class="shot">
+        <button type="button" data-lightbox="docs/images/speed-settings.png" data-cap="5.0 系列界面 · 测速流量与颜色设置 · 每日自动下载预算 100 MiB · 示例数据" aria-label="放大查看测速设置截图">
+          <img src="docs/images/speed-settings.png" width="1028" height="749" loading="lazy" alt="HiProx 5.0 系列界面 测速设置截图：单次或整队下载正文上限 8 MiB、每日自动下载预算 100 MiB、候选线路自动下载测速开关（未开启）与延迟/下载颜色档位，示例数据">
+        </button>
+        <figcaption><span class="mode-tag">测速设置 · 流量预算</span>测速设置截图（5.0 系列界面）· 示例数据 · Windows x64，点击放大</figcaption>
+      </figure>
+      <div>
+        <span class="mode-tag">流量可控</span>
+        <h3>测速流量与预算</h3>
+        <ul>
+          <li>定时下载测速<strong>默认关闭</strong>；开启后每日自动下载预算默认 <strong>100 MiB</strong>，当地时间 08:00 重置。</li>
+          <li>单次或整队下载正文上限默认 8 MiB，手动队列共享单次预算，协议开销另计。</li>
+          <li>延迟与下载的颜色档位可调，阈值需严格递增。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="scene" id="scene-strategy" role="tabpanel" hidden>
+      <figure class="shot">
+        <button type="button" data-lightbox="docs/images/strategy.png" data-cap="5.0 系列界面 · 线路策略 · 稳定优先（默认）· 示例数据" aria-label="放大查看线路策略截图">
+          <img src="docs/images/strategy.png" width="1028" height="749" loading="lazy" alt="HiProx 5.0 系列界面 线路策略截图：稳定优先为默认切换策略、主线与指定备用 1/2 及接管顺序、连续失败阈值 3、定时下载测速周期关闭（默认），示例数据">
+        </button>
+        <figcaption><span class="mode-tag">稳定优先（默认）</span>线路策略截图（5.0 系列界面）· 示例数据 · Windows x64，点击放大</figcaption>
+      </figure>
+      <div>
+        <span class="mode-tag">稳定优先</span>
+        <h3>线路策略与备用接管</h3>
+        <ul>
+          <li>默认<strong>稳定优先</strong>，仅故障切换，<strong>不因延迟变高换线</strong>；也可改为固定使用、综合优选、速度优先或延迟优先。</li>
+          <li>连续 <strong>3 轮多目标失败</strong>后先<strong>复核原线路</strong>，仍失败再<strong>验证备用</strong>，验证通过才切换；原线路恢复后不自动切回。</li>
+          <li>主线、指定备用 1/2 与接管顺序可手动指定；定时下载测速周期默认关闭。</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="scene" id="scene-debug" role="tabpanel">
+      <figure class="shot">
+        <button type="button" data-lightbox="docs/images/lines.png" data-cap="5.0 系列界面 · 线路页 · 主线路与指定备用 · 示例数据" aria-label="放大查看线路页截图">
+          <img src="docs/images/lines.png" width="1028" height="749" loading="lazy" alt="HiProx 5.0 系列界面 线路页截图：节点卡片并列显示手测延迟与下载估速、主线路与指定备用 1/2、评分与成功率，示例数据">
+        </button>
+        <figcaption><span class="mode-tag">线路页 · 延迟与下载估速并列</span>线路页截图（5.0 系列界面）· 示例数据 · Windows x64，点击放大</figcaption>
+      </figure>
+      <div>
+        <span class="mode-tag">测速与诊断</span>
+        <h3>线路管理与测速</h3>
+        <ul>
+          <li>节点并列显示<strong>手测代理延迟</strong>（探测三次，取成功样本的中位数，并显示成功次数）与<strong>下载估速</strong>（MB/s，限流量估算）；快速 / 智能 / 深度三种测速，30 天历史本地保存。下载测速消耗流量。</li>
+          <li>主线路与指定备用 1/2 并列显示；失败与旧值分别标注，各自记录测试时间，旧值不当作当前状态。</li>
+          <li>「连接 / 诊断」显示每条连接的<strong>实际去向与出口 IP</strong>，用于区分规则、线路与上游问题。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+  <!-- 4 Boundaries -->
+  <section id="boundaries">
+    <div class="honest">
+      <div>
+        <span class="risk">! 使用须知</span>
+        <h2>使用限制与注意事项</h2>
+        <p>HiProx 为客户端软件，不提供线路。下载前请确认以下事项。</p>
+      </div>
+      <ul>
+        <li><span class="tick">—</span><span><b>需自备订阅。</b>不自带节点，不出售或赠送代理服务；无订阅时无法建立连接。</span></li>
+        <li><span class="tick">—</span><span><b>不承诺固定出口 IP。</b>固定的是所选线路；同一线路的上游仍可能轮换出口 IP。HiProx 提供出口检测与变化记录。</span></li>
+        <li><span class="tick">—</span><span><b>不按速度自动选线。</b>默认不因延迟变高换线；连续 3 轮多目标失败后先复核原线路，再验证备用，验证通过才切换；原线路恢复不自动切回。备用不可用时需手动处理。</span></li>
+        <li><span class="tick">—</span><span><b>下载测速消耗流量。</b>下载估速为限流量估算、非绝对速度。定时下载测速<strong>默认关闭</strong>；开启后每日自动下载预算默认 <b>100 MiB</b>（自动下载测速的流量预算上限）。</span></li>
+        <li><span class="tick">—</span><span><b>目前仅 Windows x64。</b>Android、macOS、Linux、iOS 暂无确定发布时间。</span></li>
+      </ul>
+    </div>
+  </section>
+  <!-- Docs: 上手 → 配置 → 排障 → 版本 -->
+  <section id="docs">
+    <div class="sec-head">
+      <h2>文档</h2>
+      <p>按「安装 → 配置 → 排查 → 版本」排列。完整说明与源码见 GitHub 仓库。</p>
+    </div>
+    <div class="tabs" role="tablist" aria-label="文档分类">
+      <button type="button" class="tab" role="tab" aria-selected="true" data-panel="doc-start">安装与快速开始</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-panel="doc-config">核心配置</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-panel="doc-debug">诊断与排查</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-panel="doc-faq">FAQ</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" data-panel="doc-changelog">更新日志</button>
+    </div>
+
+    <div class="doc-panel" id="doc-start" role="tabpanel">
+      <h3>安装</h3>
+      <ol>
+        <li>从<a href="https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe" target="_blank" rel="noopener">下载地址</a>获取 <code>HiProx-Setup.exe</code>（仅 Windows x64），或到<a href="https://github.com/LeemonWorks/HiProx/releases/latest" target="_blank" rel="noopener">发布页</a>核对版本与 <code>SHA256SUMS</code> 后运行。版本信息以发布页为准。</li>
+        <li>首次安装时选择一个本地可写目录（默认 <code>%LocalAppData%\Programs\HiProx</code>），可设置快捷方式、登录启动和安装后启动。</li>
+        <li>向导自动按系统选择标准版或兼容版，并自带 .NET 及所需运行库；缺少可用的 WebView2 Runtime 时，会联网调用微软官方引导程序安装，检测成功后才继续。</li>
+      </ol>
+      <div class="callout"><b>旧系统注意：</b>Windows 7/8/8.1 的 WebView2 最后版本为 109，已结束安全维护；旧系统需要能访问微软下载服务的网络、证书与系统更新。旧系统安装和 TUN 尚待实机验证。</div>
+      <h3>快速开始</h3>
+      <p>三步上手（添加订阅 → 选择线路 → 建立连接）见<a href="#start">快速开始</a>，此处不重复。</p>
+      <h3>更新</h3>
+      <ul>
+        <li>标准版默认<strong>手动检查更新</strong>，可在设置中开启启动时自动检查并下载；下载后经确认，应用退出并交由更新程序安装、重启。重启会短暂断开连接。</li>
+        <li>4.5.1 起优先从正式发布页读取更新清单，连接失败时改用 GitHub API；两个入口都依赖 GitHub 网络可达。</li>
+        <li>4.5.0 及更早版本若提示无法获取更新（可能遇到 API 限流），请直接下载最新安装包，退出旧版后运行；可保留原配置，同版本安装包也可用于修复。</li>
+        <li>兼容版检测到新版后打开 GitHub 发布页，退出应用后运行同一个统一安装包升级。</li>
+      </ul>
+      <h3>备份与迁移</h3>
+      <ul>
+        <li>新备份文件扩展名为 <code>.hiprox</code>；旧格式 <code>.proxyhelm</code> 与 <code>.leemon</code> 仍可导入，无需转换。</li>
+        <li>升级或迁移前建议先导出加密备份；恢复后核对订阅、规则与端口。含凭据的备份不要放到公共仓库。</li>
+      </ul>
+      <h3>从旧版升级（含 4.1.0–4.4.x 升级注意事项）</h3>
+      <ul>
+        <li>升级到 5.0.1 沿用原安装位置与设置；4.5.0 及更早版本若提示无法获取更新（可能遇到 API 限流），直接下载最新统一安装包，退出旧版后运行；配置可保留，同版本安装包也可用于修复。</li>
+        <li>备份扩展名已变更为 <code>.hiprox</code>（旧格式仍可导入）；TUN 网卡已更名为 <code>HiProx TUN</code>，引用旧网卡名的防火墙或路由规则需同步更新。</li>
+        <li>更新重启会短暂断开连接，建议在无长连接任务时确认更新；使用 TUN 时请用同一用户的管理员权限运行安装向导。</li>
+      </ul>
+      <h3>WebView2 与安装异常</h3>
+      <ul>
+        <li>缺少可用的 WebView2 Runtime 时，向导会联网调用微软官方引导程序安装，检测成功后才继续；安装失败先检查网络能否访问微软下载服务、系统证书与系统更新。</li>
+        <li>Windows 7/8/8.1 的 WebView2 最后版本为 109，已结束安全维护；旧系统安装与 TUN 尚待实机验证。</li>
+        <li>安全软件拦截未签名安装包时，只从官方 Releases 下载并核对 <span class="mono">SHA256SUMS</span>，一致后再决定是否放行；不一致不要运行。</li>
+      </ul>
+      <h3>从旧版迁移与卸载</h3>
+      <ul>
+        <li>迁移前先在旧版关闭登录自启并退出。安装后，在尚未添加任何订阅时打开设置，选择「导入旧版配置」，指向旧版目录或其中的 data 文件夹（请使用原 Windows 账户）。导入订阅、规则、节点收藏和偏好，原目录保留。</li>
+        <li>Windows 卸载默认<strong>保留个人数据</strong>；在应用设置中卸载时，可另外勾选清除安装版数据并二次确认。</li>
+        <li>升级前建议先导出加密备份（新文件扩展名 <code>.hiprox</code>，仍支持导入 <code>.proxyhelm</code> 和 <code>.leemon</code>）。使用 TUN 时，请用同一用户的管理员权限运行安装向导。</li>
+      </ul>
+    </div>
+
+    <div class="doc-panel" id="doc-config" role="tabpanel" hidden>
+      <h3>切线策略</h3>
+      <ul>
+        <li><strong>稳定优先（默认）：</strong>不因延迟变高换线。连续 <strong>3 轮多目标探测失败</strong>后，先<strong>复核原线路</strong>，仍失败再<strong>验证备用线路</strong>，验证通过才切换并驻留。</li>
+        <li>原线路恢复后<strong>不自动切回</strong>，避免来回跳；需要时手动切回。</li>
+        <li><strong>手动：</strong>不自动切换，线路变更由用户手动执行。</li>
+        <li>延迟升高或其他线路延迟更低、下载估速更高，均不触发切换（见 FAQ）。</li>
+      </ul>
+      <h3>测速：延迟与下载估速并列</h3>
+      <ul>
+        <li><strong>手测代理延迟（ms）：</strong>每个节点手动测速时<strong>探测三次，取成功样本的中位数</strong>展示，并显示<strong>成功次数</strong>；样本不足或失败时如实标注，不用旧值冒充新结果。</li>
+        <li><strong>下载估速（MB/s）：</strong>与延迟并列展示，为<strong>限流量估算</strong>，不是绝对速度承诺；实际速度受线路、上游与测试条件影响。下载测速是真实下载、<strong>会消耗流量</strong>。</li>
+        <li><strong>三种测速：</strong>快速 / 智能 / 深度，按需要选择范围与深度；深度测速耗时与流量消耗更高。</li>
+        <li><strong>测速历史：</strong>保留 <strong>30 天</strong>，<strong>本地保存、不上传</strong>。失败记录与旧值分别标注，延迟与估速各自记录测试时间；比较时保持测试目标和条件一致，旧值不要当当前状态。</li>
+        <li><strong>定时下载测速默认关闭。</strong>开启后，每日自动下载预算默认 <strong>100 MiB</strong>，这是自动下载测速的流量预算上限，达到上限后当天不再自动下载测速。</li>
+      </ul>
+      <h3>订阅自动命名与更新预览</h3>
+      <ul>
+        <li>添加订阅时可<strong>自动命名</strong>，减少手动整理；已有手动备注时以手动备注为准，不被自动命名覆盖。</li>
+        <li>订阅更新前提供<strong>更新预览</strong>，先看节点增减等变化，确认后再应用，避免更新后才发现线路变动。</li>
+      </ul>
+      <h3>智能 DNS</h3>
+      <ul>
+        <li><strong>默认关闭。</strong>开启后只调整 HiProx 自身的解析设置，<strong>不修改网卡 DNS</strong>；关闭后恢复原有解析方式。</li>
+        <li>解析异常时先关闭智能 DNS 对比，再结合连接诊断判断是规则、线路还是解析问题。</li>
+      </ul>
+      <h3>规则分流与接管方式</h3>
+      <ul>
+        <li>规则模式按规则决定去向，自定义规则优先于服务分流，注意顺序和覆盖提示；全局模式统一路由。增强规则支持<strong>进程、关键词与远程规则</strong>，添加后用连接诊断核对实际去向。</li>
+        <li>系统代理和 TUN 决定哪些流量进入内核；路由模式与 TUN 单独确认，切换可能重载内核。启用 TUN 可能要求管理员权限。</li>
+        <li>避免多个代理客户端同时接管系统代理。</li>
+      </ul>
+      <h3>固定本机端口</h3>
+      <ol>
+        <li>打开「设置 → 代理 → 本机混合代理端口」，选「手动固定」。</li>
+        <li>输入 1024–65535 的整数，点「检查冲突」，再点「保存端口」（这里单独保存，页面底部的「保存设置」用于其他选项）。</li>
+        <li>例如选 7890 后，HTTP 客户端填 <code>http://127.0.0.1:7890</code>，SOCKS5 客户端填 <code>socks5://127.0.0.1:7890</code>。两个协议共用同一端口，仅本机可用，以界面实际监听地址为准。</li>
+      </ol>
+      <ul>
+        <li>无订阅时可先保存端口偏好，内核运行并显示「正在监听」后再复制地址；开启系统代理是另一项独立操作。</li>
+        <li>固定模式会检查 TCP 和 UDP；检查通过后端口仍可能被其他程序抢占。保存失败时核对实际监听地址与提示，换空闲端口或改回自动分配。</li>
+        <li>更换端口会重载内核，手动填写旧地址的程序也要同步修改；自动分配模式的地址可能在重启后变化。</li>
+      </ul>
+    </div>
+
+    <div class="doc-panel" id="doc-debug" role="tabpanel" hidden>
+      <h3>先分清问题出在哪一层</h3>
+      <ul>
+        <li><strong>去向不对：</strong>到「连接」看每条连接实际走了哪条线路，先查规则顺序与覆盖，再怀疑线路。</li>
+        <li><strong>出口不对：</strong>首页点「主线路出口 IP」检测，或到「诊断」看出口与变化记录。同一线路上游可能轮换 IP。</li>
+        <li><strong>线路疑似故障：</strong>看是否连续 3 轮多目标失败、原线路复核结果与备用验证结果；没达到阈值或复核通过时不会自动切换，可手动换线验证。延迟变高本身不触发切换。</li>
+        <li><strong>测速数值对不上：</strong>延迟看探测三次取成功样本的中位数与成功次数，下载看估速口径与测试时间；失败与旧值已分别标注。定时下载测速默认关闭，自动下载受每日 100 MiB 预算上限约束（默认值）。</li>
+        <li><strong>解析异常：</strong>智能 DNS 默认关闭且不改网卡 DNS；开启后出现异常先关闭对比，再查规则与连接诊断。</li>
+      </ul>
+      <h3>常见排查</h3>
+      <ul>
+        <li><strong>显示已保存，为什么还不能复制地址？</strong>保存的是端口偏好。先导入有效线路，确认内核运行并显示「正在监听」。开启系统代理是另一项独立操作。</li>
+        <li><strong>浏览器能用，命令行不通？</strong>部分工具忽略 Windows 系统代理。检查该工具的代理选项和环境变量，确认协议及端口与设置一致。</li>
+        <li><strong>端口冲突？</strong>先核对有没有其他客户端仍在运行，或换一个端口。TCP 空闲时也可能有 UDP 占用。不要强制结束不认识的进程。</li>
+        <li><strong>检测通过就代表所有请求都经代理？</strong>每次检测只代表该目标和当时的路径。检查规则、连接详情、出口和 UDP 诊断；未取得 UDP 候选地址时无法据此认定安全。</li>
+        <li><strong>没收到更新？</strong>检查 GitHub 连通性及当前版本，也可从 Releases 下载统一安装包升级。</li>
+      </ul>
+      <h3>TUN 网卡更名的影响与排查</h3>
+      <ul>
+        <li>TUN 网卡已更名为 <code>HiProx TUN</code>。升级后 TUN 不通时，先检查防火墙、路由规则是否仍引用旧网卡名，同步更新后重试。</li>
+        <li>启用 TUN 可能需要管理员权限；路由模式与 TUN 单独确认，切换可能重载内核。不需要全流量接管时，用系统代理即可。</li>
+      </ul>
+      <h3>在线更新异常的含义与处理</h3>
+      <ul>
+        <li><strong>限流：</strong>GitHub API 配额受限。4.5.1 起优先读取发布页更新清单；仍失败可稍后重试，或从 Releases 手动下载统一安装包升级。</li>
+        <li><strong>超时：</strong>连接 GitHub 超时。检查网络连通性后重试，或手动下载安装包。</li>
+        <li><strong>校验失败：</strong>下载内容与校验值不一致，不要运行该文件；重新下载并对照 <span class="mono">SHA256SUMS</span> 核对。</li>
+        <li>设置页提供「重试更新」和「手动下载」；兼容版通过统一安装包更新。重启会短暂断开连接。</li>
+      </ul>
+      <div class="callout"><b>通用排查方向（仓库未逐项写明）：</b>杀毒软件拦截、防火墙放行、系统时间与证书异常等问题，仓库文档没有给出 HiProx 专属处理流程。通用做法是只从官方 Releases 下载、核对 <span class="mono">SHA256SUMS</span> 后再决定是否放行，不要为来路不明的文件关闭防护；仍无法解决时带上版本与现象到 GitHub Issues 反馈。</div>
+      <h3>数据与恢复</h3>
+      <p>迁移或升级前先备份；恢复后核对订阅、规则和端口。含凭据的备份不要放到公共仓库。</p>
+    </div>
+
+    <div class="doc-panel" id="doc-faq" role="tabpanel" hidden>
+      <p>使用限制（自备订阅、出口 IP 可能轮换等）见<a href="#boundaries">使用限制与注意事项</a>。</p>
+      <details open id="faq-no-nodes">
+        <summary>HiProx 自带节点或订阅吗？</summary>
+        <p>不自带。HiProx 为客户端软件，需自备订阅，添加后方可连接。不出售或赠送代理服务。</p>
+      </details>
+      <details id="faq-exit-ip">
+        <summary>同一条线路，出口 IP 为什么会变？</summary>
+        <p>HiProx 固定所选线路，延迟波动不触发切换；同一线路的上游服务商仍可能轮换公网出口 IP，此项不在客户端控制范围内。出口变化可通过检测与记录确认。</p>
+      </details>
+      <details id="faq-latency-no-switch">
+        <summary>延迟很高却没自动切线，是 Bug 吗？</summary>
+        <p>默认策略下不属于故障。稳定优先策略不因延迟变高换线；仅在连续 3 轮多目标探测失败、先复核原线路仍失败、再验证备用线路通过时切换。其他线路延迟更低或下载估速更高也不触发。可手动切换，或改用手动策略。原线路恢复后不自动切回，需手动切回。</p>
+      </details>
+      <details id="faq-tun-admin">
+        <summary>开启 TUN 为什么需要管理员权限？</summary>
+        <p>TUN 通过虚拟网卡接管流量，启用时可能要求管理员权限。路由模式与 TUN 单独确认，切换可能重载内核；旧系统（Windows 7/8/8.1）上的 TUN 尚待实机验证。不需要全流量接管时，用系统代理即可。</p>
+      </details>
+      <details id="faq-port-in-use">
+        <summary>端口被占用怎么办？</summary>
+        <p>先核对有没有其他代理客户端仍在运行，或换一个空闲端口；TCP 空闲时也可能有 UDP 占用。固定端口保存时会检查 TCP 和 UDP，但检查通过后仍可能被其他程序抢占，此时换端口或改回自动分配。不要强制结束不认识的进程。</p>
+      </details>
+      <details id="faq-antivirus">
+        <summary>杀毒软件拦截安装包怎么办？</summary>
+        <p>安装包未签名，安全软件可能因此提示或拦截。通用排查方向（仓库未写明专属流程）：只从官方 GitHub Releases 下载，对照发布页的 <span class="mono">SHA256SUMS</span> 校验一致后再决定是否放行；校验不一致就不要运行。不要为来路不明的文件关闭防护。</p>
+      </details>
+      <details id="faq-save-address">
+        <summary>显示已保存，为什么还不能复制地址？</summary>
+        <p>保存的是端口偏好。先导入有效线路，确认内核运行并显示「正在监听」。开启系统代理是另一项独立操作。</p>
+      </details>
+      <details id="faq-cli">
+        <summary>为什么浏览器能用，命令行不通？</summary>
+        <p>部分工具忽略 Windows 系统代理。检查该工具的代理选项和环境变量，确认协议及端口与设置一致（见「核心配置」）。</p>
+      </details>
+      <details id="faq-detection">
+        <summary>检测通过就代表所有请求都经由代理吗？</summary>
+        <p>每次检测只代表该目标和当时的路径。检查规则、连接详情、出口和 UDP 诊断；未取得 UDP 候选地址时无法据此认定安全。</p>
+      </details>
+      <details id="faq-no-update">
+        <summary>为什么没收到更新？</summary>
+        <p>请检查 GitHub 连通性及当前版本。也可从<a href="https://github.com/LeemonWorks/HiProx/releases/latest" target="_blank" rel="noopener">发布页</a>下载统一安装包升级，细节见「安装与快速开始」。</p>
+      </details>
+      <details id="faq-speed-test">
+        <summary>节点延迟和下载估速是怎么测的？</summary>
+        <p>每个节点并列展示两项：手测代理延迟探测三次，取成功样本的中位数（ms），并显示成功次数；下载估速（MB/s）为限流量估算，不是绝对速度。快速 / 智能 / 深度三种测速可选，30 天测速历史本地保存、不上传。失败与旧值分别标注，各自记录测试时间。</p>
+      </details>
+      <details id="faq-scheduled-speed">
+        <summary>定时下载测速会不会偷偷消耗流量？</summary>
+        <p>定时下载测速默认关闭。手动开启后，每日自动下载预算默认 100 MiB，这是自动下载测速的流量预算上限；手动测速仍会消耗流量，执行前请留意。</p>
+      </details>
+      <details id="faq-smart-dns">
+        <summary>智能 DNS 会修改我的网卡 DNS 吗？</summary>
+        <p>不会。智能 DNS 默认关闭；开启后只调整 HiProx 自身的解析设置，不修改网卡 DNS。</p>
+      </details>
+      <details id="faq-subscription-preview">
+        <summary>订阅自动命名会覆盖我的手动备注吗？更新能先预览吗？</summary>
+        <p>手动备注优先，不被自动命名覆盖。订阅更新前可预览变化，确认后再应用。</p>
+      </details>
+      <details id="faq-platforms">
+        <summary>支持 macOS、Android 或 Linux 吗？</summary>
+        <p>目前仅 Windows x64。其他平台暂无确定发布时间。</p>
+      </details>
+    </div>
+
+    <div class="doc-panel" id="doc-changelog" role="tabpanel" hidden>
+      <h3>更新日志</h3>
+      <p>各版本主要变更见<a href="#journal">版本记录</a>（含 4.0.x 早期阶段至 v5.0.1），此处不重复。完整发布说明与附件以 GitHub 发布页为准。</p>
+      <div class="doc-links">
+        <a class="btn btn-primary" href="https://github.com/LeemonWorks/HiProx/releases/latest" target="_blank" rel="noopener">最新版本发布页 · Windows x64</a>
+        <a class="btn btn-ghost" href="https://github.com/LeemonWorks/HiProx/releases" target="_blank" rel="noopener">全部版本记录</a>
+      </div>
+    </div>
+  </section>
+  <!-- Roadmap -->
+  <section id="roadmap">
+    <div class="sec-head">
+      <h2>平台计划</h2>
+      <p>当前仅提供 Windows x64 版本。其他平台状态如下，均无确定发布时间。</p>
+    </div>
+    <div class="platforms">
+      <div class="pcard now">
+        <div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M9 20h6M12 16v4"/></svg></div>
+        <span class="pstatus on">当前平台</span>
+        <h3>Windows</h3>
+        <p>v5.0.1（Windows x64），持续更新。版本信息以发布页为准。</p>
+      </div>
+      <div class="pcard">
+        <div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></div>
+        <span class="pstatus next">下一步考虑</span>
+        <h3>Android</h3>
+        <p>下一步考虑的平台，暂无确定发布时间。</p>
+      </div>
+      <div class="pcard">
+        <div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2.5 19.5h19"/></svg></div>
+        <span class="pstatus">评估可行性</span>
+        <h3>macOS</h3>
+        <p>可行性评估中，暂无确定发布时间。</p>
+      </div>
+      <div class="pcard">
+        <div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12.5 15.5H17"/></svg></div>
+        <span class="pstatus">评估可行性</span>
+        <h3>Linux</h3>
+        <p>可行性评估中，暂无确定发布时间。</p>
+      </div>
+      <div class="pcard">
+        <div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M10.5 5.5h3"/></svg></div>
+        <span class="pstatus">探索中</span>
+        <h3>iOS</h3>
+        <p>探索阶段，暂无确定发布时间。</p>
+      </div>
+    </div>
+    <div class="road-note">
+      <p>除 Windows 外，其他平台<strong>暂无确定发布时间</strong>。平台需求可在建议区反馈。</p>
+      <a class="btn btn-ghost" href="https://github.com/LeemonWorks/HiProx/discussions/categories/ideas" target="_blank" rel="noopener">平台需求反馈</a>
+    </div>
+  </section>
+  <!-- Journal + major changes -->
+  <section id="journal">
+    <div class="sec-head">
+      <h2>版本记录</h2>
+      <p>以下为各版本的主要变更，版本信息以 GitHub 发布页为准。</p>
+    </div>
+    <div class="journal-grid">
+      <ol class="timeline">
+        <li>
+          <div class="tver"><b>4.0.x</b><span>早期阶段（公开发行前）</span></div>
+          <p>WebView2 自动检测、安装器稳定性与最小化节能修复等基础工作；<strong>4.1.0 起 GPL 公开发行</strong>。</p>
+        </li>
+        <li>
+          <div class="tver"><b>4.1.0</b><span>首次公开发行</span></div>
+          <p>首个公开版本，包含<strong>固定混合端口</strong>、<strong>内核 SHA-256 校验</strong>与 <strong>GPL 开源</strong>。</p>
+        </li>
+        <li>
+          <div class="tver"><b>4.2.0</b><span>线路稳定性与连接性能</span></div>
+          <p>固定线路在重启后保持；稳定优先策略需<strong>多轮探测失败并复测备用线路</strong>后才切换；网络恢复后设置 <strong>15 秒宽限</strong>，降低误判。</p>
+        </li>
+        <li>
+          <div class="tver"><b>4.3.0</b><span>HiProx Core 1.0.0</span></div>
+          <p>切换至<strong>基于 Mihomo v1.19.33 源码自研优化的 HiProx Core</strong> 内核（详见<a href="#core">内核</a>）。内核升级包含校验与异常<strong>回滚</strong>机制。</p>
+        </li>
+        <li>
+          <div class="tver"><b>4.4.0</b><span>HiProx Core 1.1.0</span></div>
+          <p><strong>下载测速分段采样</strong>，控制流量消耗；<strong>AnyTLS 会话恢复</strong>，复用会话失败时尝试新建会话。</p>
+        </li>
+        <li>
+          <div class="tver"><b>4.5.0</b><span>HiProx Core 1.2.0</span></div>
+          <p><strong>Hysteria2 开流重试</strong>（不重发已写入数据）；<strong>出口变化分类检测</strong>主动记录出口 IP 变化并区分上游轮换与线路故障——不换线不等于上游出口 IP 不轮换，变化过程可查。</p>
+        </li>
+        <li>
+          <div class="tver"><b>4.5.1</b><span>在线更新改进</span></div>
+          <p>更新清单<strong>优先读取发布页</strong>，降低对匿名 API 配额的依赖；限流、超时与校验失败<strong>分别提示</strong>。</p>
+        </li>
+        <li>
+          <div class="tver"><b>5.0.0</b><span>非正式发行版</span></div>
+          <p>5.0.0 仅保留版本标签，安装包未发布，不是正式发行版；5.0 系列的正式发行版为 5.0.1。</p>
+        </li>
+        <li class="latest">
+          <div class="tver"><b>5.0.1</b><span>HiProx Core 1.2.1 · 当前版本</span></div>
+          <p>修正固定工具链对应的内核校验值，功能与 HiProx Core 1.2.1 不变。节点并列展示<strong>手测代理延迟</strong>（探测三次，取成功样本的中位数，并显示成功次数）与<strong>下载估速</strong>（MB/s，限流量估算）；<strong>快速 / 智能 / 深度</strong>三种测速与 <strong>30 天本地测速历史</strong>。定时下载测速<strong>默认关闭</strong>，每日自动下载预算默认 <strong>100 MiB</strong>。稳定优先：连续 3 轮多目标失败后先复核原线路、再验证备用，不因延迟变高换线，恢复不自动切回。另含订阅自动命名与更新预览、智能 DNS（默认关闭、不改网卡）、增强规则与诊断。版本信息以发布页为准。</p>
+        </li>
+      </ol>
+      <aside class="major">
+        <h3>重大变更</h3>
+        <p>已发布版本中可能影响现有配置的变更。</p>
+        <ul>
+          <li><b>备份文件扩展名变更为 <span class="mono">.hiprox</span>。</b><span class="todo">新备份使用新扩展名；<span class="mono">.proxyhelm</span> / <span class="mono">.leemon</span> 仍可导入，无需转换。</span></li>
+          <li><b>TUN 网卡更名为 <span class="mono">HiProx TUN</span>。</b><span class="todo">如防火墙或路由规则引用旧网卡名，请同步更新。</span></li>
+          <li><b>内核更新或重启安装时连接短暂中断。</b><span class="todo">建议在无长连接任务时确认更新。</span></li>
+          <li><b>安装包未签名，安全软件可能提示。</b><span class="todo">仅从官方 Releases 下载，对照 <span class="mono">SHA256SUMS</span> 校验一致后再放行。</span></li>
+          <li><b>4.5.0 及更早版本更新检查可能失败。</b><span class="todo">手动下载最新安装包，退出旧版后运行升级，配置可保留。</span></li>
+        </ul>
+      </aside>
+    </div>
+  </section>
+  <!-- Feedback + transparency -->
+  <section id="feedback">
+    <div class="sec-head">
+      <h2>反馈渠道</h2>
+      <p>使用问题、功能建议与缺陷报告请通过以下渠道提交。</p>
+    </div>
+    <div class="feedback">
+      <a class="fcard" href="https://github.com/LeemonWorks/HiProx/discussions/categories/q-a" target="_blank" rel="noopener">
+        <h3>使用问题 <span class="arrow">→</span></h3>
+        <p>配置方法、切换策略、端口设置等问题，请先在问答区检索，再提交提问。</p>
+      </a>
+      <a class="fcard" href="https://github.com/LeemonWorks/HiProx/discussions/categories/ideas" target="_blank" rel="noopener">
+        <h3>功能建议 <span class="arrow">→</span></h3>
+        <p>功能建议与平台需求请提交至建议区。</p>
+      </a>
+      <a class="fcard" href="https://github.com/LeemonWorks/HiProx/issues" target="_blank" rel="noopener">
+        <h3>缺陷报告 <span class="arrow">→</span></h3>
+        <p>可复现的问题请提交至 Issues，并注明版本号与现象。</p>
+      </a>
+    </div>
+    <div class="transparency">
+      <p><strong>开源与构建透明。</strong>HiProx 自有代码采用 <span class="mono">GPL-3.0-only</span>，HiProx Core 1.2.1 内核基于 Mihomo 源码自研优化、持续迭代，源码、改动记录、构建方法和第三方许可都公开可查。</p>
+      <nav aria-label="开源与许可">
+        <a href="https://github.com/LeemonWorks/HiProx/tree/main/core" target="_blank" rel="noopener">内核源码</a>
+        <a href="https://github.com/LeemonWorks/HiProx/blob/main/core/HIPROX.md" target="_blank" rel="noopener">内核改动记录</a>
+        <a href="https://github.com/LeemonWorks/HiProx/blob/main/docs/SOURCES.md" target="_blank" rel="noopener">构建与来源</a>
+        <a href="https://github.com/LeemonWorks/HiProx/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">第三方许可</a>
+        <a href="https://github.com/LeemonWorks/HiProx/blob/main/PRIVACY.md" target="_blank" rel="noopener">隐私说明</a>
+        <a href="https://github.com/LeemonWorks/HiProx/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">参与贡献</a>
+      </nav>
+    </div>
+  </section>
+  <!-- Star + support -->
+  <section id="support">
+    <div class="support">
+      <div>
+        <h2>Star 与分享</h2>
+        <p>如 HiProx 对你有帮助，欢迎在 GitHub 点 Star 或分享项目链接。Star 数以 GitHub 页面为准。</p>
+        <div class="cta-row">
+          <a class="btn star-btn" href="https://github.com/LeemonWorks/HiProx" target="_blank" rel="noopener">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9L12 2.6Z"/></svg>
+            去 GitHub 点 Star
+          </a>
+          <button type="button" class="btn btn-ghost copy-btn" data-copy="https://github.com/LeemonWorks/HiProx">复制项目链接</button>
+        </div>
+      </div>
+      <div>
+        <h2>支持作者</h2>
+        <p>可通过爱发电自愿赞助，金额在爱发电页面选择。</p>
+        <div class="cta-row">
+          <a class="btn star-btn" href="https://afdian.com/a/LeemonWorks" target="_blank" rel="noopener">去爱发电支持</a>
+        </div>
+        <p class="afdian-note">纯自愿赞助 · 无专属功能 · 不提供订阅或线路。周期与金额以爱发电页面为准。</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <a class="logo" href="#top"><span class="mark">H</span>HiProx</a>
+    <nav aria-label="页脚">
+      <a href="#download">下载</a>
+      <a href="#docs">文档</a>
+      <a href="#roadmap">平台计划</a>
+      <a href="#journal">版本记录</a>
+      <a href="#support">支持作者</a>
+      <a href="https://github.com/LeemonWorks/HiProx" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/LeemonWorks/HiProx/releases/latest" target="_blank" rel="noopener">发布页</a>
+      <a href="https://github.com/LeemonWorks/HiProx/releases" target="_blank" rel="noopener">全部版本</a>
+      <a href="https://github.com/LeemonWorks/HiProx/issues" target="_blank" rel="noopener">Issues</a>
+      <a href="https://github.com/LeemonWorks/HiProx/discussions" target="_blank" rel="noopener">Discussions</a>
+    </nav>
+    <p class="foot-note">HiProx v5.0.1（Windows x64，HiProx Core 1.2.1），版本信息以发布页为准。使用限制见<a href="#boundaries">使用限制与注意事项</a>。页面截图为 5.0 系列界面 · 示例数据，节点与数值不代表实际线路表现。</p>
+  </div>
+</footer>
+
+<template id="llms-txt"># HiProx
+&gt; HiProx 5.0.1，Windows x64 开源代理客户端，内置基于 Mihomo 源码自研优化的 HiProx Core 1.2.1 内核。节点延迟（探测三次，取成功样本的中位数）与下载估速并列、快速/智能/深度测速、30 天本地历史、稳定优先切换、订阅自动命名与更新预览、智能 DNS 默认关闭。GPL-3.0-only，需自备订阅，不提供节点，不承诺固定出口 IP。版本信息以发布页为准。
+- 下载: https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe （安装包未签名，核对 SHA256SUMS）
+- 发布页: https://github.com/LeemonWorks/HiProx/releases/latest
+- 源码: https://github.com/LeemonWorks/HiProx
+- 内核源码: https://github.com/LeemonWorks/HiProx/tree/main/core
+- 内核改动记录: https://github.com/LeemonWorks/HiProx/blob/main/core/HIPROX.md
+- 问题反馈: https://github.com/LeemonWorks/HiProx/issues
+</template>
+<dialog class="lightbox" id="lightbox" aria-label="截图放大查看">
+  <div class="lb-wrap">
+    <img id="lb-img" src="docs/images/dashboard.png" alt="放大的 HiProx 5.0 系列界面截图，示例数据">
+    <button type="button" class="close" id="lb-close" aria-label="关闭放大图">×</button>
+  </div>
+  <p class="lb-cap" id="lb-cap"></p>
+</dialog>
+
+<script>
+(function(){
+  // tabs (scenes + docs share behaviour, scoped per tablist)
+  document.querySelectorAll('[role="tablist"]').forEach(function(list){
+    var tabs = list.querySelectorAll('.tab');
+    tabs.forEach(function(tab){
+      tab.addEventListener('click', function(){
+        tabs.forEach(function(t){
+          t.setAttribute('aria-selected', t === tab ? 'true' : 'false');
+          document.getElementById(t.getAttribute('data-panel')).hidden = t !== tab;
+        });
+      });
+    });
+  });
+
+  // lightbox
+  var dlg = document.getElementById('lightbox');
+  var lbImg = document.getElementById('lb-img');
+  var lbCap = document.getElementById('lb-cap');
+  document.querySelectorAll('[data-lightbox]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      lbImg.src = btn.getAttribute('data-lightbox');
+      lbCap.textContent = btn.getAttribute('data-cap') || '';
+      if (dlg.showModal) dlg.showModal();
+    });
+  });
+  document.getElementById('lb-close').addEventListener('click', function(){ dlg.close(); });
+  dlg.addEventListener('click', function(e){ if (e.target === dlg) dlg.close(); });
+
+  // copy buttons
+  document.querySelectorAll('.copy-btn').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var text = btn.getAttribute('data-copy');
+      var label = btn.textContent;
+      function done(){ btn.textContent = '已复制'; setTimeout(function(){ btn.textContent = label; }, 1600); }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function(){ fallback(); });
+      } else fallback();
+      function fallback(){
+        var ta = document.createElement('textarea');
+        ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); done(); } catch(e) { btn.textContent = '请手动复制'; }
+        document.body.removeChild(ta);
+      }
+    });
+  });
+
+  // strategy simulator
+  var fails = 0, switched = false;
+  var log = document.getElementById('sim-log');
+  var routeName = document.getElementById('sim-route-name');
+  var routeTag = document.getElementById('sim-route-tag');
+  var failText = document.getElementById('sim-fail-text');
+  var dots = [document.getElementById('fd1'), document.getElementById('fd2'), document.getElementById('fd3')];
+  function render(){
+    dots.forEach(function(d, i){ d.className = i < fails ? 'hit' : ''; });
+    if (switched) failText.textContent = '已复核原线路并验证备用，已切换驻留，不自动切回';
+    else if (fails === 0) failText.textContent = '0 / 3 轮，未达到切换阈值';
+    else failText.textContent = fails + ' / 3 轮，未达到切换阈值，继续使用主线路';
+  }
+  function addLog(kind, icon, text){
+    var li = document.createElement('li');
+    var ic = document.createElement('span'); ic.className = 'ic ' + kind; ic.textContent = icon;
+    var tx = document.createElement('span'); tx.textContent = text;
+    li.appendChild(ic); li.appendChild(tx);
+    log.insertBefore(li, log.firstChild);
+    while (log.children.length > 5) log.removeChild(log.lastChild);
+  }
+  document.getElementById('sim-spike').addEventListener('click', function(){
+    if (switched) { addLog('ok','✓','当前使用备用线路。延迟波动不触发切换。'); return; }
+    addLog('ok','✓','延迟升至 320 ms。不因延迟变高换线，继续使用主线路。');
+  });
+  document.getElementById('sim-fail').addEventListener('click', function(){
+    if (switched) { addLog('warn','!','当前使用备用线路。如需切换，可手动选择线路。'); return; }
+    fails += 1;
+    if (fails < 3) {
+      addLog('warn','!','本轮多目标探测失败（连续第 ' + fails + ' 轮）。未达到阈值，不切换。');
+    } else {
+      switched = true;
+      routeName.textContent = '东京 02 · 日常';
+      routeTag.textContent = '备用线路 · 驻留中';
+      routeTag.className = 'tag backup';
+      addLog('bad','×','连续 3 轮多目标探测失败，达到阈值。先复核原线路。');
+      setTimeout(function(){
+        addLog('warn','!','原线路复核仍失败。正在验证备用线路。');
+      }, 650);
+      setTimeout(function(){
+        addLog('ok','✓','备用线路验证通过，已切换至东京 02 并驻留。原线路恢复后不自动切回，可手动切回。');
+      }, 1400);
+    }
+    render();
+  });
+  document.getElementById('sim-ok').addEventListener('click', function(){
+    if (switched) { addLog('ok','✓','原主线路已恢复。按稳定优先策略，不自动切回，可手动切回。'); return; }
+    if (fails > 0) { fails = 0; addLog('ok','✓','本轮探测成功，连续失败轮次清零。'); }
+    else addLog('ok','✓','本轮探测成功，继续使用主线路。');
+    render();
+  });
+  document.getElementById('sim-reset').addEventListener('click', function(){
+    fails = 0; switched = false;
+    routeName.textContent = '新加坡 01 · 流媒体';
+    routeTag.textContent = '主线路';
+    routeTag.className = 'tag';
+    log.innerHTML = '';
+    addLog('ok','✓','当前使用主线路。稳定优先策略已启用。');
+    render();
+  });
+  render();
+
+  // FAQ deep link: #faq-... opens docs FAQ panel and the item
+  function openFaqFromHash(){
+    var id = location.hash.replace('#','');
+    if (id.indexOf('faq-') !== 0) return;
+    var item = document.getElementById(id);
+    if (!item) return;
+    document.querySelectorAll('#docs .tab').forEach(function(t){
+      var on = t.getAttribute('data-panel') === 'doc-faq';
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      document.getElementById(t.getAttribute('data-panel')).hidden = !on;
+    });
+    item.open = true;
+    item.scrollIntoView();
+  }
+  window.addEventListener('hashchange', openFaqFromHash);
+  openFaqFromHash();
+})();
+</script>
+</body>
+</html>
