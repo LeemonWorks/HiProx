@@ -1,4 +1,4 @@
-![HiProx 宣传图](docs/images/hero.jpg)
+![HiProx 5.1](docs/images/hiprox51.svg)
 
 [![最新版本](https://img.shields.io/github/v/release/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/releases/latest)
 [![安装包下载量（所有版本，仅 HiProx-Setup.exe）](https://img.shields.io/github/downloads/LeemonWorks/HiProx/HiProx-Setup.exe?label=installer%20downloads)](https://github.com/LeemonWorks/HiProx/releases)
@@ -7,13 +7,26 @@
 
 **[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [官网与使用文档](https://leemonworks.github.io/HiProx/) · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-**5.0.1 正式版** · 新增深度测速队列、30 天本地测速历史和智能 DNS，改进订阅兼容性。[查看 5.0.1 更新说明](docs/release-5.0.1.md) · [4.5.1 升级说明](docs/release-4.5.1.md)
+**[5.1.0 更新说明](docs/release-5.1.0.md)** · 全新侧栏与深色模式，跨筛选多选测速，取消队列后自动收起进度。
 
 如果 HiProx 让你少折腾了一点，欢迎点颗 **⭐ Star**，也请帮忙把[项目主页](https://github.com/LeemonWorks/HiProx)分享给需要的朋友。[取用截图和中英文介绍](docs/promotion.md)
 
 [English](README_EN.md) · [安装与更新](docs/installation.md) · [配置](docs/configuration.md) · [常见问题](docs/faq.md) · [更新日志](CHANGELOG.md) · [社区讨论](https://github.com/LeemonWorks/HiProx/discussions)
 
 HiProx 是一款开源的 Windows x64 代理管理工具。**默认稳定优先：延迟偶尔升高不会换线。** 连续三轮确认失败后先复测原线路，仍失败才验证备用线路；切换成功后，原线路恢复也不会自动切回。使用前请自备订阅或线路。
+
+## 先选线路，再决定要不要切换
+
+**视频会议看延迟，下载大文件看吞吐量。** 在「线路」按延迟排一次，再按下载排一次。点击列名只改变顺序，当前线路保持不变。下载测速会消耗被测线路的流量，建议先筛出几条候选再测。
+
+![HiProx 5.1 线路列表，模拟数据](docs/images/routes51.png)
+
+| 你想做什么 | 在 5.1 里这样用 |
+| --- | --- |
+| 一屏看更多线路 | 选紧凑列表。想比较协议和测速数据，换成卡片。 |
+| 比较不同订阅 | 筛选后选前 N 条，再换一个订阅继续选。开始前查看已选与隐藏数量、下载预算。 |
+| 找回常用线路 | 添加备注，用原名或备注搜索。打开详情查看最近 30 天的本地测速历史。 |
+| 速度不稳定 | 先看结果是否标为参考值。弱网、测速源限流都可能影响结果，建议换时段复测。 |
 
 ## 日常怎么用
 
@@ -47,17 +60,21 @@ HiProx Core 基于开源 [Mihomo](https://github.com/MetaCubeX/mihomo) 持续改
 
 兼容版本和验证范围见[安装说明](docs/installation.md)。
 
-## 界面截图
+## 界面实览
 
-以下为实际界面截图，线路、端口和测试结果均为示例。
+Windows 11 虚拟机截图，线路与读数为示例。点击图片放大。
 
-![HiProx 首页](docs/images/dashboard.png)
+<details>
+<summary>从首页到多选测速 · 操作演示</summary>
 
-| 线路与延迟 | 本机代理端口 |
+![从首页到多选测速 · 操作演示](docs/images/tour51.gif)
+
+</details>
+
+| 首页 | 深色模式 |
 | --- | --- |
-| ![线路](docs/images/lines.png) | ![端口设置](docs/images/port.png) |
-
-[关于与许可](docs/images/about.png) · [测速详情](docs/images/benchmark.png) · [测速设置](docs/images/speed-settings.png) · [线路策略](docs/images/strategy.png) · [运行详情](docs/images/runtime.png) · [分享图片与文案](docs/promotion.md)
+| ![Dashboard](docs/images/home51.png) | ![Dark](docs/images/dark51.png) |
+| ![Cards](docs/images/cards51.png) | ![Multi-select](docs/images/select51.png) |
 
 ## 🚀 未来计划
 

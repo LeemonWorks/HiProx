@@ -1,12 +1,12 @@
 # HiProx · 分享素材 / Media kit
 
-[宣传图 / Cover](images/hero.jpg) · [首页 / Dashboard](images/dashboard.png) · [线路 / Routes](images/lines.png) · [端口 / Port](images/port.png)
+[宣传图 / Cover](images/hiprox51.svg) · [首页 / Dashboard](images/home51.png) · [线路 / Routes](images/routes51.png) · [端口 / Port](images/port.png)
 
 截图使用示例数据。Screenshots show example data.
 
-**5.0.1 转发短句** · 延迟偶尔波动，线路不用跟着切。HiProx 5.0.1 新增深度测速队列、30 天本地测速历史和可选智能 DNS，改进订阅兼容性。Windows x64 开源工具，需自备线路。欢迎分享 https://github.com/LeemonWorks/HiProx
+**5.1 转发短句** · 同一组线路，开会和下载该怎么选？HiProx 5.1 让延迟和下载速度并排显示，跨订阅多选也不会丢掉之前的勾选。Windows x64 免费开源，需自备订阅。https://github.com/LeemonWorks/HiProx
 
-**Share 5.0.1** · Keep your route through latency spikes. HiProx 5.0.1 adds queued in-depth tests, 30 days of local test history, and optional Smart DNS, plus better subscription compatibility. Open source for Windows x64. Bring your own proxies. https://github.com/LeemonWorks/HiProx
+**Share 5.1** · Compare latency and downloads side by side. Keep your picks across subscriptions and your current route through latency spikes. Open source for Windows x64. Bring your own proxies. https://github.com/LeemonWorks/HiProx
 
 ## 中文短帖
 

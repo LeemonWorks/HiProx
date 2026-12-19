@@ -1,4 +1,4 @@
-![HiProx promotional banner](docs/images/hero.jpg)
+![HiProx 5.1](docs/images/hiprox51-en.svg)
 
 [![Latest release](https://img.shields.io/github/v/release/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/releases/latest)
 [![Installer downloads (all releases, HiProx-Setup.exe only)](https://img.shields.io/github/downloads/LeemonWorks/HiProx/HiProx-Setup.exe?label=installer%20downloads)](https://github.com/LeemonWorks/HiProx/releases)
@@ -7,13 +7,26 @@
 
 **[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Website and documentation](https://leemonworks.github.io/HiProx/) · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-**5.0.1 stable** · Queued in-depth tests, 30 days of local test history, Smart DNS, and improved subscription compatibility. [5.0.1 release notes](docs/release-5.0.1.md) · [4.5.1 upgrade notes](docs/release-4.5.1.md)
+**[5.1.0 release notes](docs/release-5.1.0.md)** · A new sidebar and dark theme, selections across filters and a queue that clears when cancelled.
 
 If HiProx makes your day easier, please **⭐ star the project** or share the [repository](https://github.com/LeemonWorks/HiProx) with a friend. [Screenshots and sample posts](docs/promotion.md)
 
 [简体中文](README.md) · [Installation and updates](docs/installation.md) · [Configuration](docs/configuration.md) · [FAQ](docs/faq.md) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/LeemonWorks/HiProx/discussions)
 
 HiProx is an open-source proxy manager for Windows x64. **The default stability-first mode stays on your route through latency spikes.** After three consecutive confirmed failures, HiProx retests the current route and verifies a backup if it still fails. After failover, it doesn’t switch back just because the old route recovers. Bring your own subscription or proxy configuration.
+
+## Compare routes before switching
+
+For a call, look at latency. For large downloads, compare throughput. Sort by either column without changing your active route. Download tests use traffic on the route being tested, so start with a shortlist.
+
+![HiProx routes with example data](docs/images/routes51.png)
+
+| Goal | Try this in 5.1 |
+| --- | --- |
+| Fit more routes on screen | Use compact rows, or switch to cards to compare protocols and measurements. |
+| Compare subscriptions | Select the first N matches, change filters and add more. Check hidden selections and the traffic budget before starting. |
+| Find a familiar route | Search by alias or original name and open details for up to 30 days of local test history. |
+| Investigate a slow result | Check the confidence label. Try again later if the connection or test source is congested. |
 
 ## What you can do
 
@@ -47,17 +60,21 @@ HiProx Core builds on [Mihomo](https://github.com/MetaCubeX/mihomo). We focus on
 
 Legacy Windows installation and TUN still need testing on physical machines. See the [installation guide](docs/installation.md) for compatibility details.
 
-## Screenshots
+## Inside HiProx
 
-These screenshots show the actual interface with example routes, port settings, and test results.
+Windows 11 VM screenshots with simulated routes and readings. Select an image to enlarge.
 
-![HiProx dashboard](docs/images/dashboard.png)
+<details>
+<summary>From dashboard to batch tests</summary>
 
-| Routes and latency | Local proxy port |
+![From dashboard to batch tests](docs/images/tour51.gif)
+
+</details>
+
+| Dashboard | Dark mode |
 | --- | --- |
-| ![Routes](docs/images/lines.png) | ![Port settings](docs/images/port.png) |
-
-[About and licenses](docs/images/about.png) · [Benchmark details](docs/images/benchmark.png) · [Test settings](docs/images/speed-settings.png) · [Route strategy](docs/images/strategy.png) · [Runtime details](docs/images/runtime.png) · [Share images and copy](docs/promotion.md)
+| ![Dashboard](docs/images/home51.png) | ![Dark](docs/images/dark51.png) |
+| ![Cards](docs/images/cards51.png) | ![Multi-select](docs/images/select51.png) |
 
 ## 🚀 What's next
 
