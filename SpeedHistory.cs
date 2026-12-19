@@ -5,7 +5,7 @@ partial class Pref {
 
 static class SpeedHistory {
  const string HistoryFile="speed-history.bin",BudgetFile="speed-budget.bin";
- const int Days=30,MaxSignatures=128;
+ const int Days=30,MaxSignatures=1024;
  internal const int MaxHistoryLines=8;
  static readonly object ledgerLock=new(),historyLock=new();
  static readonly Lazy<Ledger> savedLedger=new(()=>Store.Load<Ledger>(BudgetFile));
@@ -78,7 +78,15 @@ static class SpeedHistory {
   ledger=next;
  }
 
- internal static void Record(string signature,DateTime now,int attempts,int passed,double? ms,double? speed){
+ static int pendingWrites;
+ internal static void Flush(){
+  lock(historyLock){
+   if(pendingWrites==0)return;
+   Store.Save(HistoryFile,savedHistory.Value);
+   pendingWrites=0;
+  }
+ }
+ internal static void Record(string signature,DateTime now,int attempts,int passed,double? ms,double? speed,bool batch){
   if(string.IsNullOrEmpty(signature))return;
   lock(historyLock){
    var history=savedHistory.Value;
@@ -99,7 +107,7 @@ static class SpeedHistory {
    var sample=samples.Find(value=>value.Day==day);
    if(sample==null){sample=new(){Day=day};samples.Add(sample);}
    sample.Add(attempts,passed,ms,speed);
-   Store.Save(HistoryFile,history);
+   if(++pendingWrites>=32||!batch)Flush();
   }
  }
 
@@ -125,8 +133,14 @@ static class SpeedHistory {
 
 partial class Engine {
  bool speedHistoryError;
+ void FlushHistory(){
+  try{SpeedHistory.Flush();}
+  catch(Exception error)when(SpeedHistory.StorageError(error)){
+   Log("测速历史保存失败 · "+Shell.ErrorHint(error));
+  }
+ }
  void RecordSpeedHistory(Line line,DateTime now,int attempts,int passed,double? ms,double? speed){
-  try{SpeedHistory.Record(line.Signature,now,attempts,passed,ms,speed);speedHistoryError=false;}
+  try{SpeedHistory.Record(line.Signature,now,attempts,passed,ms,speed,queueStop!=null);speedHistoryError=false;}
   catch(Exception error)when(SpeedHistory.StorageError(error)){
    if(!speedHistoryError)Log("测速历史保存失败 · "+Shell.ErrorHint(error));
    speedHistoryError=true;

@@ -15,7 +15,7 @@
 <PublishSingleFile Condition="'$(Legacy)'!='true'">true</PublishSingleFile>
 <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
 <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
- <AssemblyName>HiProx</AssemblyName><Version>5.1.0</Version><DebugType>none</DebugType>
+ <AssemblyName>HiProx</AssemblyName><Version>5.1.1</Version><DebugType>none</DebugType>
 <NuGetAudit>false</NuGetAudit>
 </PropertyGroup>
 <ItemGroup>

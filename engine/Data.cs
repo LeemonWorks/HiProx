@@ -268,6 +268,7 @@ class Line {
 }
 class ProxyState {
  public string Our {get;set;}
+ public string Pending {get;set;}
  public int? Enabled {get;set;}
  public string Previous {get;set;}
  const string PathKey=@"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
@@ -281,14 +282,20 @@ class ProxyState {
    var s=Store.Load<ProxyState>("restore.bin");
    if(s.Our!="127.0.0.1:"+old||!Own(old))throw new InvalidDataException("系统代理已由其他程序修改");
    using var k=Registry.CurrentUser.OpenSubKey(PathKey,true);
-   string previousAddress=s.Our;
-   s.Our="127.0.0.1:"+port;
+   // Cover both possible registry values if the process stops during a port handoff.
+   s.Pending="127.0.0.1:"+port;
    Store.Save("restore.bin",s);
-   try{k.SetValue("ProxyServer",s.Our);}
-   catch(Exception error){
-    s.Our=previousAddress;
-    try{Store.Save("restore.bin",s);}
-    catch(Exception recovery){
+   try{
+    k.SetValue("ProxyServer",s.Pending);
+    s.Our=s.Pending;s.Pending=null;
+    Store.Save("restore.bin",s);
+   }catch(Exception error){
+    try{
+     string original="127.0.0.1:"+old;
+     if(Equals(k.GetValue("ProxyServer"),"127.0.0.1:"+port))k.SetValue("ProxyServer",original);
+     s.Our=original;s.Pending=null;
+     Store.Save("restore.bin",s);
+    }catch(Exception recovery){
      throw new InvalidDataException("系统代理切换失败，恢复记录未能写回",new AggregateException(error,recovery));
     }
     throw;
@@ -306,7 +313,8 @@ class ProxyState {
   var s=Store.Load<ProxyState>("restore.bin");
   if(s.Our==null)return;
   using var k=Registry.CurrentUser.OpenSubKey(PathKey,true);
-  if(Equals(k.GetValue("ProxyServer"),s.Our)){
+  var current=k.GetValue("ProxyServer");
+  if(Equals(current,s.Our)||s.Pending!=null&&Equals(current,s.Pending)){
    if(Equals(k.GetValue("ProxyEnable"),1)){
     if(s.Enabled.HasValue)k.SetValue("ProxyEnable",s.Enabled.Value);else k.DeleteValue("ProxyEnable",false);
    }

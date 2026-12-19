@@ -7,7 +7,7 @@
 
 **[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [官网与使用文档](https://leemonworks.github.io/HiProx/) · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-**[5.1.0 更新说明](docs/release-5.1.0.md)** · 全新侧栏与深色模式，跨筛选多选测速，取消队列后自动收起进度。
+**[5.1.1 更新说明](docs/release-5.1.1.md)** · 区分实际并发和设置上限，修复测速结果按钮重叠。中途取消后可继续未完成的线路，也可只重测异常线路。
 
 如果 HiProx 让你少折腾了一点，欢迎点颗 **⭐ Star**，也请帮忙把[项目主页](https://github.com/LeemonWorks/HiProx)分享给需要的朋友。[取用截图和中英文介绍](docs/promotion.md)
 

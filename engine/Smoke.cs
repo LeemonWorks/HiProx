@@ -953,10 +953,16 @@ class Smoke {
     await all.RunSpeedQueue(ids51,()=>all.CancelSpeedQueue(),quick:true);
     var stopped51=JsonSerializer.SerializeToElement(all.SpeedState());
     Check(stopped51.GetProperty("cancelled").GetBoolean()&&!stopped51.GetProperty("running").GetBoolean()&&!all.SpeedBusy,"cancel queue");
+    await all.RunSpeedQueue(ids51,()=>all.CancelBenchmark(),quick:true);
+    var interrupted=JsonSerializer.SerializeToElement(all.SpeedState());
+    Check(interrupted.GetProperty("interrupted").GetBoolean()&&!interrupted.GetProperty("cancelled").GetBoolean()&&!all.SpeedBusy,"network interruption is not a user cancellation");
     await all.RunSpeedQueue(ids51,()=>{},quick:true);
     var done51=JsonSerializer.SerializeToElement(all.SpeedState());
     Check(!done51.GetProperty("cancelled").GetBoolean()&&!done51.GetProperty("running").GetBoolean()&&done51.GetProperty("done").GetInt32()==2&&!all.SpeedBusy&&group.Active==active51,"queue rerun");
-    file.WriteLine("queue cancellation, repeat, idle and active route PASS");
+    var snapshot=JsonSerializer.Serialize(all.LastResults(1));
+    await all.Benchmark(other,"standard");
+    Check(snapshot==JsonSerializer.Serialize(all.LastResults(1))&&JsonSerializer.SerializeToElement(all.LastResults(1)).GetProperty("rows").EnumerateObject().Count()==2,"independent queue snapshot");
+    file.WriteLine("queue cancellation, interruption, repeat, snapshot, idle and active route PASS");
    }
    using var e=new Engine(p,file.WriteLine){NetworkAvailable=()=>true,CheckUrl="http://192.0.2.1/check-ip",TestUrl="http://192.0.2.1/generate_204",Alternate="http://192.0.2.2/generate_204"};
    file.WriteLine("start core");

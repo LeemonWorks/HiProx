@@ -14,14 +14,10 @@ partial class Shell{
   if(p.AI!=pref.AI)p.Selections.Remove("AI");
   bool wantTun=tun??live?.TunOn??false;
   if(wantTun&&(smoke||!elevated))throw new InvalidDataException("请以管理员身份运行后手动开启 TUN。");
-  var newCore=new Engine(p,Log){
-#if QA_BUILD
-   NetworkAvailable=Environment.GetCommandLineArgs().Contains("--recovery-test")?()=>true:System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,
-#endif
-   PrepareTun=wantTun,SpeedBudgetMiB=SpeedBudget.Normalize(p.SpeedBudgetMiB)};
   if(!string.IsNullOrEmpty(editedId)){
    var before=live.Lines.Single(x=>x.Id==editedId);
-   var after=newCore.Lines.Single(x=>x.Id==editedId);
+   var editedLines=Line.Build(p);
+   var after=editedLines.Single(x=>x.Id==editedId);
    if(before.Signature!=after.Signature){
     foreach(var key in p.Selections.Keys.ToArray())
      if(p.Selections[key]==before.Signature)p.Selections[key]=after.Signature;
@@ -30,8 +26,14 @@ partial class Shell{
     if(p.Backup==before.Signature)p.Backup=after.Signature;
     if(p.Backup2==before.Signature)p.Backup2=after.Signature;
    }
-   if(p.Favorites.Remove(Key(before)))p.Favorites.Add(Key(after));
+   // 名称、备注、收藏与节点排除随本次编辑迁移；与其他线路同名时保留原标签，避免串用。
+   SubscriptionIntegrity.InheritLabel(p,before,after,editedLines);
   }
+  var newCore=new Engine(p,Log){
+#if QA_BUILD
+   NetworkAvailable=Environment.GetCommandLineArgs().Contains("--recovery-test")?()=>true:System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,
+#endif
+   PrepareTun=wantTun,SpeedBudgetMiB=SpeedBudget.Normalize(p.SpeedBudgetMiB)};
   PrepareJournal(newCore);
   newCore.Sampled=(line,ms)=>{if(live==newCore)MonitorSample(line,ms);};starting=newCore;
   try{

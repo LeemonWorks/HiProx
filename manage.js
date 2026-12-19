@@ -110,7 +110,7 @@ function settings(){
   ['线路与测速',select('普通节点并发数','parallel',Array.from({length:23},(_,i)=>i+2),p.Parallel||12)+select('普通节点首次探测超时（秒）','timeout',[2,3,4,5,6,7,8],p.TimeoutSeconds||3)+select('主线路检测周期（秒）','interval',[10,15,30,60],p.Interval)+
    link('备用、普通节点与定时下载周期',d.strategy?.DownloadMinutes?`下载每 ${d.strategy.DownloadMinutes} 分钟`:'定时下载关闭','strategyDialog()')+
    (d.speed?link('测速颜色、流量预算与自动候选','配置','speedBudgetPanel()')+`<p id="speed-pref-budget">${speedBudgetSummary()}</p>`:'')+
-   '<small>增加并发或缩短周期会增加资源和流量消耗。保存后新探测生效。</small>'],
+   '<small>普通节点并发数是延迟检测上限。弱网自动降低，Hysteria2 同时最多探测 2 条，复核最多 2 条，下载逐条进行。增加并发会占用更多资源。保存后新探测生效。</small>'],
  ['稳定性',`<div class="hint">${policyLabel()}。网站响应和出口 IP 变化只提醒。</div>`+link('主线路与备用',shortName(node(d.active)||{name:'等待线路'}),"go('lines')")+link('地区偏好与服务分流',p.Region||'自动选择','routing()')+link('地区、协议与节点排除',(p.Exclude||[]).length+' 项','filters()')+link('自定义规则',d.direct?'直连模式已暂停':d.global?'全局模式已暂停':(d.rules||[]).filter(x=>x.Enabled).length+' 条启用',"go('rules')")],
  ['订阅',check('auto','按各订阅周期自动更新',p.Auto)+check('warn','在订阅页提醒余量不足或即将到期',p.WarnUsage!==false)+`<small>剩余不超过 ${d.ui?.Quota??15}% 或 ${d.ui?.Days??7} 天内到期时提示。缺少数据时不估算。</small>`+link('订阅管理',d.sources.length+' 份来源',"go('subs')")],
  ['出口监测',link('主线路出口',d.mainExit?.period?d.mainExit.period+' 秒':'手动','exitDialog()')+check('notify','连续 3 次出口变化或检测中断时提醒（持续异常只提醒一次）',p.NotifyExit!==false)+link('服务出口监测',secs(d.health.interval),'configureHealth()')+link('网站连通性',secs(d.websites.interval),'siteSettings()')+link('网络诊断与出口历史','查看详情',"go('diagnostics')")+`<small>监测周期在各自面板单独保存。检测将向对应服务发送不带登录信息的请求。</small>`],

@@ -16,7 +16,7 @@
 
 ## 升级与修复
 
-5.1.0 继续使用统一安装包。从 [GitHub 正式发布页](https://github.com/LeemonWorks/HiProx/releases/latest) 获取安装包，并核对页面标示的版本和随附校验文件。已有安装可原地升级；在线更新不可用时，可退出旧版后运行新版安装包。功能和默认值见[中英文发布说明](release-5.1.0.md)。
+从 [GitHub 正式发布页](https://github.com/LeemonWorks/HiProx/releases/latest) 下载统一安装包并核对该版本的 SHA256SUMS。从 5.1.0 升级至 5.1.1 时，向导会自动退出并重新打开客户端，连接会短暂中断。静默升级前请先退出客户端。详见[中英文发布说明](release-5.1.1.md)。
 
 4.5.1 起优先从正式发布页读取 releases.win.json，连接失败时改用 GitHub API。两个入口都依赖 GitHub 网络可达。4.5.0 及更早版本可能遇到 API 限流，此时请直接下载最新安装包。相同版本不会在线覆盖，若需修复，请退出应用后重新运行同版本安装包。
 

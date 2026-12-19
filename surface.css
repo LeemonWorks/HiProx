@@ -56,11 +56,8 @@ body[data-page=lines] #app .directory{min-height:0!important;height:auto!importa
 #app .directory .browser .findrow{display:flex!important;gap:8px!important;flex-wrap:nowrap;margin:0!important}
 #app .directory .browser .findrow select{width:auto!important;max-width:128px}
 #app .directory .browser .findrow #q{flex:1}
-#app .directory .browser:not(:has(.speed-picking,progress)) .findrow{padding-right:203px}
-#app .directory .browser:has(#speedQueueBar .row>:nth-child(4)) .findrow{padding-right:0}
 #app .directory .browser #speedQueueBar{margin:0!important}
 #app .directory .browser:has(.speed-picking) #speedQueueBar{background:var(--mintR);padding:6px 12px;border-radius:10px}
-#app .directory .browser:has(.speed-picking) #speedQueueBar>small{display:none}
 #app .cols51{display:grid;grid-template-columns:2fr 1fr 1fr 1.2fr 1fr 95px!important;gap:0!important;padding:0 12px 0 46px!important;line-height:36px;background:var(--paper51);border:1px solid var(--rule51);border-radius:12px 12px 0 0;margin-bottom:-9px}
 #app .cols51 span:nth-child(n){position:static;text-align:left}
 #app .cols51 span:last-child{text-align:right;padding-right:14px}
@@ -400,3 +397,14 @@ body[data-page=connections] #app #connections .monitor-table td{padding-block:4p
 body[data-dark=yes] #modal .dragSiteR,body[data-dark=yes] #app #connections small,body[data-dark=yes] #modal #aliasEditR small{color:#bbcdc6}
 body[data-dark=yes] #modal .outline,body[data-dark=yes] #app .prefsR .outline{border-color:#536b63!important;color:var(--ink51)}
 body[data-dark=yes] #modal :is(input,textarea,select):not([type=checkbox],[type=radio]){color:var(--ink51);background-color:var(--base51);border-color:#52655e}
+
+#app .directory .browser #speedQueueBar>small{display:block;margin-top:6px;line-height:1.5}
+#app .directory .browser #speedQueueBar .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#app .directory .browser #speedQueueBar .row>small{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+#app .directory .browser #speedQueueBar .row>button{flex:none;white-space:nowrap}
+#app .directory .browser #speedQueueBar .speed-phases{display:flex;gap:12px;flex-wrap:wrap}
+#app .directory .browser #speedQueueBar .speed-phases>span{flex:1 1 125px;min-width:0}
+.queue-results{display:grid;gap:8px;min-width:0}
+.queue-results button.outline{display:grid;gap:4px;text-align:left;white-space:normal;height:auto;min-width:0;padding:10px 12px;overflow-wrap:anywhere}
+.queue-results small{line-height:1.5}
+.queue-summary{line-height:1.7;overflow-wrap:anywhere}

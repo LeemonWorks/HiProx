@@ -355,7 +355,7 @@ class Route(string key,string region,List<Line> pool){
  }
   internal void ResetNetwork(){
    CancelBenchmark();
-   if(queueStop==null){queueStages.Clear();queueTotal=0;}
+
     foreach(var line in Lines)if(line.Bench.Running=="")line.Bench.Clear();
    ResetProbeEvidence(Now);
   }

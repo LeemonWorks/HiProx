@@ -131,10 +131,6 @@ body[data-dark=yes] #app .directory #list .station .reading.level1 strong{color:
 body[data-dark=yes] #app .directory #list .station .reading.level2 strong{color:#ffd18c}
 #app #speedQueueBar .bulk51{width:106px}
 #app .directory .browser{position:relative}
-#app .directory .browser:not(:has(.speed-picking,progress)) .findrow{padding-right:235px;grid-template-columns:minmax(100px,1.5fr) repeat(3,minmax(0,1fr))}
-#app .directory .browser:not(:has(.speed-picking,progress)) #speedQueueBar{position:absolute;right:0;top:3px}
-#app .directory .browser:has(#speedQueueBar .row>:nth-child(4)) .findrow{padding-right:0}
-#app .directory .browser:has(#speedQueueBar .row>:nth-child(4)) #speedQueueBar{position:static}
 #app .directory .findrow select{font-size:13px;padding-inline:7px 20px}
 #app .dashboard51 .clayScope .c .services{padding:12px!important;height:100%;box-sizing:border-box}
 #app .dashboard51 .clayScope .c .services .grid{scrollbar-width:thin;gap:5px;grid-template-rows:repeat(3,46px);padding:0}
@@ -149,8 +145,6 @@ body[data-dark=yes] #app .directory #list .station .reading.level2 strong{color:
 #app .frequent51 .favRow51{border-radius:0;min-height:38px}
 #app .favRow51 .node-readings{justify-content:space-around}
 @media(max-width:1010px){
-#app .directory .browser:not(:has(.speed-picking,progress)) .findrow{padding-right:0}
-#app .directory .browser:not(:has(.speed-picking,progress)) #speedQueueBar{position:static}
 #hdr .c .dock{gap:8px;padding:8px!important}
 #hdr .c .dock nav{gap:2px}
 #hdr .c .dock nav button{height:45px!important}
@@ -165,8 +159,6 @@ body #app .sourcecards .sourcepanel{min-width:0;padding:16px}
 #app .latest51 .between{padding:9px 0;border-top:1px solid var(--rule51);gap:15px}
 .latest51 b{overflow-wrap:anywhere}
 #app .prefgrid .prefnav button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent)}
-#app .directory .browser:not(:has(.speed-picking,progress)) .findrow{padding-right:211px;grid-template-columns:minmax(90px,1.4fr) repeat(3,minmax(0,1fr))}
-#app .directory .browser:has(#speedQueueBar .row>:nth-child(4)) .findrow{padding-right:0}
 #app .directory .findrow select{padding-inline:7px 12px!important}
 #app .directory .browser:has(.speed-picking) .cols51{padding-left:38px!important;padding-right:68px!important}
 #app .directory .browser:has(.speed-picking) .cols51 span:last-child{display:none}
@@ -179,7 +171,6 @@ body[data-narrow=yes] #hdr .c .dock nav button{justify-content:center!important}
 body[data-narrow=yes] #hdr .dock .brand{font-size:0!important;gap:0;justify-content:center;padding:0}
 body[data-narrow=yes] .theme51{flex-direction:column}
 @media(max-width:1010px){
-#app .directory .browser:not(:has(.speed-picking,progress)) .findrow{padding-right:0}
 #app .directory .browser:has(.speed-picking) .cols51 span:nth-child(4){left:auto;right:128px}
 }
 @media(max-width:930px){body #app .sourcecards{grid-template-columns:minmax(0,1fr)}}

@@ -212,12 +212,12 @@ for(const action of ["addSource()"]){
 }
 assert.match($('hdr').innerHTML,/aria-label="订阅" aria-current="page"/)
 addSource();assert.match($('modal').innerHTML,/HTTPS 订阅地址/);hide()
- assert.match(settings(),/HiProx 5\\.1\\.0 · Windows/)
+ assert.match(settings(),/HiProx 5\\.1\\.1 · Windows/)
 
 const settingsApp=$('app')
 go('settings')
 const settingsHtml=settingsApp.innerHTML
- assert.match(settingsHtml,/当前版本：HiProx 5\\.1\\.0/)
+ assert.match(settingsHtml,/当前版本：HiProx 5\\.1\\.1/)
 assert.ok(settingsHtml.indexOf('设置</h1>')<settingsHtml.indexOf('软件更新'))
 assert.ok(settingsHtml.indexOf('软件更新')<settingsHtml.indexOf('备份与恢复'))
 assert.match(settingsHtml,/GitHub Releases/)
@@ -736,6 +736,11 @@ assert.equal(savedOptions.length,0)
    assert.equal(speedProgress(),'')
    assert.doesNotMatch(speedQueueBar(),/<progress|取消队列/)
    assert.match(speedQueueBar(),/上次结果/)
+   assert.equal(queueOutcome(d.speed.queue),'已取消')
+   assert.equal(queueOutcome({done:0,total:3,interrupted:true}),'异常中断')
+   assert.equal(queueOutcome({done:2,total:2,insufficient:1}),'部分完成')
+   assert.equal(queueOutcome({done:2,total:2,failed:2}),'全部失败')
+   assert.equal(queueOutcome({done:2,total:2}),'全部完成')
    delete d.speed.queue
 
    speedBudgetPanel()

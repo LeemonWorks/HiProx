@@ -85,7 +85,7 @@ partial class Engine {
     };
    }
   public void CancelBenchmark(){
-   CancelSpeedQueue();
+   queueStop?.Cancel();
    benchStop?.Cancel();
   }
 
@@ -406,7 +406,7 @@ partial class Engine {
    // Delay probes use per-node API calls. Only the routed stages own the shared benchmark port.
    bool parallelDelay=queueOwner!=null&&mode=="standard";
    if(!parallelDelay)benchStop=cancel;
-   if(queueOwner==null)queueStages.Remove(line.Id);
+
    using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
    timeout.CancelAfter(mode=="download"?30000:mode=="standard"?27000:10000);
    var ct=timeout.Token;
@@ -450,7 +450,8 @@ partial class Engine {
      int streak=line.ProbeEpoch==networkEpoch&&BenchReading.Fresh(Now,line.Q.LastAt,TimeSpan.FromMinutes(2))?line.Q.ConsecutiveSuccesses:0;
      for(int i=0;i<3;i++){
       int recent=samples.Count>0?samples.Max():line.Q.LastMs;
-      int seconds=streak>=2&&samples.Count==i?DelayTimeout(line.Type,recent,settings.MainTimeoutSeconds):settings.MainTimeoutSeconds;
+      int configured=Math.Clamp(Pref.TimeoutSeconds,2,8);
+      int seconds=streak>=2&&samples.Count==i?DelayTimeout(line.Type,recent,configured):configured;
       int ms=await MeasureDelay(line,url,seconds,ct,verifyStatus:true)??0;
       ct.ThrowIfCancellationRequested();
       r.Attempts++;
@@ -585,7 +586,7 @@ partial class Shell {
   }
   var main=engine.Routes[0].Active;
   if(!CanAutoDownload(engine,main,minutes)||busy||engine.ReduceProbes||engine.SpeedBusy||engine.Scanning||now<nextDownload)return;
-  nextDownload=now.AddMinutes(minutes);
+  nextDownload=now.AddMinutes(Math.Min(minutes,1));
   RunAutomaticDownloads(engine,main,minutes);
  }
  async void RunAutomaticDownloads(Engine engine,Line main,int minutes){
@@ -600,7 +601,7 @@ partial class Shell {
     var day=DateTime.UtcNow.Date;
     int limit=SpeedHistory.Reserve(day,pref.AutoBudgetMiB);
     autoBudgetError=false;
-    if(limit==0){NotifyAutoBudget(day);break;}
+    if(limit==0){nextDownload=DateTime.UtcNow.AddMinutes(minutes);NotifyAutoBudget(day);break;}
     using var dailyStop=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
     var untilMidnight=day.AddDays(1)-DateTime.UtcNow;
     if(untilMidnight<=TimeSpan.Zero){SpeedHistory.Settle(day,limit,0);break;}
@@ -614,6 +615,7 @@ partial class Shell {
     }
     if(SpeedHistory.Used(day)>=SpeedBudget.AutoBytes(pref.AutoBudgetMiB))NotifyAutoBudget(day);
     if(result.Cancelled)break;
+    if(line==main)nextDownload=DateTime.UtcNow.AddMinutes(minutes);
    }
   }catch(Exception error)when(SpeedHistory.StorageError(error)){
    if(!quitting&&!autoBudgetError)Log("自动下载测速已停止 · 每日预算存取失败 · "+Explain(error));

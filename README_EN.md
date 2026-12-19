@@ -7,7 +7,7 @@
 
 **[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Website and documentation](https://leemonworks.github.io/HiProx/) · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-**[5.1.0 release notes](docs/release-5.1.0.md)** · A new sidebar and dark theme, selections across filters and a queue that clears when cancelled.
+**[5.1.1 release notes](docs/release-5.1.1.md)** · See active probes alongside the configured limit, resume unfinished routes or retry only problem routes. Result buttons no longer overlap.
 
 If HiProx makes your day easier, please **⭐ star the project** or share the [repository](https://github.com/LeemonWorks/HiProx) with a friend. [Screenshots and sample posts](docs/promotion.md)
 

@@ -13,6 +13,7 @@ static class ImportCases
         Limits();
         SubscriptionCompatibility();
         SubscriptionIdentity();
+        SubscriptionIdentityMigration();
         SubscriptionDownloads().GetAwaiter().GetResult();
     }
 
@@ -88,6 +89,123 @@ static class ImportCases
         var changed = fresh with { Body = fresh.Body.Replace("path: /ws", "path: /different") };
         Check(Line.Build(new() { Sources = { changed } })[0].Signature != old[0].Signature,
             "传输值变化不会被视为重复");
+    }
+
+    static void SubscriptionIdentityMigration()
+    {
+        var previous = new Source("订阅", "https://rename.example/list", """
+            proxies:
+              - {type: http, name: 香港01, server: hk.example, port: 8080}
+              - {type: http, name: 日本01, server: jp.example, port: 8080}
+            """, default);
+        var fresh = previous with { Body = """
+            proxies:
+              - {type: http, name: 香港A, server: hk.example, port: 8080}
+              - {type: http, name: 日本A, server: jp.example, port: 8080}
+            """ };
+        var old = Line.Build(new Pref { Sources = { previous } });
+        var lines = Line.Build(new Pref { Sources = { fresh } });
+        var pref = new Pref
+        {
+            Favorites = { "节点/订阅/香港01" },
+            Exclude = { "节点/订阅/日本01", "协议/socks5" },
+            Last = old[0].Signature,
+            Backup = old[1].Signature,
+            Selections = { ["MAIN"] = old[0].Signature }
+        };
+        pref.NodeRemarks["节点/订阅/香港01"] = "专线";
+        SubscriptionIntegrity.InheritLabels(pref, old, lines);
+        Check(pref.Favorites.SequenceEqual(new[] { "节点/订阅/香港A" }) &&
+              pref.Exclude.SequenceEqual(new[] { "节点/订阅/日本A", "协议/socks5" }) &&
+              pref.NodeRemarks.TryGetValue("节点/订阅/香港A", out var alias) && alias == "专线" &&
+              pref.NodeRemarks.Count == 1,
+            "远程改名迁移备注、收藏与节点排除");
+        Check(pref.Last == old[0].Signature && pref.Backup == old[1].Signature &&
+              pref.Selections["MAIN"] == old[0].Signature &&
+              lines.Single(x => x.Signature == pref.Last).Name == "香港A" &&
+              lines.Single(x => x.Signature == pref.Backup).Name == "日本A",
+            "主备与已选线路仍指向同一连接签名");
+
+        var a = new Source("交换", "", """
+            proxies:
+              - {type: http, name: X, server: a.example, port: 8080}
+              - {type: http, name: Y, server: b.example, port: 8080}
+            """, default);
+        var b = a with { Body = """
+            proxies:
+              - {type: http, name: Y, server: a.example, port: 8080}
+              - {type: http, name: X, server: b.example, port: 8080}
+            """ };
+        var oldSwap = Line.Build(new Pref { Sources = { a } });
+        var newSwap = Line.Build(new Pref { Sources = { b } });
+        var swap = new Pref { Favorites = { "节点/交换/X" }, Exclude = { "节点/交换/Y" } };
+        swap.NodeRemarks["节点/交换/X"] = "甲";
+        SubscriptionIntegrity.InheritLabels(swap, oldSwap, newSwap);
+        Check(swap.Favorites.SequenceEqual(new[] { "节点/交换/Y" }) &&
+              swap.Exclude.SequenceEqual(new[] { "节点/交换/X" }) &&
+              swap.NodeRemarks.TryGetValue("节点/交换/Y", out var moved) && moved == "甲" &&
+              swap.NodeRemarks.Count == 1,
+            "换名时一次映射随连接签名迁移");
+        Check(newSwap.Single(x => x.Name == "Y").Signature == oldSwap.Single(x => x.Name == "X").Signature,
+            "换名后名称仍对应原来的连接签名");
+
+        var replaced = a with { Body = a.Body.Replace("a.example", "replacement.example") };
+        var stale = new Pref { Favorites = { "节点/交换/X" }, Exclude = { "节点/交换/X" } };
+        stale.NodeRemarks["节点/交换/X"] = "旧线路";
+        SubscriptionIntegrity.InheritLabels(stale, oldSwap, Line.Build(new Pref { Sources = { replaced } }));
+        Check(stale.NodeRemarks.Count == 0 && stale.Favorites.Count == 0 && stale.Exclude.Count == 0,
+            "同名新连接不继承旧备注、收藏或排除");
+
+        var mixed = new Source("同名", "", """
+            proxies:
+              - {type: http, name: 同名, server: c.example, port: 8080}
+              - {type: http, name: 同名, server: c.example, port: 8081}
+            """, default);
+        var renamed = mixed with { Body = """
+            proxies:
+              - {type: http, name: 甲, server: c.example, port: 8080}
+              - {type: http, name: 乙, server: c.example, port: 8081}
+            """ };
+        var ambiguous = new Pref { Favorites = { "节点/同名/同名" } };
+        ambiguous.NodeRemarks["节点/同名/同名"] = "共用";
+        SubscriptionIntegrity.InheritLabels(ambiguous, Line.Build(new Pref { Sources = { mixed } }),
+            Line.Build(new Pref { Sources = { renamed } }));
+        Check(ambiguous.Favorites.SequenceEqual(new[] { "节点/同名/同名" }) &&
+              ambiguous.NodeRemarks.TryGetValue("节点/同名/同名", out var shared) && shared == "共用",
+            "同名不同配置时不迁移备注与收藏");
+
+        var local = new Source("本地", "", """
+            proxies:
+              - {type: http, name: 旧, server: e.example, port: 8080}
+              - {type: http, name: 邻, server: f.example, port: 8080}
+            """, default);
+        var edited = local with { Body = """
+            proxies:
+              - {type: http, name: 新, server: e.example, port: 8080}
+              - {type: http, name: 邻, server: f.example, port: 8080}
+            """ };
+        var liveLines = Line.Build(new Pref { Sources = { local } });
+        var nextLines = Line.Build(new Pref { Sources = { edited } });
+        var edit = new Pref { Favorites = { "节点/本地/旧" }, Exclude = { "节点/本地/旧" } };
+        edit.NodeRemarks["节点/本地/旧"] = "手工";
+        SubscriptionIntegrity.InheritLabel(edit, liveLines[0], nextLines[0], nextLines);
+        Check(edit.Favorites.SequenceEqual(new[] { "节点/本地/新" }) &&
+              edit.Exclude.SequenceEqual(new[] { "节点/本地/新" }) &&
+              edit.NodeRemarks.TryGetValue("节点/本地/新", out var manual) && manual == "手工" &&
+              edit.NodeRemarks.Count == 1,
+            "本地编辑改名迁移备注、收藏与节点排除");
+        var duplicate = local with { Body = """
+            proxies:
+              - {type: http, name: 旧2, server: e.example, port: 8080}
+              - {type: http, name: 旧2, server: f.example, port: 8080}
+            """ };
+        var duplicateLines = Line.Build(new Pref { Sources = { duplicate } });
+        var collide = new Pref { Favorites = { "节点/本地/旧" } };
+        SubscriptionIntegrity.InheritLabel(collide, liveLines[0], duplicateLines[0], duplicateLines);
+        Check(collide.Favorites.SequenceEqual(new[] { "节点/本地/旧" }),
+            "改名与其他线路同名时保留原标签");
+
+
     }
 
     sealed class SubscriptionHandler(Func<HttpRequestMessage, HttpResponseMessage> reply) : HttpMessageHandler

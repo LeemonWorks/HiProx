@@ -9,24 +9,31 @@ static class SpeedBudget {
 }
 
 partial class Engine {
+ internal readonly Guid LineSession=Guid.NewGuid();
  CancellationTokenSource queueStop;
  int queueBudget,queueTotal,queueDone,queueFailed,queuePartial,queueBytes;
  int delayDone,confirmTotal,confirmDone,downloadTotal,downloadDone,manualParallel,successfulDownloads;
  Line queueActive;
+ bool queueInterrupted,userCancelled;
+ int insufficient,queueLimit,queuePer,quicActive,delayCapacity;
+ DateTime queueStarted,queueEnded;
+ readonly Dictionary<string,object> queueResults=new();
+ internal object LastResults(int generation)=>new{kind="speedResults",generation,started=queueStarted,rows=queueResults};
  bool queueCancelled,queueSmart,queueQuick,queueBaseline,retrying;
  int retryOrigin=-1;
  string queueSource,queueCustom;
  internal static bool ConsistentDelays(List<int> samples)=>samples.Count==2&&
   Math.Abs(samples[0]-samples[1])<=Math.Max(20,Math.Min(samples[0],samples[1])/5);
  readonly Dictionary<string,string> queueStages=new();
- internal void CancelSpeedQueue()=>queueStop?.Cancel();
+ internal void CancelSpeedQueue(){userCancelled=true;queueStop?.Cancel();}
 
  internal object SpeedState()=>new{
+  hy2=quicActive,capacity=delayCapacity,per=queuePer,interrupted=queueInterrupted,insufficient,limit=queueLimit,started=queueStarted,ended=queueEnded,
   baseline=queueBaseline,source=queueSource,retrying,total=queueTotal,done=queueDone,failed=queueFailed,partial=queuePartial,
   bytes=queueBytes+(measuringDownload?queueActive?.Bench.TotalBytes??0:0),active=queueActive?.Id,
    running=queueStop!=null,cancelling=queueStop?.IsCancellationRequested==true,cancelled=queueCancelled,smart=queueSmart,quick=queueQuick,stages=queueStages,
   delayDone,confirmTotal,confirmDone,downloadTotal,downloadDone,successfulDownloads,budget=queueBudget,
-  parallel=queueStop!=null?manualParallel:Scanning?BatchLimit:background.Limit(BackgroundLimit)
+  parallel=queueStop!=null?manualParallel+(queueActive!=null?1:0):Scanning?BatchLimit:background.Limit(BackgroundLimit)
  };
 
  internal async Task RunSpeedQueue(IReadOnlyList<string> ids,Action changed,bool smart=false,bool quick=false,int onceMiB=0,bool baseline=false,int perMiB=0){
@@ -54,6 +61,9 @@ partial class Engine {
   delayDone=confirmTotal=confirmDone=downloadDone=downloadTotal=successfulDownloads=manualParallel=0;
   queueDone=queueFailed=queuePartial=queueBytes=0;
   queueCancelled=false;queueSmart=smart;queueQuick=quick;
+  quicActive=0;delayCapacity=queueLimit=ParallelLimit;queuePer=perMiB;
+  queueInterrupted=userCancelled=false;insufficient=0;
+  queueStarted=Now;queueEnded=default;queueResults.Clear();
   queueStages.Clear();
   foreach(var line in targets)queueStages[line.Id]="排队中";
   void Finish(Line line,string error,bool downloaded=false){
@@ -61,6 +71,9 @@ partial class Engine {
    var r=line.Bench;
    bool partial=error!=""&&(r.Passed>0||r.AlternateMs>0||downloaded);
    queueStages[line.Id]=partial?"部分成功":error!=""?"失败":downloaded&&r.LowConfidence?"样本不足":"完成";
+   if(queueStages[line.Id]=="样本不足")insufficient++;
+   queueResults[line.Id]=new{ms=r.Median,speed=downloaded?r.LastSpeed:null,low=downloaded&&r.LowConfidence,
+    source=downloaded?r.SampleSource:"",error,at=Now};
    queueDone++;
    if(partial)queuePartial++;
    else if(error!="")queueFailed++;
@@ -79,7 +92,6 @@ partial class Engine {
    var retries=new List<(Line Line,int Remaining,string Error,string Note,int Origin)>();
    int reserved=0;
    async Task Measure(Line line,int remaining){
-    manualParallel=1;
     int share=(queueBudget-queueBytes-reserved)/remaining;
     if(perMiB!=0)share=Math.Min(share,perMiB*SpeedBudget.MiB);
     bool downloaded=false;
@@ -111,9 +123,17 @@ partial class Engine {
    bool early=!quick&&targets.Length>1;
    if(early)downloadTotal=targets.Length;
    // Keep the manual queue independent of background throttling after a download.
-   var limit=Math.Min(4,ParallelLimit);
-   var window=new ProbeBudget(Math.Min(3,limit));
-   var running=new List<Task>();
+   var limit=queueLimit;
+   var window=new ProbeBudget(limit);
+   var running=new List<(Task Task,int Cost)>();
+   var deferred=new Queue<Line>();
+   int quic=0;
+   async Task Dispatch(Line line){
+    bool hy2=line.Type=="hysteria2";
+    if(hy2)quicActive++;
+    try{await Delay(line);}
+    finally{manualParallel--;if(hy2)quicActive--;}
+   }
    async Task Delay(Line line){
     await Probe(line,"standard",0);
     var r=line.Bench;
@@ -124,9 +144,10 @@ partial class Engine {
     else queueStages[line.Id]="等待下载";
    }
    try{
-    while(pending.Count>0||running.Count>0||early&&targets.Any(l=>queueStages[l.Id]=="等待下载")){
+    while(pending.Count>0||deferred.Count>0||running.Count>0||early&&targets.Any(l=>queueStages[l.Id]=="等待下载")){
      stop.Token.ThrowIfCancellationRequested();
-     int capacity=Math.Max(2,window.Limit(limit));
+     // Timeouts on a few offline routes should not reduce an entire subscription to two slots.
+     delayCapacity=Math.Max(Math.Min(4,limit),window.Limit(limit));
      if(early){
       var candidate=targets.Where(l=>queueStages[l.Id]=="等待下载")
        .OrderByDescending(l=>l.Bench.Passed==l.Bench.Attempts).ThenBy(l=>l.Bench.Median).FirstOrDefault();
@@ -135,25 +156,31 @@ partial class Engine {
        var r=candidate.Bench;
        early=r.RetryDownload||r.DownloadFailed||r.LowConfidence||r.LastSpeed is not >0;
        queueActive=null;
-       manualParallel=running.Count;
        changed();
        continue;
       }
      }
-     while(running.Count<capacity&&pending.TryPeek(out var next)){
-      // A burst of parallel QUIC handshakes can mask healthy Hysteria2 routes.
-      if(next.Type=="hysteria2"&&running.Count>=2)break;
-      pending.Dequeue();
-      manualParallel=running.Count+1;
-      running.Add(Delay(next));
+     while(!stop.IsCancellationRequested&&running.Count<delayCapacity){
+      // Cap concurrent QUIC handshakes without blocking other protocols behind them.
+      if(quic>=2){
+       while(pending.TryPeek(out var head)&&head.Type=="hysteria2")deferred.Enqueue(pending.Dequeue());
+      }
+      var pool=quic<2&&deferred.Count>0?deferred:pending;
+      if(!pool.TryDequeue(out var next))break;
+      int cost=next.Type=="hysteria2"?1:0;
+      quic+=cost;
+      manualParallel++;
+      running.Add((Dispatch(next),cost));
      }
-     var completed=await Task.WhenAny(running);
-     running.Remove(completed);
+     stop.Token.ThrowIfCancellationRequested();
+     var completed=await Task.WhenAny(running.Select(x=>x.Task));
+     int index=running.FindIndex(x=>x.Task==completed);
+     quic-=running[index].Cost;
+     running.RemoveAt(index);
      await completed;
-     manualParallel=running.Count;
     }
    }finally{
-    if(running.Count>0){stop.Cancel();await Task.WhenAll(running);}
+    if(running.Count>0){stop.Cancel();await Task.WhenAll(running.Select(x=>x.Task));}
    }
    // Recheck complete misses after competing requests have drained.
    var misses=targets.Where(l=>queueStages[l.Id]=="等待复核").OrderBy(l=>l.Type=="hysteria2").ToArray();
@@ -173,7 +200,7 @@ partial class Engine {
     int ms=0,checks=0;
     // Screening saves requests on steady lines, never on a complete miss.
     do{
-     ms=await MeasureDelay(line,url,Strategy.MainTimeoutSeconds,stop.Token,verifyStatus:true)??0;
+     ms=await MeasureDelay(line,url,Math.Clamp(Pref.TimeoutSeconds,2,8),stop.Token,verifyStatus:true)??0;
      stop.Token.ThrowIfCancellationRequested();
      checks++;r.Attempts++;
     }while(ms<=0&&r.Attempts<4);
@@ -186,7 +213,7 @@ partial class Engine {
      var fallback=Strategy.AlternateUrl!=""?Strategy.AlternateUrl:Strategy.TestUrl==""?Alternate:"";
      if(Uri.TryCreate(url,UriKind.Absolute,out var primary)&&Uri.TryCreate(fallback,UriKind.Absolute,out var other)&&
         !string.Equals(primary.IdnHost.TrimEnd('.'),other.IdnHost.TrimEnd('.'),StringComparison.OrdinalIgnoreCase)){
-      int alternate=await MeasureDelay(line,fallback,Strategy.MainTimeoutSeconds,stop.Token,verifyStatus:true)??0;
+      int alternate=await MeasureDelay(line,fallback,Math.Clamp(Pref.TimeoutSeconds,2,8),stop.Token,verifyStatus:true)??0;
       stop.Token.ThrowIfCancellationRequested();
       // Keep different targets out of the primary median and ranking.
       r.AlternateMs=alternate;
@@ -200,14 +227,14 @@ partial class Engine {
    // Keep the next confirmation moving even when one VLESS route uses the full timeout.
    var review=new Queue<Line>(misses);
    async Task Review(){
-    while(review.TryDequeue(out var line))await Confirm(line);
+    try{while(review.TryDequeue(out var line))await Confirm(line);}
+    finally{manualParallel--;}
    }
-   manualParallel=Math.Min(misses.Length,2);
-   await Task.WhenAll(Enumerable.Range(0,manualParallel).Select(_=>Review()));
+   int workers=manualParallel=Math.Min(misses.Length,2);
+   await Task.WhenAll(Enumerable.Range(0,workers).Select(_=>Review()));
    var downloads=targets.Where(l=>queueStages[l.Id]=="等待下载").OrderBy(l=>l.Bench.DelayFailed).ToArray();
    downloadTotal=downloadDone+retries.Count+downloads.Length;
    if(downloadTotal==0)return;
-   manualParallel=1;
    int remaining=downloads.Length;
    foreach(var batch in downloads.Chunk(32)){
     stop.Token.ThrowIfCancellationRequested();
@@ -235,18 +262,20 @@ partial class Engine {
     if(ok&&!item.Line.Bench.LowConfidence)successfulDownloads++;
     Finish(item.Line,error,ok);
    }
-  }catch(OperationCanceledException)when(stop.IsCancellationRequested){queueCancelled=true;}
+  }catch(OperationCanceledException)when(stop.IsCancellationRequested){queueCancelled=userCancelled;}
   finally{
+   queueEnded=Now;queueInterrupted=!queueCancelled&&queueDone<queueTotal;
    foreach(var line in targets)
-    if(queueStages[line.Id] is not ("完成" or "失败" or "部分成功" or "样本不足"))queueStages[line.Id]=stop.IsCancellationRequested?"已取消":"中断";
-   manualParallel=0;queueActive=null;retrying=false;retryOrigin=-1;
+    if(queueStages[line.Id] is not ("完成" or "失败" or "部分成功" or "样本不足"))queueStages[line.Id]=queueCancelled?"已取消":"中断";
+   manualParallel=quicActive=0;queueActive=null;retrying=false;retryOrigin=-1;
    queueStop=null;
+   FlushHistory();
    changed();
   }
  }
- internal string SpeedQueueResult()=>queueCancelled?
+ internal string SpeedQueueResult()=>queueInterrupted?$"测速中断 · 已处理 {queueDone}/{queueTotal} 条":queueCancelled?
   $"测速队列已取消 · 完成 {queueDone}/{queueTotal} 条，部分成功 {queuePartial} 条，失败 {queueFailed} 条":
-  $"测速队列已完成 · {queueDone}/{queueTotal} 条，部分成功 {queuePartial} 条，失败 {queueFailed} 条";
+  $"测速队列已完成 · {queueDone}/{queueTotal} 条，样本不足 {insufficient} 条，部分成功 {queuePartial} 条，失败 {queueFailed} 条";
 }
 
 partial class Shell {
@@ -259,17 +288,20 @@ partial class Shell {
   autoUsedBytes=smoke?0:SpeedHistory.VisibleUsed(DateTime.UtcNow.Date),history=Array.Empty<SpeedHistory.LineRow>()
  };
  bool HandleSpeedCommand(string op,JsonElement message){
-   if(op is not ("speedViewport" or "speedQueue" or "speedCancel" or "speedHistory"))return false;
+   if(op is not ("speedViewport" or "speedQueue" or "speedCancel" or "speedHistory" or "speedResults"))return false;
   if(!ready||quitting||smoke||!message.TryGetProperty("generation",out var gen)||
      gen.ValueKind!=JsonValueKind.Number||!gen.TryGetInt32(out int value)||value!=generation)return true;
   var engine=live;
   if(engine==null)return true;
-   if(op=="speedHistory"){
+   if(op=="speedResults"){
+    view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(engine.LastResults(generation)));
+   }else if(op=="speedHistory"){
     SendSpeedHistory(engine,message);
    }else if(op=="speedViewport"){
    engine.SetSpeedViewport(ReadSpeedIds(message,Engine.SpeedViewportLimit));
   }else if(op=="speedCancel"){
     scheduledStop?.Cancel();
+    engine.CancelSpeedQueue();
     engine.CancelBenchmark();
    Render();
   }else if(!busy){

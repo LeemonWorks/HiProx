@@ -151,6 +151,25 @@ partial class Shell {
     index=Object.fromEntries(lines.map(x=>[x.id,x]));d.settings.LineView='list';render()
     """);
     await Screen("list51");
+    await Script("window.originalQueue=d.speed.queue;d.speed.queue={quick:true,total:3,done:2,partial:0,failed:1,interrupted:true,bytes:0,stages:{L0:'完成',L1:'失败',L2:'中断'}};render()");
+    foreach(var width in new[]{900,1050,1280}){
+     Width=width;
+     await Task.Delay(350);
+     if(width==1050)await Screen("qtool511");
+     await Script("""
+      const rect=$('speedQueueBar').getBoundingClientRect()
+      if(rect.top<document.querySelector('.findrow').getBoundingClientRect().bottom-1||rect.right>innerWidth+1)throw Error('toolbar overlap')
+      lastQueue51()
+      if(!document.querySelector('.queue-results')||!$('modal').innerText.includes('异常中断')||!$('modal').innerText.includes('未完成 1'))throw Error('batch summary')
+      const buttons=[...document.querySelectorAll('#modal .dialog-footer button')].map(b=>b.getBoundingClientRect())
+      if(buttons.length!==3||buttons.some((a,i)=>buttons.slice(i+1).some(b=>a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom)))throw Error('batch actions overlap')
+      """);
+     if(width==1050)await Screen("qres511");
+     await Script("hide()");
+    }
+    Width=1140;
+    await Script("d.speed.queue=originalQueue;render()");
+    result.WriteLine("queue toolbar and results at three widths PASS");
     await Script("toggleSpeedPicking();selectVisible(false,47);if(speedSelection.size!==47)throw Error('pick47');selectVisible(true);if(speedSelection.size!==52)throw Error('invert52');selectVisible(false);if(speedSelection.size!==99)throw Error('all99');d.settings.LineView='dense';list()");
     await Screen("pick51");
     await Script("""
@@ -161,6 +180,7 @@ partial class Shell {
      if(speedSelection.size!==47||document.querySelector('.station .star'))throw Error('input selection')
      onlySelected51=true;chooseSource(1)
      if(onlySelected51||speedSelection.size!==47||visibleLines().length!==33)throw Error('cross filter')
+     if(!$('speedQueueBar').innerText.includes('筛选外另选'))throw Error('hidden selection warning')
      chooseSource(-1);$('list').scrollTop=$('list').scrollHeight;renderLineWindow(true)
      if(!$('list').querySelector('[data-id="L98"]'))throw Error('virtual last')
      speedMode='智能';reviewQueue51()

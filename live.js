@@ -418,10 +418,14 @@ function speedProgress(){
  if(q?.running){
   const state=q.cancelling?'正在取消队列':q.smart?'智能测速队列':q.quick?'快速测速队列':'深度测速队列'
   if(Number.isFinite(q.delayDone)){
-   const stage=q.running&&!q.cancelling?(q.active&&q.delayDone<q.total?q.stages[q.active]:q.confirmDone<q.confirmTotal?`复核延迟 ${q.confirmDone}/${q.confirmTotal}`:q.delayDone<q.total?`测延迟 · ${q.parallel} 条并发`:q.stages?.[q.active]||'收尾中'):state
+   const hy=q.hy2?' · 含 Hysteria2 '+q.hy2+'/2':''
+   const cap=q.capacity&&q.capacity<q.limit?' · 当前限至 '+q.capacity:''
+   const delay=`测延迟 · ${q.parallel} 条并发${q.limit?' / 上限 '+q.limit:''}${hy}${cap}`
+   const stage=q.cancelling?state:q.active?q.stages?.[q.active]||'测下载':q.confirmDone<q.confirmTotal?
+    `复核延迟 ${q.confirmDone}/${q.confirmTotal} · ${q.parallel} 条并发`:q.delayDone<q.total?delay:'收尾中'
    const used=q.quick?'':` · 正文 ${mibText(q.bytes)} / ${q.budget/1048576} MiB`
-   const successes=q.done-q.failed-(q.partial||0)
-   return `${q.baseline?'基准 · '+esc(q.source)+' · ':q.retrying?'队尾重试 · ':''}${stage}${q.active?' · '+short(node(q.active)):''} · 完成 ${successes} · 部分成功 ${q.partial||0} · 失败 ${q.failed}${used}`
+   const successes=q.done-q.failed-(q.partial||0)-(q.insufficient||0)
+   return `${q.baseline?'基准 · '+esc(q.source)+' · ':q.retrying?'队尾重试 · ':''}${stage}${q.active?' · '+short(node(q.active)):''} · 完整通过 ${successes} · 样本不足 ${q.insufficient||0} · 部分成功 ${q.partial||0} · 失败 ${q.failed}${used}`
   }
   return `${state} ${q.done}/${q.total} · 部分成功 ${q.partial||0} · 失败 ${q.failed} · 已采样 ${mibText(q.bytes)}${q.active?' · '+short(node(q.active)):''}`
  }
@@ -434,7 +438,7 @@ function speedProgressBar(){
  if(q?.running&&q.total&&Number.isFinite(q.delayDone)){
   const bar=(label,n,total)=>`<span>${label} <b>${total?n+'/'+total:'待定'}</b><progress aria-label="${label}" value="${n}" max="${total||1}"></progress></span>`
   const downloads=q.downloadTotal?bar('下载',q.downloadDone,q.downloadTotal):q.delayDone===q.total&&!(q.confirmDone<q.confirmTotal)||!q.running?'<span>无下载任务</span>':bar('下载',0,0)
-  return `<div class="speed-phases">${bar('延迟',q.delayDone,q.total)}${q.quick?'':downloads}</div>`
+  return `<div class="speed-phases">${bar('延迟',q.delayDone,q.total)}${q.confirmTotal?bar('复核',q.confirmDone,q.confirmTotal):''}${q.quick?'':downloads}</div>`
  }
  if(q?.running&&q.total>0)return `<progress aria-label="队列完成进度" value="${q.done}" max="${q.total}"></progress>`
  return d.speedBusy||pendingBenchmark?'<progress aria-label="测速进行中"></progress>':''
@@ -462,10 +466,43 @@ function speedQueueBar(){
  ${working?`<small role="status">${speedProgress()}</small>${q?.running?btn('取消队列','cancelSpeedQueue()','outline',q.cancelling?'disabled':''):one?btn('取消测速','cancelActiveBenchmark()','outline',pendingBenchmark?'disabled':''):''}`:speedPicking?controls+choose+(q?.total?btn('上次结果','lastQueue51()','link'):''):btn(ico('routes',15)+' 测延迟',"planR(orderedLines().filter(x=>!x.excluded).map(x=>x.id))",'outline',d.scanning||!scope51()?'disabled':'')+choose+(q?.total?btn('上次结果','lastQueue51()','link'):'')}
  </div>${working?speedProgressBar():speedPicking?`<small>筛选内 ${scope.size} 条 · 已选 ${selected-hidden} 条${hidden?' · 筛选外另选 '+hidden+' 条，也会测速':''}</small>`:''}</div>`
 }
+function queueOutcome(q){
+ if(q.cancelled)return '已取消'
+ if(q.interrupted||q.done<q.total)return '异常中断'
+ if(q.failed===q.total)return '全部失败'
+ return q.failed||q.partial||q.insufficient?'部分完成':'全部完成'
+}
 function lastQueue51(){
  const q=d.speed.queue
  if(!q?.total||q.running)return
- panel('上次测速结果',`<p>${q.cancelled?'已取消':'已完成'} · ${q.done} / ${q.total} 条，部分成功 ${q.partial} 条，失败 ${q.failed} 条。正文 ${mibText(q.bytes)}</p>`+Object.entries(q.stages||{}).map(([id,v])=>node(id)?btn(short(node(id))+' · '+esc(v),`details('${id}')`,'outline block'):'').join(''))
+ panel('上次测速结果','<p id="queueLoading">正在读取本批结果…</p>','queueResults')
+ if(d.lineSession)window.chrome.webview.postMessage({op:'speedResults',generation:d.generation})
+ else showQueueResults(q,{})
+ setTimeout(()=>{if(activeDialog==='queueResults'&&$('queueLoading'))$('queueLoading').innerHTML='暂时无法读取。'+btn('重试','lastQueue51()','link')},5000)
+}
+const queueMode=q=>q.quick?'快速':q.smart?'智能':q.baseline?'基准':'深度'
+function retryQueue51(resume){
+ const q=d.speed.queue
+ const ids=Object.entries(q.stages).filter(([id,v])=>node(id)&&!node(id).excluded&&(resume?['中断','已取消'].includes(v):['失败','部分成功','样本不足'].includes(v))).map(([id])=>id)
+ if(!ids.length)return toast('没有可重测的线路','warning')
+ planR(ids,queueMode(q),q.per||2)
+}
+function showQueueResults(q,rows){
+ if(activeDialog!=='queueResults'||!q||q.running)return
+ const values=Object.entries(q.stages||{})
+ const time=q.ended?new Date(q.ended).toLocaleString():''
+ const seconds=q.started&&q.ended?Math.max(0,Math.round((Date.parse(q.ended)-Date.parse(q.started))/1000)):0
+ const low=Object.values(rows).filter(r=>r.low).length
+ const partial=(q.partial||0)+(q.insufficient||0)
+ const success=q.done-(q.failed||0)-partial
+ const actions=(q.done<q.total?btn('继续未完成','retryQueue51(true)','outline'):'')+(q.failed||q.partial||q.insufficient?btn('重测异常线路','retryQueue51(false)','solid'):'')+btn('关闭','hide()','outline')
+ const list=values.map(([id,v])=>{
+  const r=rows[id],x=node(id)
+  if(!x)return ''
+  const facts=[r?.at?new Date(r.at).toLocaleTimeString():'',r?.ms!=null?r.ms+' ms':'',r?.speed!=null?speedText(r.speed)+(r.low?'（仅供参考）':''):'',r?.source,r?.error].filter(Boolean)
+  return btn('<b>'+short(x)+' · '+esc(v==='样本不足'?'部分成功 · 样本不足':v)+'</b>'+(facts.length?'<small>'+esc(facts.join(' · '))+'</small>':''),`details('${id}')`,'outline')
+ }).join('')
+ panel('上次测速结果',`<p class="queue-summary"><b>${queueOutcome(q)} · ${queueMode(q)}测速</b>　${esc(time)} · ${seconds} 秒<br>共 ${q.total} 条 · 成功 ${success} · 部分成功 ${partial} · 失败 ${q.failed||0} · 未完成 ${q.total-q.done}${q.quick?'':'<br>下载质量（单独统计） · 有效 '+(q.successfulDownloads||0)+' · 样本不足 '+low+' · 正文 '+mibText(q.bytes)}</p><small>本批快照 · 点击线路查看最新数据，可能与本次不同。</small><div class="queue-results">${list}</div>`,'queueResults',actions)
 }
 function refreshSpeedSelection(){
  if(onlySelected51&&!busySpeed()){if(!speedSelection.size){onlySelected51=false;return render()}list(true)}
@@ -1172,6 +1209,10 @@ function reportResult(r){
   ${btn('返回节点详情',`details('${r.id}')`,'link block')}`
 }
 function receive(next){
+ if(next.kind==='speedResults'){
+  if(next.generation===d.generation&&next.started===d.speed?.queue?.started)showQueueResults(d.speed.queue,next.rows)
+  return
+ }
  if(next.kind==='speedHistory'){receiveSpeedHistory(next);return}
  if(next.kind==='notice'){displayNotice(next);return}
  if(next.kind==='appUpdateOffer'){showAppUpdate(next);return}
@@ -1194,11 +1235,13 @@ function receive(next){
  if(next.kind==='share'){shareReply(next);return}
  if(waitingUdp&&!next.busy&&d?.busy)waitingUdp=false
  let first=prevGen!==next.generation,was=d
+ const sameLines=first&&next.lineSession&&was?.lineSession===next.lineSession
+ if(sameLines&&activeDialog==='planR'&&planState)planState.generation=next.generation
    if(next.releaseNotes==null&&was?.updateVersion===next.updateVersion)next.releaseNotes=was?.releaseNotes
    d=next;pendingBenchmark=undefined;
-   if(!first&&was?.speed?.queue?.running&&d.speed?.queue&&!d.speed.queue.running)toast(d.speed.queue.cancelled?'测速已取消':'测速结束，在线路页查看上次结果')
+   if(!first&&was?.speed?.queue?.running&&d.speed?.queue&&!d.speed.queue.running)toast('测速'+queueOutcome(d.speed.queue)+'，在线路页查看上次结果')
    if(first){
-    rates=[];speedSelection.clear();speedPicking=false;onlySelected51=false
+    if(!sameLines){rates=[];speedSelection.clear();speedPicking=false;onlySelected51=false}
     clearTimeout(speedHistoryRead?.timer);speedHistoryRead=null
    }
  const updateWasPending=appUpdatePending
@@ -1216,7 +1259,7 @@ function receive(next){
     const matches=d.sources.map((s,i)=>s.name===oldName?i:-1).filter(i=>i>=0)
     sourcePick=matches.length===1?matches[0]:-1
    }
-   if(first){prevGen=d.generation;resetStatsRead();leaveVault();exitLookup=null;if(area>=0&&!lines.some(x=>inSource(x)&&!x.excluded&&x.region===d.areas[area]))area=-3;if(activeDialog&&!['appUpdate','runtime'].includes(activeDialog))hide()}
+   if(first){prevGen=d.generation;resetStatsRead();leaveVault();exitLookup=null;if(area>=0&&!lines.some(x=>inSource(x)&&!x.excluded&&x.region===d.areas[area]))area=-3;if(activeDialog&&!['appUpdate','runtime'].includes(activeDialog)&&!(sameLines&&['planR','queueResults'].includes(activeDialog)))hide()}
   if(activeDialog==='lineReport'){
    if(!node(lineReport.id))hide()
    else refreshLineReportRetry()
