@@ -43,7 +43,7 @@ partial class Shell{
   var process=message.TryGetProperty("process",out var field)?field.GetString():null;
   var draft=new Pref{Rules=rows,RemoteRuleSets=pref.RemoteRuleSets,Google=pref.Google,AI=pref.AI};
   var preview=UserRule.Preview(draft,host,process);
-  var current=pref.Global?("全局模式 · 自定义规则暂停",""):
+  var current=pref.DirectMode?("直连模式 · 自定义规则暂停",""):pref.Global?("全局模式 · 自定义规则暂停",""):
    live==null||live.Dead?("暂无运行中的内核",""):UserRule.Preview(live.Pref,host,process);
   return new{kind="rulePreview",id=message.GetProperty("id").GetInt32(),
    result=preview.Result,current=current.Item1,conflict=preview.Conflict,currentConflict=current.Item2,

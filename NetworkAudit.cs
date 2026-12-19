@@ -1,11 +1,25 @@
 using System.Net.NetworkInformation;
 using Forms=System.Windows.Forms;
 partial class Pref {
+ public string DownloadSource {get;set;}="自动";
+ public string DownloadUrl {get;set;}="";
+ internal void ValidateDownloadSource(){
+  DownloadUrl=(DownloadUrl??"").Trim();
+  if(DownloadSource!="自动"&&!Engine.DownloadNames.Contains(DownloadSource))
+   throw new InvalidDataException("请选择有效的下载测速源");
+  if(DownloadSource!="自定义"&&DownloadUrl=="")return;
+  if(DownloadUrl.Length>2048||!Uri.TryCreate(DownloadUrl,UriKind.Absolute,out var uri)||
+     uri.Scheme!="https"||uri.UserInfo!=""||uri.Fragment!=""||uri.IsLoopback)
+   throw new InvalidDataException("自定义测速源须为支持 Range 的 HTTPS 文件地址，不能含登录信息或片段");
+ }
  public int SpeedBudgetMiB {get;set;}=8;
  public int ExcellentMs {get;set;}=80;
  public double[] DownloadColors {get;set;}=new double[]{0.3,1,2,5,10};
  internal int[] DelayColors()=>new[]{Math.Min(ExcellentMs,Math.Max(0,Ui.Fast-1)),Ui.Fast,Ui.Good,Ui.Slow};
  internal void SetSpeedOptions(JsonElement message){
+  if(message.TryGetProperty("source",out var source))DownloadSource=source.GetString();
+  if(message.TryGetProperty("downloadUrl",out var url))DownloadUrl=url.GetString();
+  ValidateDownloadSource();
   SpeedBudgetMiB=SpeedBudget.Normalize(message.GetProperty("mib").GetInt32());
   if(message.TryGetProperty("autoBudgetMiB",out var daily)){
    AutoBudgetMiB=daily.GetInt32();
@@ -43,7 +57,7 @@ partial class Shell {
    quick.Enabled=active!=null&&!busy&&!e.SpeedBusy;
    var line=pref.Ui.Private?"隐私模式":active?.Name??"暂无线路";
    if(line.Length>22)line=line[..22]+"…";
-   summary.Text=(e.TunOn?"TUN":owned?"系统代理":"未接管")+(pref.Global?" · 全局 · ":" · 规则 · ")+line.Replace("&","&&");
+   summary.Text=(e.TunOn?"TUN":owned?"系统代理":"未接管")+(pref.DirectMode?" · 直连":pref.Global?" · 全局 · ":" · 规则 · ")+line.Replace("&","&&");
    if(active!=null&&!pref.Ui.Private){
     summary.Text+=" · "+CurrentDelayLabel(active);
     if(e.FreshSpeed(active) is double speed)summary.Text+=speed<.001?" · 实测 ＜0.001 MB/s":$" · 实测 {speed:0.###} MB/s";

@@ -22,7 +22,7 @@ Copyright © 2026 LeemonWorks. HiProx 自有程序采用 GNU GPL 第 3 版（GPL
 
 ## 图标
 
-站点图标取自 SVG Logos（Gil Barbara，@iconify-json/logos 1.2.21）和 Simple Icons，见 vendor/sites.json、bundle.cjs。图标集合按 CC0 提供，具体商标权仍归品牌方。仅用于识别对应服务，无合作或背书关系。
+Disney+、Copilot 使用本地绘制的简化标识。其余站点图标取自 SVG Logos（Gil Barbara，@iconify-json/logos 1.2.21）和 Simple Icons，见 vendor/sites.json、bundle.cjs。图标集合按 CC0 提供，具体商标权仍归品牌方。仅用于识别对应服务，无合作或背书关系。
 https://github.com/gilbarbara/logos
 https://github.com/simple-icons/simple-icons
 https://creativecommons.org/publicdomain/zero/1.0/

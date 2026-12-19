@@ -46,7 +46,7 @@ partial class Shell {
    try{
      var info=await engine.LookupExit(line);
      if(quitting||engine!=live||reportGeneration!=generation)return;
-    if(t.Observe(info))Log("节点出口 IP 已变化，保持当前线路");
+    if(t.Observe(info))RecordEvent("节点出口 IP 已变化，保持当前线路");
     journalDirty=true;
     }catch(Exception ex)when(ex is HttpRequestException or OperationCanceledException or IOException or JsonException or InvalidDataException or InvalidOperationException){
     error="查询失败，保留原记录 · "+Explain(ex);

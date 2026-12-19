@@ -1,10 +1,10 @@
 (()=>{
  const modes={
-  manual:['固定使用','故障时手动换线','保留已选主线。没有已选线路时可自动初选。'],
-  stable:['稳定优先','默认 · 仅故障切换','连续失败达到阈值后复测备用，通过才切换。原主线恢复后不自动切回。'],
-   performance:['综合优选','按综合质量','综合分持续领先至少 8 分且复核通过才切换。故障恢复不自动回切。'],
-   speed:['速度优先','按实测下载','有效下载速度持续领先至少 25% 且快 0.1 MB/s 以上，复核通过才切换。不自动开启下载测速，故障恢复不回切。'],
-   latency:['延迟优先','按代理延迟','后台延迟持续降低至少 20% 且快 20 ms 以上，复核通过才切换。故障恢复不自动回切。']
+  stable:['稳定优先','连续失败后复核备用，不因延迟升高切换。','连续失败达到阈值后复测备用，通过才切换。原主线恢复后不自动切回。'],
+  manual:['固定使用','仅手动切换，主线故障时保持等待。','保留已选主线。没有已选线路时可自动初选。'],
+   performance:['综合优选','综合分持续领先 8 分并通过复核。','综合分持续领先至少 8 分且复核通过才切换。故障恢复不自动回切。'],
+   speed:['速度优先','下载速度持续领先 25% 且快 0.1 MB/s 以上。','有效下载速度持续领先至少 25% 且快 0.1 MB/s 以上，复核通过才切换。不自动开启下载测速，故障恢复不回切。'],
+   latency:['延迟优先','延迟持续降低 20% 且快 20 ms 以上。','后台延迟持续降低至少 20% 且快 20 ms 以上，复核通过才切换。故障恢复不自动回切。']
  }
  const failureField=['FailoverFailures','触发故障切换的连续失败次数',1,10,3]
  const fields=[
@@ -203,7 +203,7 @@
      <div class="strategy-threshold"><label for="strategy-FailoverFailures">连续失败阈值</label>
       <button type="button" id="strategy-minus" aria-label="减少一次">−</button><input id="strategy-FailoverFailures" type="number" min="1" max="10" step="1" value="${esc(settings.FailoverFailures??3)}"><button type="button" id="strategy-plus" aria-label="增加一次">+</button></div>
     </div>
-     <p class="strategy-routing">${d.global?'全局模式已暂停服务分流和自定义规则。':'规则模式下，自定义规则优先于服务分流。'}</p>
+     <p class="strategy-routing">${d.direct?'直连模式已暂停分流。':d.global?'全局模式已暂停服务分流和自定义规则。':'规则模式下，自定义规则优先于服务分流。'}</p>
     <div class="strategy-surface strategy-download">
      <div class="strategy-row">
        <label for="strategy-DownloadMinutes">定时下载测速周期</label>

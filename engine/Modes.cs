@@ -11,7 +11,7 @@ partial class Engine {
  static readonly string[] AiDomains="chatgpt.com openai.com oaistatic.com oaiusercontent.com claude.ai anthropic.com".Split();
  internal static IEnumerable<(UserRule Rule,string Source)> OrderedRules(Pref p){
   foreach(var rule in Lan)yield return (rule,"本地地址");
-  if(p.Global)yield break;
+  if(p.Global||p.DirectMode)yield break;
   for(int i=0;i<p.Rules.Count;i++){
    if(p.Rules[i].Enabled)yield return (p.Rules[i].Normalize(),$"第 {i+1} 条");
   }
@@ -25,6 +25,7 @@ partial class Engine {
  }
  public static List<string> BuildRules(Pref p){
   var rules=OrderedRules(p).Select(x=>x.Rule.Compile()).ToList();
+  if(p.DirectMode){rules.Add("MATCH,DIRECT");return rules;}
   if(!p.Global)rules.Add("GEOIP,CN,DIRECT");
   rules.Add("MATCH,MAIN");
   return rules;

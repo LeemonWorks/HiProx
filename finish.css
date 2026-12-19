@@ -985,3 +985,13 @@ body[data-dark=yes] #hdr .tools button.round {background:var(--surface);color:va
 #app .clayScope .services .grid{scrollbar-width:thin}
 #app .clayScope .services .grid::-webkit-scrollbar{height:5px}
 #app .clayScope .services .grid::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px}
+
+#hdr .tools .release-tag,.app-update-entry .release-tag {
+ background:#126549;color:white;border:1px solid #095438;border-radius:12px;
+ padding:6px 11px;font-size:13px;font-weight:650;letter-spacing:0;white-space:nowrap;
+ box-shadow:inset 0 1px 0 #ffffff40,0 2px 4px #12543322
+}
+#hdr .release-tag:hover {background:#084d36}
+#hdr .release-tag:active {transform:translateY(1px)}
+.app-update-entry .row[data-release-heading] {justify-content:flex-start;align-items:center}
+#modal .release-notes {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;max-height:45vh;overflow:auto}

@@ -5,7 +5,7 @@
     ['line','线路','节点或策略组'], ['protocol','协议','TCP、UDP 或入口类型']
   ]
   const pageSize = 40
-  const view = {grouped:false, app:null, sort:'recent', offset:0}
+  const view = {route:"all",grouped:false, app:null, sort:'recent', offset:0}
   const stats = {days:1, key:'', metric:'latency', benchId:''}
   let statsRead,statsSequence=0
   let benchRead
@@ -89,7 +89,7 @@
     const enabled = monitor.fresh && !d.busy
     const protocol = [row.network.toUpperCase(),row.inbound].filter(Boolean).join(' / ')
     return `<tr data-key="${esc(row.id)}">
-      <td>${info(row.host||target||'未知目标',row.host?target:'')}</td>
+      <td><button class="link connTargetR" data-monitor="details">${esc(row.host||target||'未知目标')}</button></td>
       <td>${info(appName(row),row.path)}</td>
       <td>${info(row.line||'—',protocol,row.chain)}</td>
       <td>${info(row.rule||'—',row.rulePayload)}</td>
@@ -118,6 +118,7 @@
     const search = Object.fromEntries(Object.entries(filters).map(([key,value])=>[key,value.trim().toLowerCase()]))
     const all = monitor.rows || []
     const rows = all.filter(row =>
+      (view.route==="all"||(view.route==="direct"?row.line==="直连":row.line&&row.line!=="直连"&&row.line!=="拦截")) &&
       (view.app==null || view.app.key===appKey(row)) &&
       (!search.any || matches(search.any,[appName(row),row.path,row.host,row.ip,destination(row),row.line,row.chain,row.network,row.inbound])) &&
       matches(search.process,[appName(row),row.path]) &&
@@ -162,10 +163,9 @@
     return `<div class="monitor-page" id="connections">
       <div class="between monitor-title"><div><h1 class="bigtitle" id="monitor-title" tabindex="-1">连接管理器</h1><small id="monitor-status">${esc(part.status)}</small></div>
         <button class="outline" id="monitor-pause" data-monitor="pause" ${d.busy?'disabled':''}>${state().paused?'继续刷新':'暂停刷新'}</button></div>
-      <p class="note monitor-note">只显示当前内核跟踪的连接。暂停刷新不会中断流量。</p>
-      <div class="monitor-cards" id="monitor-cards">${part.cards}</div>
+      <details class="connSummaryR"><summary>连接统计与说明</summary><p class="note monitor-note">只显示当前内核跟踪的连接。暂停刷新不会中断流量。</p><div class="monitor-cards" id="monitor-cards">${part.cards}</div></details>
       <section class="panel monitor-panel">
-        <div class="connection-search"><input type="search" aria-label="搜索连接" placeholder="搜索应用、域名、IP、线路或协议" data-monitor-filter="any" value="${esc(filters.any)}"></div>
+        <div class="between routeFilterR"><div class="tabsR">${['all','proxy','direct'].map((v,i)=>`<button data-monitor="route-${v}" aria-pressed="${view.route===v}" class="${view.route===v?'active':''}">${['全部','仅代理','直连'][i]}</button>`).join('')}</div><div class="connection-search"><input type="search" aria-label="搜索连接" placeholder="搜索应用、域名、IP、线路或协议" data-monitor-filter="any" value="${esc(filters.any)}"></div></div>
         <details class="connection-options" ${filterFields.some(([key])=>filters[key])?'open':''}><summary>精确筛选</summary><div class="monitor-filters">${filterFields.map(([key,label,placeholder])=>`<label>${label}<input type="search" data-monitor-filter="${key}" autocomplete="off" placeholder="${placeholder}" value="${esc(filters[key])}"></label>`).join('')}</div>
         </details><div class="monitor-toolbar">
           <div class="seg" role="group" aria-label="连接视图">
@@ -183,7 +183,7 @@
         <div class="monitor-scroll" tabindex="0" role="region" aria-label="活动连接表">
           <table class="monitor-table"><thead id="monitor-head">${part.head}</thead><tbody id="monitor-body">${part.rows}</tbody></table>
         </div>
-        <div class="monitor-toolbar monitor-pager"><button class="outline" data-monitor="prev" ${view.offset?'':'disabled'}>上一页</button>
+        <div class="monitor-toolbar monitor-pager" ${part.last&&!view.offset?'hidden':''}><button class="outline" data-monitor="prev" ${view.offset?'':'disabled'}>上一页</button>
           <small id="monitor-pages">${part.pages}</small><button class="outline" data-monitor="next" ${part.last?'disabled':''}>下一页</button></div>
       </section>
     </div>`
@@ -238,6 +238,7 @@
     byId('monitor-pages').textContent = part.pages
     root.querySelector('[data-monitor="prev"]').disabled = view.offset===0
     root.querySelector('[data-monitor="next"]').disabled = part.last
+    root.querySelector('.monitor-pager').hidden = part.last&&!view.offset
   }
 
   const fmtRange = days => days===1?'24 小时':`${days} 天`
@@ -278,7 +279,50 @@
     return [new Option('全部线路',''),...options]
   }
 
-  function statsPage() {
+  let qualityTab=false,flowDays=7
+  window.setStatsView=(quality,days=flowDays)=>{
+    qualityTab=quality;flowDays=days;render()
+  }
+  function trafficView(){
+    const now=new Date();now.setHours(0,0,0,0)
+    now.setDate(now.getDate()-flowDays+1)
+    const first=now.getTime(),bins=Array.from({length:flowDays===1?8:flowDays===7?7:10},()=>[0,0,false])
+    let down=0,up=0
+    for(const [stamp,dn,ul] of state().traffic||[]){
+      const t=new Date(stamp*1000)
+      if(+t<first||+t>Date.now())continue
+      const day=Math.round((t.setHours(0,0,0,0)-first)/86400000)
+      const i=flowDays===1?Math.floor(new Date(stamp*1000).getHours()/3):Math.floor(day/(flowDays===7?1:3))
+      if(!bins[i])continue
+      bins[i][0]+=dn;bins[i][1]+=ul;bins[i][2]=true;down+=dn;up+=ul
+    }
+    const peak=Math.max(1,...bins.flatMap(([a,b])=>[a,b]))
+    const breakdown=(title,key)=>{
+      const groups=new Map()
+      for(const row of state().rows||[]){
+        const label=key(row)||'未识别'
+        groups.set(label,(groups.get(label)||0)+totalBytes(row))
+      }
+      const top=[...groups].sort((a,b)=>b[1]-a[1]).slice(0,5)
+      const total=[...groups.values()].reduce((a,b)=>a+b,0)
+      const colors=['#298665','#5980d3','#efa94f','#977acb','#67b7b5']
+      let offset=0
+      const stops=top.map(([,n],i)=>colors[i]+' '+offset+'% '+(offset+=total?100*n/total:0)+'%')
+      const ring=key===appName&&total?`<div class="donutR" style="background:conic-gradient(${stops.join(',')},var(--rule51) 0)"><b>${size(total)}</b></div>`:''
+      return `<section class="panel"><h2>${title}</h2>${ring}${top.map(([name,n],i)=>`<div class="between flowEntry"><span>${ring?'<i style="color:'+colors[i]+'">● </i>':''}${esc(name)}</span><b>${size(n)}</b></div>`).join('')||'<small>暂无活动连接</small>'}</section>`
+    }
+    return `<div class="monitor-cards">${[['总流量',down+up],['↓ 下载',down],['↑ 上传',up]].map(([label,n])=>metric(label,bins.some(b=>b[2])?size(n):'—','')).join('')}</div>
+      <section class="panel"><div class="between"><h2>流量趋势</h2><small><b style="color:var(--greenR)">● 下载</b>　<span style="color:#688ae1">● 上传</span></small></div><div class="barsR">${bins.map(([dn,ul,known],i)=>{
+       const label=flowDays===1?String(3*i).padStart(2,'0')+' 时':flowDays===7?(i===6?'今天':(6-i)+' 天前'):(i*3+1)+'–'+(i*3+3)+' 日'
+       return `<button type="button" title="${label}" onclick="this.closest('section').querySelector('output').textContent=this.getAttribute('aria-label')" aria-label="${label} · ${known?'下载 '+size(dn)+' · 上传 '+size(ul):'无记录'}"><i style="height:${dn/peak*79}%"></i><i style="height:${ul/peak*79}%"></i><small>${known?'':'— '}${label}</small></button>`
+      }).join('')}</div><output>仅统计本次客户端运行期间的流量 · 横线表示无记录 · 点击柱状图查看明细</output></section>
+      <div class="splitR">${breakdown('活动连接 · 应用分布',appName)}${breakdown('活动连接 · 线路流量',r=>r.line)}</div>`
+  }
+  function statsPage(){
+    const tabs='<div class="between statsNavR"><div class="tabsR">'+['流量','线路质量'].map((label,i)=>btn(label,'setStatsView('+!!i+')',qualityTab===!!i?'active':'')).join('')+'</div>'+(qualityTab?'':'<div class="tabsR">'+[1,7,30].map(n=>btn(n===1?'今日':'近 '+n+' 天','setStatsView(false,'+n+')',flowDays===n?'active':'')).join('')+'</div>')+'</div>'
+    return tabs+(qualityTab?qualityStatsPage():'<div id="trafficR">'+trafficView()+'</div>')
+  }
+  function qualityStatsPage() {
     const data = state().stats
     const options = lineOptions(data).map(option=>{
       option.defaultSelected = option.value===stats.key
@@ -450,7 +494,8 @@
   }
 
   function monitorRefresh() {
-    if (page==='stats') refreshStats()
+    if(page==='stats'&&!qualityTab&&byId('trafficR'))sync(byId('trafficR'),Object.assign(document.createElement('div'),{id:'trafficR',innerHTML:trafficView()}))
+    else if (page==='stats') refreshStats()
     else if (page==='connections') {
       const connections = byId('connections')
       if (connections) refreshConnections(connections)
@@ -471,7 +516,7 @@
     panel('从连接创建规则',`<p><b>${target}</b> · ${app}</p>
       <label for="monitor-rule-type">匹配方式</label><select id="monitor-rule-type"><option value="DOMAIN">完整域名</option><option value="DOMAIN-SUFFIX">该域名及其子域名</option>${row.process?.toLowerCase().endsWith(".exe")?`<option value="PROCESS-NAME">应用 · ${esc(row.process)}</option>`:""}</select>
       <label for="monitor-rule-action">分流动作</label><select id="monitor-rule-action"><option value="MAIN">主线路</option><option value="DIRECT">直连</option><option value="REJECT">拦截</option></select>
-      <p>规则将插入自定义规则首位，本地和局域网直连仍优先。${d.global?'切回规则模式后生效。':'新配置验证通过后生效，已有连接可能需要重连。'}${d.tun&&!d.global?' TUN 会短暂中断。':''}</p>`,'monitorRule',
+      <p>规则将插入自定义规则首位，本地和局域网直连仍优先。${(d.global||d.direct)?'切回规则模式后生效。':'新配置验证通过后生效，已有连接可能需要重连。'}${d.tun&&!d.global&&!d.direct?' TUN 会短暂中断。':''}</p>`,'monitorRule',
       `${btn('取消','hide()')}<button type="button" class="solid" data-monitor="confirm">创建规则</button>`)
   }
 
@@ -531,6 +576,15 @@
     }
     if (action==='confirm') return confirmAction()
     if (action==='pause') return send('monitorPause',{paused:!state().paused})
+    if(action==='details'){
+      const row=state().rows?.find(item=>item.id===control.closest('tr')?.dataset.key)
+      if(!row)return toast('该连接已结束')
+      return panel('连接详情', [['应用',appName(row)],['进程路径',row.path],['目标',row.host],['地址',destination(row)],['线路',row.line],['连接链',row.chain],['协议',row.network],['入口',row.inbound],['命中规则',row.rule],['规则内容',row.rulePayload],['下载',size(row.down)],['上传',size(row.up)]].map(([label,v])=>`<div class="between connInfoR"><small>${label}</small><b>${esc(v||'—')}</b></div>`).join(''),'connectionDetail')
+    }
+    if(action.startsWith('route-')){
+      view.route=action.slice(6);view.offset=0
+      render();return
+    }
     if (action==='close' || action==='rule') {
       const row = state().rows?.find(item=>item.id===control.closest('tr')?.dataset.key)
       return row ? openAction(action,row) : toast('该连接已结束')
@@ -551,6 +605,10 @@
       case 'clearApp': case 'reset':
         view.app = null
         view.offset = 0
+        if(action==='reset'){
+          view.route='all'
+          document.querySelectorAll('[data-monitor^="route-"]').forEach(el=>{el.classList.toggle('active',el.dataset.monitor==='route-all');el.setAttribute('aria-pressed',el.dataset.monitor==='route-all')})
+        }
         if (action==='reset') document.querySelectorAll('#connections [data-monitor-filter]').forEach(input=>{
           filters[input.dataset.monitorFilter] = input.value = ''
         })

@@ -193,3 +193,14 @@ body[data-dark=yes] .download.level0 { color: var(--muted); }
   #app .stack .track .node-readings { width: 100%; }
 }
 body[data-dark=yes] #app .node-readings .reading-age { color: #d7ded9; }
+
+#app .directory #list.speed-picking .station.speed-picked {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+#app .directory #list .station > .speed-select { cursor: pointer; z-index: 1; }
+
+.speed-phases { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+.speed-phases > span { display: flex; gap: 6px; align-items: center; flex: 1 1 155px; white-space: nowrap; }
+.speed-phases b { font-variant-numeric: tabular-nums; }
+#app .speed-phases progress, #benchmark-progress .speed-phases progress { min-width: 40px; width: 100%; flex: 1; }

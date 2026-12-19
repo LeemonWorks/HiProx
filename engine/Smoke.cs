@@ -590,6 +590,10 @@ class Smoke {
   Check(book.Observe(web with{Ip="198.51.100.4"},"A",now)=="出口变化"&&book.Changes.Count==1,"drift");
   Check(book.Events[0].PreviousIp==web.Ip&&book.Events[0].PreviousRoute=="A","exit history old address");
   Check(book.Observe(api,"B",now)=="线路变化","route label");
+  var mixed=new ExitBook();
+  mixed.Observe(web,"A",now,"first");
+  Check(mixed.Observe(web with{Ip="2001:db8::1"},"A",now,"first")=="地址族变化"&&
+   mixed.Observe(web,"A",now,"second")=="线路变化"&&mixed.Changes.Count==0,"family and route are not IP churn");
   book.Observe(web,"A",now.AddDays(1));
   Check(book.Changes["claude.ai"]==1,"day rollover");
   for(int i=1;i<=80;i++)book.Observe(web with{Ip="198.51.100."+i},"A",now.AddDays(1));
@@ -838,6 +842,20 @@ class Smoke {
    _=Reply(primary,cancel.Token);_=Reply(backup,cancel.Token);
     var p=new Pref{Sources={new("fixture","","proxies:\n - {name: first, type: http, server: 127.0.0.1, port: "+((IPEndPoint)primary.LocalEndpoint).Port+"}\n - {name: second, type: http, server: 127.0.0.1, port: "+((IPEndPoint)backup.LocalEndpoint).Port+"}",DateTime.UtcNow)}};
     await LocalPortFixture(p,file.WriteLine);
+    var port51=((IPEndPoint)primary.LocalEndpoint).Port;
+    var nodes51=Enumerable.Range(1,99).Select(i=>" - {name: Test"+i+", type: http, server: 127.0.0.1, port: "+port51+", username: qa"+i+", password: fixture}");
+    var sample51=new Pref{Global=true,Sources={new("queue","","proxies:\n"+string.Join("\n",nodes51),DateTime.UtcNow)}};
+    using(var batch=new Engine(sample51,file.WriteLine){NetworkAvailable=()=>true,TestUrl="http://192.0.2.1/generate_204",Alternate="http://192.0.2.2/generate_204"}){
+     await batch.Start();
+     var ids=batch.Lines.Where(l=>!l.Excluded).Select(l=>l.Id).ToArray();
+     Check(ids.Length==99,"99 local routes");
+     var active=batch.Routes[0].Active;
+     await batch.RunSpeedQueue(ids,()=>{},quick:true);
+     var state=JsonSerializer.SerializeToElement(batch.SpeedState());
+     file.WriteLine("99 local routes done "+state.GetProperty("done")+" failed "+state.GetProperty("failed"));
+     Check(!batch.SpeedBusy&&state.GetProperty("done").GetInt32()==99&&state.GetProperty("failed").GetInt32()==0&&batch.Routes[0].Active==active,"99 quick queue");
+     file.WriteLine("99 local routes queue PASS");
+    }
    p.AI="日本";p.Exclude.Add("出口重复");
    p.Rules=new(){
     new("DOMAIN","exact.example.com","MAIN"),new("DOMAIN-SUFFIX","example.com","REJECT"),
@@ -845,10 +863,11 @@ class Smoke {
     new("DOMAIN","claude.ai","MAIN"),new("DOMAIN","api.anthropic.com","REJECT",false)
    };
    Check(p.Copy().Rules.SequenceEqual(p.Rules)&&UserRule.Policy(p,"claude.ai")=="MAIN"&&UserRule.Policy(p,"api.anthropic.com")=="AI","saved custom routing");
+   var straight=p.Copy();straight.DirectMode=true;Check(Engine.BuildRules(straight).Last()=="MATCH,DIRECT"&&!Engine.BuildRules(straight).Any(x=>x.EndsWith(",MAIN")),"direct route");file.WriteLine("direct route PASS");
    var global=p.Copy();global.Global=true;
    global.Strategy=new(){KeepAliveSeconds=30,Dns="1.1.1.1",StopOnExhaustion=true};global.Google="美国";
    global.SmartDns=new(){Enabled=true,Picks=new[]{"223.5.5.5","tls://9.9.9.9","119.29.29.29"}};
-   using(var all=new Engine(global,file.WriteLine){TestUrl="http://192.0.2.1/generate_204",Alternate="http://192.0.2.1/generate_204"}){
+   using(var all=new Engine(global,file.WriteLine){NetworkAvailable=()=>true,TestUrl="http://192.0.2.1/generate_204",Alternate="http://192.0.2.1/generate_204"}){
     Check(all.Routes.Count==1&&Engine.BuildRules(global).Last()=="MATCH,MAIN","global selection");
     await all.Start();await all.Warm();
     Check(all.SiteReady&&await all.BindSite(Engine.SiteCompareGroup,all.Lines.First(),CancellationToken.None)!=null,"site group unavailable");
@@ -894,7 +913,11 @@ class Smoke {
     file.WriteLine($"fixture first={other.Bench.First} ms unified={other.Q.DisplayMs} ms TCP={other.Bench.Tcp} ms");
     Check(other.Bench.First>=165&&other.Q.DisplayMs>0&&other.Q.DisplayMs<other.Bench.First&&other.Bench.Tcp>0&&other.Bench.Speed>0,"timing and body measurement");
     Check(other.Bench.Bytes==Engine.SpeedBytes,"download bytes");
-    var cancelledDownload=all.Benchmark(other,"download");all.CancelBenchmark();await cancelledDownload;
+    for(int attempt=0;attempt<10;attempt++){
+     var cancelledDownload=all.Benchmark(other,"download");all.CancelBenchmark();await cancelledDownload;
+     Check((await all.Api.GetFromJsonAsync<JsonElement>("proxies/BENCH")).GetProperty("now").GetString()=="REJECT","immediate cancel reset "+attempt);
+    }
+    file.WriteLine("10 immediate download cancellations reset BENCH PASS");
     Check(other.Bench.DownloadState=="已取消"&&other.Bench.Speed==null&&!all.ReduceProbes,"clear stale download");
     all.ObserveTraffic(1024*1024);Check(all.ReduceProbes,"busy link");
     var job=all.Benchmark(other,"standard");all.CancelBenchmark();await job;
@@ -925,8 +948,17 @@ class Smoke {
     }
     Check((await via.GetAsync(all.TestUrl)).StatusCode==HttpStatusCode.NoContent,"forward after pause");
     file.WriteLine("real core REJECT pause, five successful probes and resume PASS");
+    var ids51=new[]{before.Id,other.Id};
+    var active51=group.Active;
+    await all.RunSpeedQueue(ids51,()=>all.CancelSpeedQueue(),quick:true);
+    var stopped51=JsonSerializer.SerializeToElement(all.SpeedState());
+    Check(stopped51.GetProperty("cancelled").GetBoolean()&&!stopped51.GetProperty("running").GetBoolean()&&!all.SpeedBusy,"cancel queue");
+    await all.RunSpeedQueue(ids51,()=>{},quick:true);
+    var done51=JsonSerializer.SerializeToElement(all.SpeedState());
+    Check(!done51.GetProperty("cancelled").GetBoolean()&&!done51.GetProperty("running").GetBoolean()&&done51.GetProperty("done").GetInt32()==2&&!all.SpeedBusy&&group.Active==active51,"queue rerun");
+    file.WriteLine("queue cancellation, repeat, idle and active route PASS");
    }
-   using var e=new Engine(p,file.WriteLine){CheckUrl="http://192.0.2.1/check-ip",TestUrl="http://192.0.2.1/generate_204",Alternate="http://192.0.2.2/generate_204"};
+   using var e=new Engine(p,file.WriteLine){NetworkAvailable=()=>true,CheckUrl="http://192.0.2.1/check-ip",TestUrl="http://192.0.2.1/generate_204",Alternate="http://192.0.2.2/generate_204"};
    file.WriteLine("start core");
    await e.Start().WaitAsync(TimeSpan.FromSeconds(14));
    using(var db=new MaxMind.Db.Reader(Store.FileOf("Country.mmdb"))){

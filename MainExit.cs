@@ -102,9 +102,9 @@ partial class Shell {
     journalDirty=true;
    }
    switch(exitKind){
-    case MainExitKind.AddressChanged:Log("主线路同节点同地址族的出口 IP 已变化");break;
-    case MainExitKind.FamilyChanged:Log("主线路出口地址族已切换");break;
-    case MainExitKind.Failed:Log("主线路出口检测未能确认");break;
+    case MainExitKind.AddressChanged:RecordEvent("主线路同节点同地址族的出口 IP 已变化");break;
+    case MainExitKind.FamilyChanged:RecordEvent("主线路出口地址族已切换");break;
+    case MainExitKind.Failed:RecordEvent("主线路出口检测未能确认");break;
    }
   }finally{
    exitRequest=null;

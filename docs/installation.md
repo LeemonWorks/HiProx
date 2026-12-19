@@ -11,12 +11,12 @@
 
 安装版个人数据保存在 %LocalAppData%\HiProx\data。Windows 卸载默认保留个人数据。在应用设置中选择卸载，可以另外勾选清除安装版数据并二次确认。
 
-标准版更新渠道预设为 https://github.com/LeemonWorks/HiProx 的正式 GitHub Releases。默认手动检查，可开启启动时自动检查并下载。用户确认后退出，交由 Velopack 应用更新并重启。发布源未就绪时可直接使用新版安装包。不要将安装版当成 3.x 的单文件更新包。
+标准版更新渠道预设为 https://github.com/LeemonWorks/HiProx 的正式 GitHub Releases。全新安装默认启动时和每小时检查一次，已有配置保留原开关。自动检查不下载更新包。用户确认后退出，交由 Velopack 应用更新并重启。发布源未就绪时可直接使用新版安装包。不要将安装版当成 3.x 的单文件更新包。
 
 
 ## 升级与修复
 
-5.0.1 继续使用统一安装包。从 [GitHub 正式发布页](https://github.com/LeemonWorks/HiProx/releases/latest) 获取安装包，并核对页面标示的版本和随附校验文件。已有安装可原地升级；在线更新不可用时，可退出旧版后运行新版安装包。功能和默认值见[中英文发布说明](release-5.0.1.md)。
+5.1.0 继续使用统一安装包。从 [GitHub 正式发布页](https://github.com/LeemonWorks/HiProx/releases/latest) 获取安装包，并核对页面标示的版本和随附校验文件。已有安装可原地升级；在线更新不可用时，可退出旧版后运行新版安装包。功能和默认值见[中英文发布说明](release-5.1.0.md)。
 
 4.5.1 起优先从正式发布页读取 releases.win.json，连接失败时改用 GitHub API。两个入口都依赖 GitHub 网络可达。4.5.0 及更早版本可能遇到 API 限流，此时请直接下载最新安装包。相同版本不会在线覆盖，若需修复，请退出应用后重新运行同版本安装包。
 

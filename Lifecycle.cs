@@ -14,7 +14,11 @@ partial class Shell{
   if(p.AI!=pref.AI)p.Selections.Remove("AI");
   bool wantTun=tun??live?.TunOn??false;
   if(wantTun&&(smoke||!elevated))throw new InvalidDataException("请以管理员身份运行后手动开启 TUN。");
-  var newCore=new Engine(p,Log){PrepareTun=wantTun,SpeedBudgetMiB=SpeedBudget.Normalize(p.SpeedBudgetMiB)};
+  var newCore=new Engine(p,Log){
+#if QA_BUILD
+   NetworkAvailable=Environment.GetCommandLineArgs().Contains("--recovery-test")?()=>true:System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,
+#endif
+   PrepareTun=wantTun,SpeedBudgetMiB=SpeedBudget.Normalize(p.SpeedBudgetMiB)};
   if(!string.IsNullOrEmpty(editedId)){
    var before=live.Lines.Single(x=>x.Id==editedId);
    var after=newCore.Lines.Single(x=>x.Id==editedId);
@@ -147,6 +151,7 @@ partial class Shell{
    failures=0;
    var now=DateTime.UtcNow;
    if(lastPoll!=default){
+    CountTraffic(e.Down-down0,e.Up-up0);
     double seconds=Math.Max(.1,(now-lastPoll).TotalSeconds);
     double u=Math.Max(0,e.Up-up0)/seconds,d=Math.Max(0,e.Down-down0)/seconds;
     e.ObserveTraffic(u+d);rateDown=d;rateUp=u;uRate=Format(u);dRate=Format(d);

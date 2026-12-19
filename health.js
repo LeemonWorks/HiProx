@@ -3,12 +3,12 @@ let expandedHistory=false
 function summary(){
  let h=d.health,a=h.results.find(x=>x.Host==='claude.ai'),b=h.results.find(x=>x.Host==='api.anthropic.com')
  const stale=h.age>Math.max(60,h.interval*2+20)
- let message=h.running?'检测中…':!h.interval?'自动检测已关闭':!d.on?'等待开启系统代理或 TUN':!h.valid?'等待首次检测':stale?'结果已过期':`网页 ${a?.Ip||'未知'}　API ${b?.Ip||'未知'}`
- return btn(`<span>${ico('health',19)} 服务出口</span><span>${esc(message)}</span><span>今日变化 ${h.webChanges+h.apiChanges} 次 ${ico('right',15)}</span>`,"go('diagnostics')", 'healthbar'+(h.webChanges+h.apiChanges||h.valid&&(!a?.Ip||!b?.Ip||a.Ip!==b.Ip||stale)?' unconfirmed':''))
+ let message=h.running?'检测中…':!h.interval?'自动检测已关闭':!d.on?'等待开启系统代理或 TUN':!h.valid?'等待首次检测':stale?'结果已过期':h.unstable?'连续异常 · 查看诊断':!a?.Ip||!b?.Ip?'出口待确认':Math.min(h.webSamples,h.apiSamples)>=2?'出口稳定 · 连续 '+Math.min(h.webSamples,h.apiSamples)+' 次一致':'正在确认稳定性'
+ return btn(`<span>${ico('health',19)} 服务出口</span><span>${esc(message)}</span><span>今日变化 ${h.webChanges+h.apiChanges+(h.refChanges||0)} 次 ${ico('right',15)}</span>`,"go('diagnostics')", 'healthbar'+(h.unstable||h.valid&&(!a?.Ip||!b?.Ip||stale)?' unconfirmed':''))
 }
 function configureHealth(){
  let h=d.health
- panel('服务出口监测',`<p>仅在本程序开启系统代理或 TUN 期间，定期通过当前分流线路请求 claude.ai 与 api.anthropic.com 的公开诊断路径。无需登录，不发送账号凭据。</p><label for="period">每轮结束后的等待时间</label><select id="period">${[0,15,30,60,120].map(n=>`<option value="${n}" ${h.interval===n?'selected':''}>${n?n+' 秒':'关闭自动检测'}</option>`).join('')}</select>${check("reference","同时通过 Cloudflare 查询同线路参考出口",h.reference)}<small>同线路参考出口单独显示，目标网站实际看到的 IP 可能不同。</small><p>出口变化只提醒，不自动换线。每个域名最多保留 ${d.ui?.History||60} 条变更，使用 Windows 账户加密保存在本机。</p>${btn('保存',`send('monitor',{seconds:+$('period').value,reference:$('reference').checked});hide()`,'solid block')}`)
+ panel('服务出口监测',`<p>仅在本程序开启系统代理或 TUN 期间，定期通过当前分流线路请求 claude.ai 与 api.anthropic.com 的公开诊断路径。无需登录，不发送账号凭据。</p><label for="period">每轮结束后的等待时间</label><select id="period">${[0,15,30,60,120].map(n=>`<option value="${n}" ${h.interval===n?'selected':''}>${n?n+' 秒':'关闭自动检测'}</option>`).join('')}</select>${check("reference","同时通过 Cloudflare 查询同线路参考出口",h.reference)}<small>同线路参考出口单独显示，目标网站实际看到的 IP 可能不同。</small><p>普通变化只记入历史，不自动换线。开启提醒后，同一检测点连续 3 次变化或中断才提醒，持续异常仅提醒一次，恢复后再次异常仍间隔至少 15 分钟。每个域名最多保留 ${d.ui?.History||60} 条变更，使用 Windows 账户加密保存在本机。</p>${btn('保存',`send('monitor',{seconds:+$('period').value,reference:$('reference').checked});hide()`,'solid block')}`)
 }
 function clearHistory(){
  confirmPanel('清空出口历史','<p>将永久删除各节点的出口历史、检测域名的出口记录和今日变化计数，并重置主线路出口观测。自动检测设置将保留。</p>','确认清空',ok=>{if(ok)send('clearHistory')})
@@ -17,13 +17,14 @@ function captureLabel(){
  return d.tun&&d.system?'TUN 与系统代理已开启':d.tun?'TUN 已开启':d.system?'系统代理已开启':'未接管系统流量'
 }
 function modeBar(){
- return `<section class="modes"><div><b>路由模式</b><div class="seg">${['规则','全局'].map((v,i)=>btn(v,`changeMode(${!!i})`,!!i===!!d.global?'active':'',`aria-pressed="${!!i===!!d.global}"`)).join('')}</div><small>${d.global?'公网流量走主线路 · 服务分流暂停':'按规则分流 · 国内默认直连'}</small></div><div>${btn('自定义规则',`go('rules')`,'link')}${btn('TUN 虚拟网卡　'+(d.tun?'已开启':'已关闭'),'tunDialog()',d.tun?'solid':'outline',d.dead&&!d.tun?'disabled':'')}${btn('区别说明','modeHelp()','link')}</div></section>`
+ return `<section class="modes"><div><b>路由模式</b>${modeTabs()}<small>${d.direct?'直连模式 · 分流暂停':d.global?'公网流量走主线路 · 服务分流暂停':'按规则分流 · 国内默认直连'}</small></div><div>${btn('自定义规则',`go('rules')`,'link')}${btn('TUN 虚拟网卡　'+(d.tun?'已开启':'已关闭'),'tunDialog()',d.tun?'solid':'outline',d.dead&&!d.tun?'disabled':'')}${btn('区别说明','modeHelp()','link')}</div></section>`
 }
 function modeHelp(){
- panel('全局与 TUN 的区别',`<h3>路由模式决定流量去哪里</h3><p>规则模式按地区与服务分流。全局模式让已接管的公网流量走主线路，本机与常用局域网地址仍直连。切回规则后恢复原有分流。</p><h3>接管方式决定谁使用代理</h3><p>系统代理只影响遵循系统设置的应用。部分 UDP、游戏和命令行工具可能绕过它。TUN 创建虚拟网卡，接管更多 TCP 和 UDP。两者可以单独开启或同时开启。</p><p>全局不等于 TUN。节点需支持 UDP，启用 TUN 也不保证所有应用都走代理。可在诊断页对比 WebRTC 出口。</p>${btn('知道了','hide()','solid block')}`)
+ panel('全局与 TUN 的区别',`<h3>路由模式决定流量去哪里</h3><p>直连模式让已接管请求直接访问目标，可能暴露本机出口。规则模式按地区与服务分流。全局模式让已接管的公网流量走主线路，本机与常用局域网地址仍直连。切回规则后恢复原有分流。</p><h3>接管方式决定谁使用代理</h3><p>系统代理只影响遵循系统设置的应用。部分 UDP、游戏和命令行工具可能绕过它。TUN 创建虚拟网卡，接管更多 TCP 和 UDP。两者可以单独开启或同时开启。</p><p>全局不等于 TUN。节点需支持 UDP，启用 TUN 也不保证所有应用都走代理。可在诊断页对比 WebRTC 出口。</p>${btn('知道了','hide()','solid block')}`)
 }
 function changeMode(enable){
- if(!!d.global===enable)return
+ if(!d.direct&&!!d.global===enable)return
+ if(page==="rules"&&ruleDirty)return toast("请先保存或撤销规则修改，再切换模式","warning")
  panel(enable?'切换到全局模式？':'切回规则模式？',`<p>${enable?'已接管的公网流量将统一使用主线路。独立服务分流暂停，出口 IP 可能变化。':'恢复国内默认直连与原先的服务分流，各服务的出口可能改变。'}</p><p>切换会重载内核，已有连接可能需要重连。${d.tun?'TUN 会短暂断开，期间网络可能直连。':''}</p>${btn('确认切换',`hide();send('global',{enable:${enable}})`,'solid block')}${btn('取消','hide()','outline block')}`)
 }
 function tunDialog(){
@@ -121,7 +122,12 @@ function diagnostics(){
   ${total&&last?`<div class="last attention">最近变化 · ${esc(last.time)}<br>${last.previous?esc(last.previous)+' → ':''}${esc(last.ip)}</div>`:''}</section>`
  }
  const history=h.history.slice(0,expandedHistory?180:5)
- return `<h1 class="bigtitle">网络诊断</h1>${speedDiagnostics(main)}${auditSection()}
+ return `<h1 hidden>网络诊断</h1><div class="bandR between"><div><h2>${d.dead?'等待内核启动':d.on?'已连接 · '+captureLabel():'尚未接管流量'}</h2><small>${main?short(main):'等待主线路'}</small></div>${btn('一键诊断','auditConfirm()','outline',d.busy?'disabled':'')}</div>
+ <div class="splitR diagnosticsR"><section class="panel"><span class="emblemR">${ico("globe",19)}</span><b>出口 IP</b><h2>${hasExit?esc(exit.ip):esc(exitStatus)}</h2><small>${hasExit?'上次检测 · '+esc(elapsed(exit.age)):esc(exitStatus)}</small>${btn('检测出口',"send('mainExit')",'link',!d.on||d.dead||d.paused||!main||d.busy||exit.running?'disabled':'')}</section>
+ <section class="panel"><span class="emblemR">${ico("swap",19)}</span><b>WebRTC UDP</b><h2>${iceBusy?'检测中':d.udp&&d.udp.key===d.pathKey?'已检测 · 查看对照结果':'尚未检测'}</h2><small>对照浏览器 UDP 与代理出口</small>${btn('查看对照','document.getElementById(\'udpR\').scrollIntoView()','link')}</section>
+ <section class="panel"><span class="emblemR">${ico("refresh",19)}</span><b>智能 DNS</b><h2>${d.smartDns?esc(resolverStatus(d.smartDns)):'尚未启用'}</h2><small>${esc(d.smartDns?.status||'仅调整客户端内部解析')}</small>${d.smartDns?btn('检测详情','resolverPanel()','link'):''}</section>
+ <section class="panel"><span class="emblemR">${ico("routes",19)}</span><b>代理端口</b><h2>${!d.dead&&d.port?'127.0.0.1:'+esc(d.port):'未启动'}</h2><small>${captureLabel()} · ${d.tun?'TUN 已开启':'TUN 已关闭'}</small>${btn('代理与端口',"go('settings');setPrefTab(1)",'link')}</section></div>
+ ${typeof claySites==='function'?claySites():''}${speedDiagnostics(main)}${auditSection()}
  <section class="panel networkHealth"><h2>网络健康</h2><div class="networkHealthGrid">
  <section><h3>流量接管</h3><b>${captureLabel()}</b><small>${d.dead?'内核未运行':d.paused?'主线已暂停':'内核运行中'}${main?' · '+short(main):''}</small></section>
  <section><h3>主线路出口</h3><b>${hasExit?(exit.running||exitStale?'上次 ':'')+esc(exit.ip):esc(exitStatus)}</b>
@@ -130,7 +136,7 @@ function diagnostics(){
  <section><h3>系统 DNS</h3><b>${esc(h.dns||'尚未检测')}</b>${btn('解析 claude.ai',"send('dns')",'outline',d.busy?'disabled':'')}<small>仅检查域名解析，无法判断 DNS 泄露。</small></section>
  </div></section>
  ${websites()}
- ${udpPanel()}
+ <div id="udpR">${udpPanel()}</div>
  <section class="claudeDiagnostics">
  <div class="between"><h2>服务出口监测</h2><div class="row">${btn(ico('clock')+(h.interval?'自动检测 · '+h.interval+' 秒':'自动检测设置'),'configureHealth()','link')}${btn(ico('refresh')+(h.running?'正在检测':'检测出口和服务'),"send('diagnose')",'outline',h.running||d.dead||!line||d.busy?'disabled':'')}</div></div>
  <div class="between note"><span>${compared}</span><small>${!d.on?'仅测试程序内线路':captureLabel()}${h.checkedAt?' · 采样于 '+esc(h.checkedAt):''}</small></div>

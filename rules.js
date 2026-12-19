@@ -12,28 +12,33 @@ let editingRules=[],ruleDirty=false,ruleId=0,ruleHost='',ruleProcess=''
 let ruleRequest=null,ruleSaving=null,ruleMatch=null,ruleWarnings=[],ruleListError=''
 let ruleSelection=new Set(),ruleUndo=[],ruleDrag=null,ruleContextTask=null
 function rulesView(){
- const paused=d.global?'<span class="rulebadge rulepending">全局暂停</span>':''
- return `<div class="rulespage"><div class="between rulehead"><div><h1 class="bigtitle">自定义规则</h1><div class="row"><span class="rulebadge${ruleDirty?' rulepending':''}">${ruleDirty?'未应用 · 有未保存修改':'已保存'}</span>${paused}</div></div><div class="row">${btn('添加规则','editRule(-1)','outline')}${btn(d.global||!d.sources.length?'保存规则':'保存并应用',"requestRules('save')",'solid',ruleDirty?'':'disabled')}</div></div>
- <p class="note">匹配优先级：本地与局域网直连 → 自定义规则 → 远程规则集 → 内置分流。第一条命中即生效。${d.global?' 全局模式下暂停自定义和远程规则。':!d.sources.length?' 添加线路订阅后，已保存的规则才会生效。':''}</p>
- <section class="panel rulecheck"><div class="between"><h2>检查匹配</h2><small>不联网、不解析域名${d.global?' · 预览切回规则模式后的匹配':''}</small></div>
+ const paused=(d.global||d.direct)?'<span class="rulebadge rulepending">'+(d.direct?'直连':'全局')+'暂停</span>':''
+ return `<div class="rulespage"><div class="between rulehead"><div><h1 class="bigtitle">自定义规则</h1><div class="row"><span class="rulebadge${ruleDirty?' rulepending':''}">${ruleDirty?'未应用 · 有未保存修改':'已保存'}</span>${paused}</div></div><div class="row">${btn('测试匹配','matchBoxR()','outline')}${btn('添加规则','editRule(-1)','outline')}${btn((d.global||d.direct)||!d.sources.length?'保存规则':'保存并应用',"requestRules('save')",'solid',ruleDirty?'':'disabled')}</div></div>
+ <p class="note">匹配优先级：本地与局域网直连 → 自定义规则 → 远程规则集 → 内置分流。第一条命中即生效。${(d.global||d.direct)?' '+(d.direct?'直连':'全局')+'模式下暂停自定义和远程规则。':!d.sources.length?' 添加线路订阅后，已保存的规则才会生效。':''}</p>
+ <div class="stripR"><div><b>代理模式</b><small>从上到下匹配，命中后即停止。</small></div>${typeof modeTabs==="function"?modeTabs():""}</div><div id="matchDockR" hidden><div id="previewR" class="rulecheck"><div class="between"><small>不联网、不解析域名${(d.global||d.direct)?' · 预览切回规则模式后的匹配':''}</small></div>
  <p class="note">可同时提供目的地址和进程名。只填一项时，另一项不会参与匹配。</p>
  <div class="row rulehost"><input aria-label="检查域名或 IP" id="ruleHost" value="${esc(ruleHost)}" placeholder="域名或 IP，例如 api.example.com" oninput="ruleHost=this.value;clearPreview()" onkeydown="if(event.key==='Enter'&&!event.isComposing)requestRules('check')"><input aria-label="检查进程名" id="ruleProcess" value="${esc(ruleProcess)}" placeholder="进程名，例如 chrome.exe" oninput="ruleProcess=this.value;clearPreview()" onkeydown="if(event.key==='Enter'&&!event.isComposing)requestRules('check')">${btn('检查',"requestRules('check')",'outline')}</div>
- <div id="previewResult" role="status"><div class="rulecompare"><div><b>当前 · 已保存</b><p id="ruleCurrent">${esc(ruleMatch?.current||'—')}</p><p id="ruleCurrentConflict" class="rulewarning">${esc(ruleMatch?.currentConflict||'')}</p></div><div><b>草稿</b><p id="ruleDraft">${esc(ruleMatch?.draft||'—')}</p><p id="ruleConflict" class="rulewarning">${esc(ruleMatch?.conflict||'')}</p></div></div><p id="ruleCheckStatus" class="rulewarning">${esc(ruleMatch?.error||'')}</p></div></section>
- <section class="panel rulelist"><div class="between rulelisthead"><h2>匹配顺序 <small>${editingRules.filter(ruleEnabled).length} 条启用</small></h2><div class="row">${btn('撤销上一步','undoRuleChange()','link',ruleUndo.length?'':'disabled')}${ruleDirty?btn('放弃全部修改','restoreRules()','link'):''}</div></div>
- <div class="ruletemplates"><small>添加常用规则模板</small><div class="row">${ruleTemplates.map(([name],i)=>btn(name,`openRuleTemplate(${i})`)).join('')}</div></div>
- <div class="row rulebatch" ${editingRules.length?'':'hidden'}><label><input id="ruleSelectAll" type="checkbox" ${editingRules.length?'':'disabled'} ${editingRules.length&&ruleSelection.size===editingRules.length?'checked':''} onchange="selectAllRules(this.checked)"> 全选</label><small id="ruleSelectionCount" aria-live="polite">已选 ${ruleSelection.size} 条</small>
+ <div id="previewResult" role="status"><div class="rulecompare"><div><b>当前 · 已保存</b><p id="ruleCurrent">${esc(ruleMatch?.current||'—')}</p><p id="ruleCurrentConflict" class="rulewarning">${esc(ruleMatch?.currentConflict||'')}</p></div><div><b>草稿</b><p id="ruleDraft">${esc(ruleMatch?.draft||'—')}</p><p id="ruleConflict" class="rulewarning">${esc(ruleMatch?.conflict||'')}</p></div></div><p id="ruleCheckStatus" class="rulewarning">${esc(ruleMatch?.error||'')}</p></div></div></div>
+ <section class="panel rulelist"><div class="between rulelisthead"><div class="tabsR"><span class="active">域名与应用规则</span>${btn("服务分流","routing()")}</div><h2>匹配顺序 <small>${editingRules.filter(ruleEnabled).length} 条启用</small></h2><div class="row">${btn('撤销上一步','undoRuleChange()','link',ruleUndo.length?'':'disabled')}${ruleDirty?btn('放弃全部修改','restoreRules()','link'):''}</div></div>
+ <details class="ruletemplates"><summary>常用模板</summary><small>添加常用规则模板</small><div class="row">${ruleTemplates.map(([name],i)=>btn(name,`openRuleTemplate(${i})`)).join('')}</div></details>
+ <details id="ruleBulkR" ${ruleSelection.size?'open':''} ${editingRules.length?'':'hidden'}><summary>批量操作</summary><div class="row rulebatch" ${editingRules.length?'':'hidden'}><label><input id="ruleSelectAll" type="checkbox" ${editingRules.length?'':'disabled'} ${editingRules.length&&ruleSelection.size===editingRules.length?'checked':''} onchange="selectAllRules(this.checked)"> 全选</label><small id="ruleSelectionCount" aria-live="polite">已选 ${ruleSelection.size} 条</small>
  ${[['启用','enable'],['停用','disable'],['删除','delete']].map(([label,action])=>btn(label,`batchRules('${action}')`,'link',`id="ruleBatch-${action}" ${ruleSelection.size?'':'disabled'}`)).join('')}</div>
- ${editingRules.map(ruleRow).join('')||`<div class="blank">草稿没有自定义规则。${btn('添加第一条规则','editRule(-1)','link')}</div>`}
+ </details>${editingRules.map(ruleRow).join('')||`<div class="blank">草稿没有自定义规则。${btn('添加第一条规则','editRule(-1)','link')}</div>`}
  <div id="ruleAlerts" role="status">${ruleAlertsView()}</div></section>
  ${remoteRulesView()}
  <p class="note">IP 网段仅匹配已知目的 IP，不会为匹配规则额外请求 DNS。进程规则需要内核识别本机进程。更改线路配置可能使已有连接重连。${d.tun?'应用规则会短暂重启 TUN，期间可能直连。':''}</p></div>`
+}
+function matchBoxR(){
+ panel('测试规则匹配','<div id="matchR"></div>','rulePreview')
+ $('matchR').append($('previewR'))
+ $('ruleHost').focus()
 }
 function ruleEnabled(r){return r.Enabled!==false}
 function ruleRow(r,i){
  const enabled=ruleEnabled(r)
  return `<div class="customrow" ondragover="overRule(event)" ondragleave="leaveRule(event)" ondrop="dropRule(event,${i})">
  <div class="ruleselect"><input id="ruleSelect-${i}" type="checkbox" aria-label="选择第 ${i+1} 条" ${ruleSelection.has(i)?'checked':''} onchange="selectRule(${i},this.checked)"><span class="rulehandle" draggable="true" title="拖动排序，也可使用上移和下移" ondragstart="startRuleDrag(event,${i})" ondragend="endRuleDrag()" aria-hidden="true">⠿</span><span>${i+1}</span></div>
- <div class="rulevalue${enabled?'':' ruleoff'}"><b>${esc(r.Value)}</b><small>${ruleTypes[r.Type]}${enabled?'':' · 已停用'}</small></div><span class="act${r.Action}">${ruleActions[r.Action]}</span>
+ <div class="rulevalue${enabled?'':' ruleoff'}"><b>${esc(r.Value)}</b><small>${ruleTypes[r.Type]}${enabled?'':' · 已停用'}</small></div><span class="act${r.Action}">${ruleActions[r.Action]}${enabled&&r.Action==='MAIN'&&!d.global&&!d.direct&&d.active&&typeof node==='function'&&node(d.active)?'<small class="rulePathR">'+esc(node(d.active).name)+'</small>':''}</span>
  <div class="row ruleactions"><label><input type="checkbox" aria-label="启用第 ${i+1} 条" ${enabled?'checked':''} onchange="setRuleEnabled(${i},this.checked)"> 启用</label>${btn('上移',`moveRule(${i},-1,true)`,'link',`id="ruleUp-${i}" ${i?'':'disabled'}`)}${btn('下移',`moveRule(${i},1,true)`,'link',`id="ruleDown-${i}" ${i+1<editingRules.length?'':'disabled'}`)}${btn('编辑',`editRule(${i})`,'link')}${btn('删除',`deleteRule(${i})`,'link')}</div></div>`
 }
 function sameRules(a,b){
@@ -103,6 +108,7 @@ function undoRuleChange(){
  editingRules=previous.rows;ruleSelection=previous.selection;rulesChanged()
 }
 function updateRuleSelection(){
+ if(ruleSelection.size&&$('ruleBulkR'))$('ruleBulkR').open=true
  $('ruleSelectAll').checked=editingRules.length>0&&ruleSelection.size===editingRules.length
  $('ruleSelectionCount').textContent=`已选 ${ruleSelection.size} 条`
  for(const action of ['enable','disable','delete'])$('ruleBatch-'+action).disabled=!ruleSelection.size
@@ -216,7 +222,7 @@ function ruleExample(){
 function editRule(i){
  if(ruleRequest?.task==='edit'||ruleRequest?.task==='save'){ruleId++;ruleRequest=null}
  const r=editingRules[i]||{Type:'DOMAIN-SUFFIX',Value:'',Action:'MAIN',Enabled:true}
- panel(i<0?'添加规则':'编辑规则',`<label for="ruleType">匹配方式</label><select id="ruleType" onchange="ruleExample()">${ruleOptions(ruleTypes,r.Type)}</select><label for="ruleValue">目标</label><input id="ruleValue" value="${esc(r.Value)}" autocomplete="off"><small id="exampleTip"></small><label for="ruleAction">命中后</label><select id="ruleAction">${ruleOptions(ruleActions,r.Action)}</select>${check('ruleEnabled','启用这条规则',ruleEnabled(r))}<p class="note">直连会绕过代理。拦截会拒绝连接。仅在保存整个列表后生效。</p><p id="editError" class="rulewarning" role="alert"></p>${btn('完成',`requestRules('edit',${i})`,'solid block')}`,'editRule')
+ panel(i<0?'添加规则':'编辑规则',`<div class="formRowsR"><label for="ruleType">匹配方式</label><select id="ruleType" onchange="ruleExample()">${ruleOptions(ruleTypes,r.Type)}</select><label for="ruleValue">目标</label><input id="ruleValue" value="${esc(r.Value)}" autocomplete="off"><small id="exampleTip"></small><label for="ruleAction">命中后</label><select id="ruleAction">${ruleOptions(ruleActions,r.Action)}</select></div>${check('ruleEnabled','启用这条规则',ruleEnabled(r))}<p class="note">直连会绕过代理。拦截会拒绝连接。仅在保存整个列表后生效。</p><p id="editError" class="rulewarning" role="alert"></p>${btn('完成',`requestRules('edit',${i})`,'solid block')}`,'editRule')
  ruleExample();$('ruleValue').focus()
 }
 function requestRules(task,index=-1){
@@ -268,8 +274,8 @@ function ruleReply(m){
  if(task==='save'){
   const warnings=ruleNotices(m.rows,ruleWarnings)
   ruleRequest={task,generation:d.generation,rows:m.rows}
-  if(warnings.length||!d.global&&d.sources.length){
-    panel('保存自定义规则',`<p>${d.global?'切回规则模式后生效。':d.sources.length?'验证成功后切换到新配置，现有连接可能需要重连。验证失败会保留旧配置。':'添加订阅后生效。'}</p>${d.tun&&!d.global?'<p class="rulewarning">TUN 会短暂断开，期间可能直连。</p>':''}${warnings.map(x=>`<p class="rulewarning">${esc(x)}</p>`).join('')}`,'confirmRules',
+  if(warnings.length||!(d.global||d.direct)&&d.sources.length){
+    panel('保存自定义规则',`<p>${(d.global||d.direct)?'切回规则模式后生效。':d.sources.length?'验证成功后切换到新配置，现有连接可能需要重连。验证失败会保留旧配置。':'添加订阅后生效。'}</p>${d.tun&&!(d.global||d.direct)?'<p class="rulewarning">TUN 会短暂断开，期间可能直连。</p>':''}${warnings.map(x=>`<p class="rulewarning">${esc(x)}</p>`).join('')}`,'confirmRules',
      btn('继续编辑','hide()','outline','id="continueRules"')+btn('确认保存',`saveRules(${m.id})`,'solid'))
     $('continueRules').focus()
   }else saveRules(m.id)
@@ -328,7 +334,7 @@ function changeRemoteRules(command,i){
 }
 function syncRuleContext(previous){
  const setsChanged=JSON.stringify(previous.remoteRuleSets||[])!==JSON.stringify(d.remoteRuleSets||[])
- const changed=setsChanged||previous.generation!==d.generation||previous.global!==d.global||previous.dead!==d.dead
+ const changed=setsChanged||previous.generation!==d.generation||previous.direct!==d.direct||previous.global!==d.global||previous.dead!==d.dead
  if(changed){
   ruleContextTask=(ruleMatch||ruleRequest?.task==='check')?'check':ruleContextTask||'lint'
   if(activeDialog==='confirmRules'||setsChanged&&activeDialog==='remoteRulesRemove')hide()

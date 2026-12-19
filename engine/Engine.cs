@@ -222,8 +222,8 @@ class Route(string key,string region,List<Line> pool){
    Routes.Add(new(key,area,pref.Strict?list:usable){Settings=Strategy});
   }
   Group("MAIN",pref.Region);
-  if(!pref.Global&&pref.Google!="")Group("GOOGLE",pref.Google);
-  if(!pref.Global&&pref.AI!="")Group("AI",pref.AI);
+  if(!pref.Global&&!pref.DirectMode&&pref.Google!="")Group("GOOGLE",pref.Google);
+  if(!pref.Global&&!pref.DirectMode&&pref.AI!="")Group("AI",pref.AI);
  }
   public async Task Start(Engine previous=null){
    int requested=Strategy.Port;
@@ -355,11 +355,13 @@ class Route(string key,string region,List<Line> pool){
  }
   internal void ResetNetwork(){
    CancelBenchmark();
+   if(queueStop==null){queueStages.Clear();queueTotal=0;}
     foreach(var line in Lines)if(line.Bench.Running=="")line.Bench.Clear();
    ResetProbeEvidence(Now);
   }
   void ResetProbeEvidence(DateTime now){
    networkEpoch++;
+   downloadLimits.Clear();
    graceUntil=now.AddSeconds(RecoveryGraceSeconds);
     background.Reset();
     batch.Reset();
@@ -733,7 +735,7 @@ class Route(string key,string region,List<Line> pool){
    var primary=Routes.Select(r=>r.Active).Where(l=>l!=null).ToHashSet();
    var slots=Routes.SelectMany(r=>r.BackupSlots(now)).ToHashSet();
    var searching=Routes.Where(r=>r.Active==null||!r.Fixed&&r.Active.Q.ConfirmedFailures>0&&!r.ReadyOrder(now).Any()).ToArray();
-   if(ReduceProbes&&searching.Length==0&&Routes.All(r=>r.Active?.Q.Failures==0))return;
+   if((ReduceProbes||queueStop!=null)&&searching.Length==0&&Routes.All(r=>r.Active?.Q.Failures==0))return;
    bool NeedsCheck(Line l)=>now>=l.Q.LastAt.AddSeconds(Strategy.Backup1Seconds)
     &&(l.Track.LastFailure!=default||searching.Any(r=>r.Allowed(l)&&r.Pool.Contains(l)));
     var visible=SpeedViewport.ToHashSet(StringComparer.Ordinal);
@@ -756,7 +758,7 @@ class Route(string key,string region,List<Line> pool){
    int BatchLimit=>ReduceProbes?1:batch.Limit(ParallelLimit);
   bool pumping;
   void Pump(){
-   if(pumping)return;
+   if(pumping||queueStop!=null&&Routes.All(r=>r.Active?.Q.Failures==0))return;
    if(Closed||queue.Count==0||!CheckOnline()||Now<controllerRetry){
    if(Remaining==0)rescan=false;
    return;

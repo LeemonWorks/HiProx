@@ -230,7 +230,7 @@ static partial class Setup {
    if(movedOld)Directory.Move(backup,current);
   }
  }
- static async Task Upgrade(string path,string package,IProgress<string> progress,CancellationToken token){
+ static async Task Upgrade(string path,string package,IProgress<string> progress,CancellationToken token,bool silent=false){
   using var installLock=LockUpgrade(path);
   var work=CreatePrivateDirectory(path,".hiprox-upgrade-");
   var files=new UpgradeFiles(path,work);
@@ -260,10 +260,12 @@ static partial class Setup {
    token.ThrowIfCancellationRequested();
    if(Validate(path,path)!="")throw new IOException("安装目录已变化，请重新打开向导。");
    PreventDowngrade(InstalledVersion(path));
-   // Keeping a handle to the existing mutex also prevents a new client from starting after handoff.
-   guard=new Mutex(false,AppMutex);
-   progress.Report("正在检查运行中的 HiProx…");
-   state=await StopClient(exe,token);
+   if(!silent){
+    // Keeping a handle to the existing mutex also prevents a new client from starting after handoff.
+    guard=new Mutex(false,AppMutex);
+    progress.Report("正在检查运行中的 HiProx…");
+    state=await StopClient(exe,token);
+   }
    token.ThrowIfCancellationRequested();
    PreventDowngrade(InstalledVersion(path));
    progress.Report("正在替换程序文件，保留个人设置…");
@@ -277,6 +279,7 @@ static partial class Setup {
     versionWritten=true;
    }
    ValidateStaged(Path.Combine(path,"current"));
+   if(silent)return;
    progress.Report("正在重新打开 HiProx 并恢复连接状态…");
    var id=Guid.NewGuid();
    using var ready=new EventWaitHandle(false,EventResetMode.AutoReset,"HiProx.Started."+id.ToString("N"));

@@ -1,4 +1,4 @@
-const menu=[['home','首页','home'],['lines','线路','routes'],['subs','订阅','feed'],['rules','规则','rules'],['connections','连接','link'],['diagnostics','诊断','health'],['stats','统计','chart'],['settings','设置','gear']]
+const menu=[['home','首页','home'],['lines','线路','routes'],['subs','订阅','feed'],['rules','规则','rules'],['connections','连接','link'],['stats','统计','chart'],['diagnostics','诊断','health'],['settings','设置','gear']]
 Object.assign(icons,{rules:'M4 4v12q0 3 3 3h13M4 10h15m-3-3 3 3-3 3m1 3 3 3-3 3',link:'M10 7l2-2a5 5 0 0 1 7 7l-2 2M14 17l-2 2a5 5 0 0 1-7-7l2-2M9 15l6-6',chart:'M4 20v-8m7 8V4m7 16V8',search:'M16 16l5 5M18 10a8 8 0 1 1-16 0a8 8 0 1 1 16 0',health:'M2 13h5l3-9 4 16 3-7h5'})
 const failLimit=()=>d.strategy?.FailoverFailures??3
 const widgets={traffic:'实时流量',sites:'常用网站',mode:'接管模式',health:'出口监测',route:'线路质量',events:'网络事件',usage:'订阅余量',apps:'应用流量'}
@@ -48,15 +48,44 @@ function privacyInfo(){
  <details><summary>手动请求</summary><p>诊断可能访问 Google、Gemini、ChatGPT、Claude 状态页、ipify、Google 和 Cloudflare STUN。工具箱可直接请求指定主机。WebDAV 仅按操作访问配置的地址。主线路出口查询通过该线路访问 www.cloudflare.com，默认仅手动。TUN DNS 使用策略中的解析器。</p></details>`,'privacy',
  btn('网站检测','siteSettings()')+btn('出口检测','configureHealth()'))
 }
+let recentCommands=[]
 function palette(){
- panel('搜索功能或线路',`<input id="cmdQ" placeholder="输入页面或节点名称" oninput="showCommands()"><div id="commands"></div>`)
+ panel('搜索功能和线路 · Ctrl + '+(d.ui?.Shortcut||'K').toUpperCase(),`<input id="cmdQ" placeholder="搜索功能、设置或节点名称…" aria-label="全局搜索" oninput="showCommands()"><div id="commands"></div>`)
  showCommands();$('cmdQ').focus()
+}
+function rememberCommand(key){
+ recentCommands=[key,...recentCommands.filter(x=>x!==key)].slice(0,3)
+ hide()
 }
 function showCommands(){
  const q=$('cmdQ').value.trim().toLowerCase()
- const pages=[...menu,['vault','备份与恢复'],['tools','工具箱'],['events','时间线']].filter(([k,t])=>(k+t).includes(q)).map(([p,t])=>jump(p,t)).join('')
- const matches=lines.filter(x=>!x.excluded&&x.name.toLowerCase().includes(q)).slice(0,12).map(x=>btn(short(x),`details('${x.id}')`,'outline block')).join('')
- $('commands').innerHTML=pages+matches||'<p role="status">没有匹配的页面或线路。</p>'
+ const actions=[
+  ['备份与恢复 · 保险库 / 快照 / WebDAV',"go('vault')",'gear'],
+  ['质量热力图 · 延迟与成功率',"go('stats');if(page==='stats')setStatsView(true)",'chart'],
+  ['应用连接 · 高级筛选与进程规则',"go('connections')",'link'],
+  ['网络事件 · 时间线',"go('events')",'clock'],
+  ['网络工具箱 · 域名证书检查',"go('tools')",'gear'],
+  ['线路策略 · 自动切换 / 保活 / 内核参数 / MTU','strategyDialog()','routes'],
+  ['测速颜色 · 自动候选与每日流量预算','speedBudgetPanel()','gear'],
+  ['排除设置 · 地区 / 协议 / 重复节点','filters()','routes'],
+  ['地区偏好与服务分流','routing()','routes'],
+  ['粘贴导入 · 文件 / 二维码 / 从 Clash Verge 导入 / 手动添加','addSource()','feed'],
+  ['订阅下载设置 · User-Agent 与请求头',"go('subs')",'feed'],
+  ['自定义规则 · 批量 / 模板 / 远程规则集 / 撤销',"go('rules')",'rules'],
+  ['网站连通性 · 自定义检测目标','siteSettings()','globe'],
+  ['智能 DNS · 自动优选','resolverPanel()','globe'],
+  ['深度诊断 · WebRTC / 出口历史 / 速度诊断',"go('diagnostics')",'globe'],
+  ['外观与首页 · 主题 / 深色模式 / 快捷键','customize()','gear'],
+  ['代理与端口 · 系统代理 / TUN',"go('settings');if(page==='settings')setPrefTab(1)",'gear'],
+  ['自动更新与提醒','schedules()','clock'],
+  ['运行记录 · 日志','logs()','clock']
+ ]
+ const group=(title,items)=>items.length?'<div class="cmdTitleR">'+title+'　'+items.length+'</div>'+items.join(''):''
+ const entry=([label,fn,k],i)=>btn(ico(k,16)+esc(label)+ico('right',14),'rememberCommand('+i+');'+fn,'cmdR')
+ const commands=actions.map(entry)
+ const pages=menu.filter(([k,t])=>(k+t).includes(q)).map(([p,t,k])=>btn(ico(k,16)+t+ico('right',14),`hide();go('${p}')`,'cmdR'))
+ const matches=lines.filter(x=>!x.excluded&&(x.name+' '+x.type+' '+x.region).toLowerCase().includes(q)).slice(0,12).map(x=>btn(marker(x.region)+short(x)+ico('right',14),`details('${x.id}')`,'cmdR'))
+ $('commands').innerHTML=(!q?group('最近使用',recentCommands.map(i=>commands[i])):'')+group('功能',commands.filter((_,i)=>actions[i][0].toLowerCase().includes(q)))+group('页面',pages)+group('线路',matches)||'<p role="status">没有匹配的功能或线路。</p>'
 }
 document.addEventListener('keydown',e=>{if(d&&!activeDialog&&e.ctrlKey&&e.key.toLowerCase()===(d.ui?.Shortcut||'k')){e.preventDefault();palette()}})
 function dropdown(id,label,items,value){return `<label>${label}<select id="${id}">${Object.entries(items).map(([k,v])=>`<option value="${k}" ${k===value?'selected':''}>${v}</option>`).join('')}</select></label>`}

@@ -142,12 +142,20 @@ function siteSettings(){
  const w=d.websites
  panel('网站连通性设置',`<p>开启系统代理或 TUN 后自动检测，最小化到托盘也会继续。可选择仅手动检测，网站响应不会触发换线。</p>
  <label for="sitePeriod">刷新间隔</label><select id="sitePeriod">${[0,15,30,60,120,300].map(n=>`<option value="${n}" ${w.interval===n?'selected':''}>${n?n<60?n+' 秒':n/60+' 分钟':'仅手动'}</option>`).join('')}</select>
- <div class="between"><h3>首页显示的网站 · 拖动排序</h3><div class="row">${btn('全选','selectSites(true)','link')}${btn('清空','selectSites(false)','link')}</div></div>
+ <div class="between"><h3>首页网站 · 勾选显示，拖动排序</h3><div class="row">${btn('全选','selectSites(true)','link')}${btn('清空','selectSites(false)','link')}</div></div>
  <label>筛选预设和自定义网站<input type="search" placeholder="网站名称或域名" oninput="filterSitePresets(this.value)"></label>
- <div class="choices sitelist">${w.sites.map((s,i)=>`<label draggable="true" id="order${i}" title="${esc(s.host)}" ondragstart="dragging=this.id" ondragover="event.preventDefault()" ondrop="event.preventDefault();if(dragging)this.before($(dragging))"><input type="checkbox" id="website${i}" ${s.selected?'checked':''}>${siteIcon(s)}${esc(s.name)}</label>`).join('')}</div>
+ <div class="choices sitelist">${w.sites.map((s,i)=>`<label draggable="true" id="order${i}" title="${esc(s.host)}" ondragstart="dragging=this.id" ondragend="dragging=''" ondragover="event.preventDefault()" ondrop="dropSiteR(event,this)"><input type="checkbox" id="website${i}" ${s.selected?'checked':''}><span class="dragSiteR" aria-hidden="true">⠿</span>${siteIcon(s)}${esc(s.name)}</label>`).join('')}</div>
   <p id="noSiteMatches" class="note" role="status" hidden>没有匹配的网站。</p>
   <label>添加域名（用空格分隔，取消勾选即移除自定义项）<input id="newSites" placeholder="example.org"></label><label>超时秒数<input type="number" id="webTime" min="2" max="30" value="${d.ui?.WebTimeout||6}"></label><details><summary>代理检测与隐私</summary><p>只向选中网站的首页发送不带账号凭据的 HTTPS 请求，读到响应头即停止。自动检测仅使用代理。服务出口监测和手动深度诊断单独运行。</p></details>`,'siteSettings',
   btn('取消','hide()')+btn('保存设置','saveSites()','solid'))
+}
+function dropSiteR(event,target){
+ event.preventDefault()
+ const from=dragging&&$(dragging)
+ dragging=''
+ if(!from||from===target||from.parentNode!==target.parentNode)return
+ if(from.compareDocumentPosition(target)&Node.DOCUMENT_POSITION_FOLLOWING)target.after(from)
+ else target.before(from)
 }
 function filterSitePresets(value){
  const query=value.trim().toLowerCase()

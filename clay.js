@@ -4,9 +4,9 @@ let clayPage
 function header(){
  if(page!==clayPage){document.body.scrollTop=0;clayPage=page}
  const active=({vault:'settings',tools:'diagnostics',events:'diagnostics'})[page]||page
- const actions=clayButton('搜索 Ctrl + '+(d.ui?.Shortcut||'k').toUpperCase(),'search','palette()')+(page==='home'&&d.sources?.length?clayButton('编辑首页','layers','customize()'):'')+clayButton('运行记录','clock','logs()')+clayButton('设置','gear',"go('settings')")+clayButton('退出程序','power','exitPanel()')
- const dock=menu.filter(([p])=>p!=='settings').map(([p,t,k])=>btn(ico(k,19)+`<span>${t}</span>`,`go('${p}')`,active===p?'active':'',`title="${t}" aria-label="${t}" ${active===p?'aria-current="page"':''}`)).join('')
- $('hdr').innerHTML=`<div class="c"><div class="row mast"><div class="brand flex">${artLogo}HiProx</div><div class="tools flex">${actions}</div></div><div class="dock"><nav aria-label="主导航">${dock}</nav></div></div>`
+ const actions=(d.speed?.queue?.running&&page!=='lines'?btn('测速 '+d.speed.queue.done+'/'+d.speed.queue.total,"go('lines')",'link','id="queue51"'):'')+(d.updateVersion?btn('↑ '+esc(d.updateVersion),'openUpdateNotes()','release-tag','aria-label="更新说明 '+esc(d.updateVersion)+'" title="更新说明"'):'')+(page==='lines'?'<div id="viewsR" data-view="'+lineView51()+'">'+viewR()+'</div>':actionsR())+(page==='home'?clayButton('设置','gear',"go('settings')"):'')+controlsR()
+ const dock=menu.map(([p,t,k])=>btn(ico(k,19)+`<span>${t}</span>`,`go('${p}')`,active===p?'active':'',`title="${t}" aria-label="${t}" ${active===p?'aria-current="page"':''}`)).join('')
+ $('hdr').innerHTML=`<div class="c"><div class="row mast"><div class="title51">${({connections:"活动连接",diagnostics:"网络诊断",tools:"工具箱",events:"时间线",vault:"备份与恢复"})[page]||menu.find(([p])=>p===active)?.[1]} ${page==='lines'?'<small id="totalR"></small>':''} ${btn('ⓘ','pageHelp51()','helpBtn51','title="使用说明" aria-label="使用说明"')}</div><div class="tools flex">${actions}</div></div><div class="dock"><div class="brand flex">${artLogo}HiProx</div>${btn(ico('search',17)+' 搜索','palette()','searchR','title="搜索功能或线路"')}<nav aria-label="主导航">${dock}</nav><div class="theme51">${['light','dark','system'].map((v,i)=>btn(['☼','☾','▣'][i],`saveUi({Theme:'${v}'})`,d.ui?.Theme===v?'active':'',`title="${['浅色','深色','跟随系统'][i]}" aria-pressed="${d.ui?.Theme===v}"`)).join('')}</div><small class="verR">HiProx ${appVersion}</small></div></div>`
 }
 const mainExitLabels={
  Baseline:'首次观测',Same:'本次与上次相同',AddressChanged:'同节点 IP 变化',
@@ -38,17 +38,17 @@ function mainBadge(){
  return btn(`<span class="world">${artIcon('globe',21)}</span><span class="addr">主线路出口 IP<strong>${esc(ip||'—')}</strong></span><span class="ok ${tone}">${esc(label)}</span>${artIcon('arrow',16)}`,'exitDialog()','exit',`title="${esc(ip||'主线路出口')} · ${esc(label)}"`)
 }
 function clayModes(){
- return `<div class="modes flex" title="${d.global?'全局 · 服务分流暂停':'路由模式'}"><div class="seg flex">${['规则','全局'].map((n,i)=>btn(n,`changeMode(${!!i})`,!!d.global===!!i?'picked':'',`aria-pressed="${!!d.global===!!i}"`)).join('')}</div>${btn(`TUN<i class="toggle ${d.tun?'yes':''}"></i>`,'tunDialog()','tun',`aria-pressed="${!!d.tun}" title="TUN ${d.tun?'已开启':'已关闭'}" ${d.dead&&!d.tun?'disabled':''}`)}${btn(ico('rules',17),"go('rules')",'glyph','title="自定义规则" aria-label="自定义规则"')}${btn(artIcon('dots',19),'modeHelp()','glyph','title="区别说明" aria-label="区别说明"')}</div>`
+ return `<div class="modes flex" title="${d.global?'全局 · 服务分流暂停':'路由模式'}">${modeTabs()}${btn(`TUN<i class="toggle ${d.tun?'yes':''}"></i>`,'tunDialog()','tun',`aria-pressed="${!!d.tun}" title="TUN ${d.tun?'已开启':'已关闭'}" ${d.dead&&!d.tun?'disabled':''}`)}${btn(ico('rules',17),"go('rules')",'glyph','title="自定义规则" aria-label="自定义规则"')}${btn(artIcon('dots',19),'modeHelp()','glyph','title="区别说明" aria-label="区别说明"')}</div>`
 }
-const dialMarks='<div class="marks" aria-hidden="true">'+Array.from({length:72},(_,i)=>`<i style="transform:rotate(${i*5}deg)"></i>`).join('')+'</div>'
+
 function clayRateTrend(){
- const samples=rates.slice(-24)
+ const samples=rates.slice(-60)
  if(!d.on||d.dead||!d.down||!d.up||d.down==='—'||d.up==='—'||samples.length<2)return ''
  const values=samples.flat()
  if(!values.every(v=>Number.isFinite(v)&&v>=0))return ''
  const peak=Math.max(1,...values)
  const lines=[0,1].map(i=>`<polyline points="${samples.map((pair,j)=>`${2+92*j/(samples.length-1)},${18-16*pair[i]/peak}`).join(' ')}"/>`).join('')
- return `<svg class="rateTrend" role="img" viewBox="0 0 96 20"><title>最近 ${samples.length} 次流量采样：实线下载，虚线上传</title>${lines}</svg>`
+ return `<svg class="rateTrend" role="img" viewBox="0 0 96 20"><title>最近 ${samples.length} 次流量采样：绿色下载，蓝色上传</title><defs><linearGradient id="rateShade" x2="0" y2="1"><stop stop-color="#40b785" stop-opacity=".26"/><stop offset="1" stop-color="#40b785" stop-opacity="0"/></linearGradient></defs><polygon fill="url(#rateShade)" points="2,19 ${samples.map(([v],i)=>(2+92*i/(samples.length-1))+','+(18-16*v/peak)).join(' ')} 94,19"/>${lines}</svg>`
 }
 function clayHero(a,fresh,status,tip){
  if(fresh)return clayWrap(`<section class="panel homeSetup"><h1>开始使用 HiProx</h1>
@@ -57,7 +57,7 @@ function clayHero(a,fresh,status,tip){
    <li><b>等待线路验证</b><p>导入后会自动探测候选线路，可在线路页查看结果。</p></li>
    <li><b>开启流量接管</b><p>线路就绪后，在首页手动开启系统代理，或按需开启 TUN。</p></li>
   </ol>${btn('添加订阅或节点','addSource()','change',d.busy?'disabled':'')}</section>`)
- const rate=(v,label,k)=>{const [n,u]=String(v||'—').split(' ');return `<div><small>${artIcon(k,15)}${label}</small><strong>${esc(n)}</strong> <em>${esc(u)}</em></div>`}
+
  const time=[Math.floor(d.seconds/3600),Math.floor(d.seconds/60)%60,d.seconds%60].map(n=>String(n||0).padStart(2,'0')).join(':')
  const power=d.system?'关闭系统代理':d.tun?'管理 TUN · 开启系统代理请前往设置':'开启系统代理'
  const state=d.tun&&!d.system&&!a?.fail?'TUN 已开启':status
@@ -65,16 +65,20 @@ function clayHero(a,fresh,status,tip){
  const strat=d.paused?'主线已暂停':d.pinned?'手动固定':strategyModeLabel(d.strategy?.Mode)
  const routeName=d.dead?'内核未就绪':!a?'正在寻找线路':short(a)
  const title=a?esc(a.name+' · '+sourceLabel(a)+' · '+age(a)):esc(tip)
- return `<div class="clayScope"><div class="c ${d.on?'':'off'} ${d.busy||d.changing?'wait':''}">
-  <div class="tiles"><section class="onoff"><div class="row"><div title="${esc(tip)}"><div class="state flex"><i></i>${state}</div><time>${d.on?time:'— : — : —'}</time></div><div class="louvers"></div></div>
-  <div class="dial">${dialMarks}${btn(artIcon('power',44),d.tun&&!d.system?'tunDialog()':"send('power')",'power',`title="${power}" aria-label="${power}" aria-pressed="${!!d.system}" ${disabled||d.busy?'disabled':''}`)}</div>
-   ${btn('<small>全局实时流量</small>'+rate(d.dead?'—':d.down,'下载','down')+rate(d.dead?'—':d.up,'上传','up')+clayRateTrend(),"go('connections')",'rates flex','title="活动连接"')}</section>
- <section class="clay"><div class="route"><div class="row"><small>${d.failover?'备用驻留 · '+esc(d.failover.at)+' · 原线路连续失败 '+d.failover.rounds+' 轮':'当前线路'}</small>${btn(artIcon('gear',15)+strat,'strategyDialog()','badge',`title="${esc(policyLabel())}"`)}</div>
-  ${btn((a?marker(a.region):'')+`<strong>${routeName}</strong>`+artIcon('arrow',18),a?`details('${a.id}')`:"go('lines')",'name',`title="${title}"`)}
-   <div class="flex sub">${a?sourceChip(a.sourceIndex):'请检查订阅与运行记录'}</div>
-   ${a?nodeReadings(a):''}
-   ${d.failover&&node(d.failover.from)?btn(node(d.failover.from).ready?'原线路已恢复 · 查看并手动回切':'原线路待复核 · 查看详情',`details('${d.failover.from}')`,'link'):''}</div>
-  <div class="flex mainActions">${btn(artIcon('swap',17)+'更换线路',"go('lines')",'change')+btn(artIcon('route',18),'routing()','glyph','title="服务分流" aria-label="服务分流"')}</div>${planet()}</section></div></div></div>`
+ return `<section class="hero51">${waveR()}<div class="route">
+ <div class="row" title="${esc(tip)}"><b>●　${d.direct?"直连模式":state}　·</b>${btn(strat,'strategyDialog()','heroLink51',`title="${esc(policyLabel())}"`)}</div>
+ ${btn((a?marker(a.region):'')+`<strong>${routeName}</strong>`,a?`details('${a.id}')`:"go('lines')",'name51',`title="${title}"`)}
+ <div class="row">${a?esc(sourceLabel(a))+'　·　'+(a.ms>0?esc(a.ms)+' ms':'—'):'请检查订阅与运行记录'}</div>
+ </div><div class="mainActions">${btn('换线路 ⇄',"go('lines')",'heroLink51')+btn('备用 '+(backups().slice(0,2).map(x=>esc(x.region)).join(' / ')||'未指定')+' ﹀','strategyDialog()','heroLink51')}
+ ${d.failover&&node(d.failover.from)?btn('备用驻留 · 查看原线路',`details('${d.failover.from}')`,'heroLink51'):''}</div>
+ ${btn(artIcon('power',38),d.tun&&!d.system?'tunDialog()':"send('power')",'power51',`title="${power}" aria-label="${power}" aria-pressed="${!!d.system}" ${disabled||d.busy?'disabled':''}`)}</section>`
+}
+function traffic51(){
+ return btn(`<b>全局实时流量</b><div class="flow51">↓ ${esc(d.dead?'—':d.down||'—')}　<span>↑ ${esc(d.dead?'—':d.up||'—')}</span></div>${clayRateTrend()||'<small>等待流量采样</small>'}`,"go('connections')",'flowPanel51','title="查看活动连接"')
+}
+function frequent51(){
+ const pool=[...new Set([node(d.active),...lines.filter(x=>x.favorite),...backups(),...lines.filter(x=>x.ready)])].filter(x=>x&&!x.excluded).slice(0,4)
+ return `<section class="panel frequent51"><div class="between"><h2>常用线路</h2>${btn('全部 '+lines.length+' 条 '+ico('right'),"go('lines')",'link')}</div>${pool.map(x=>`<div class="favRow51">${btn(marker(x.region)+short(x),`details('${x.id}')`,'nameR')+chipR(x)+nodeReadings(x)}<span class="actR">${commandsR(x)}</span></div>`).join('')}</section>`
 }
 function claySites(){
  const w=d.websites
@@ -82,7 +86,7 @@ function claySites(){
  const selected=w.sites.filter(x=>x.selected),active=w.ready??(d.active&&!d.dead)
  const cards=selected.map(s=>{
    const {stamp,...reading}=siteReading(s)
-   const {state,tone,speed}=active?reading:{state:'待连接',tone:'idle',speed:''},ok=['good','redirect'].includes(tone)
+   const {state,tone,speed}=active?reading:{state:d.on?'未检测':'待连接',tone:'idle',speed:''},ok=['good','redirect'].includes(tone)
    const pending=active&&s.pending
   const text=ok&&speed?(tone==='redirect'?'↗ ':'')+speed:state
   const ms=s.result?.Ms||0
@@ -91,7 +95,7 @@ function claySites(){
    return btn(`<span class="mark">${siteIcon(s)}</span><span class="serviceName">${esc(s.name)}</span><b class="${status}">${esc(text)}</b>${siteLastCheck(stamp)}`,'siteDetail(this.dataset.host)','service',`data-host="${esc(s.host)}" title="${esc(s.host)} · ${esc(state)}"`)
  }).join('')
  const extra=selected.length>6
- return clayWrap(`<section class="services"><div class="row"><div class="flex"><h2>常用服务</h2>${btn(artIcon('gear',15)+(w.interval?w.interval+' 秒':'手动'),'siteSettings()','retest','title="管理网站"')}${!d.on&&active?'<small>仅测程序内线路</small>':''}</div><div class="flex">${extra?btn(artIcon('arrow',15),'slideSites(-1)','glyph prev','aria-label="上一组"')+btn(artIcon('arrow',15),'slideSites(1)','glyph','aria-label="下一组"'):''}${btn(artIcon('refresh',15)+(w.running?'检测中':'重新检测'),"send('testSites')",'retest',w.running||!active||!selected.length||d.busy?'disabled':'')}</div></div>${cards?`<div class="grid">${cards}</div>`:btn('选择常用网站','siteSettings()','change')}</section>`)
+ return clayWrap(`<section class="services"><div class="row"><div class="flex"><h2 title="常用服务">网站连通性</h2>${btn(artIcon('gear',15)+(w.interval?w.interval+' 秒':'手动'),'siteSettings()','retest','title="管理网站"')}${!d.on&&active?'<small>仅测程序内线路</small>':''}</div><div class="flex">${extra?btn(artIcon('arrow',15),'slideSites(-1)','glyph prev','aria-label="上一组"')+btn(artIcon('arrow',15),'slideSites(1)','glyph','aria-label="下一组"'):''}${btn(artIcon('refresh',15)+(w.running?'检测中':'重新检测'),"send('testSites')",'retest',w.running||!active||!selected.length||d.busy?'disabled':'')}</div></div>${cards?`<div class="grid">${cards}</div>`:btn('选择常用网站','siteSettings()','change')}</section>`)
 }
 function slideSites(n){const grid=document.querySelector('.clayScope .grid');grid.scrollBy({left:n*(grid.clientWidth+15),behavior:'smooth'})}
 function clayNodeCard(x){
@@ -104,8 +108,13 @@ function clayNodeCard(x){
 function clayHome(hero,parts){
  if(!d.sources.length)return hero
  const layout=(d.ui?.Layout??'sites mode health').split(' ').filter(k=>Object.hasOwn(parts,k))
+ const standard=layout.join(' ')==='sites mode health'
  let html=hero
- for(let i=0;i<layout.length;i++){
+ const chart=traffic51()
+ if(standard){
+  html+=controlStrip()+'<div class="dashboard51">'+chart+claySites()+'</div>'+frequent51()+clayWrap('<div class="row under">'+mainBadge()+btn('自定义规则',"go('rules')",'link')+btn('区别说明','modeHelp()','link')+btn(d.global||d.direct?'服务分流暂停':'服务分流','routing()','link')+btn('编辑首页','customize()','link')+'</div>')
+ }else html+=chart
+ for(let i=0;!standard&&i<layout.length;i++){
   const k=layout[i]
   if(k==='sites'){html+=claySites();continue}
   if(k==='health'||k==='mode'){

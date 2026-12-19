@@ -28,7 +28,7 @@ static partial class SiteProbe {
  };
  internal static Task Batch(HttpClient client,Pref prefs,Action<SiteResult> report,CancellationToken token,string only=null)=>
   Batch(prefs,host=>{
-   int rule=prefs.Global?-1:UserRule.Match(prefs.Rules,host);
+   int rule=prefs.Global||prefs.DirectMode?-1:UserRule.Match(prefs.Rules,host);
    return rule>=0&&prefs.Rules[rule].Action=="REJECT"?Task.FromResult(new SiteResult(host,"规则拦截",0,0)):
     Read(client,host,token,prefs.Ui.WebTimeout);
   },report,token,only);

@@ -1,0 +1,1628 @@
+/* inner51.css · HiProx 5.1 还原层
+   作用域：仅 dev51 的六个业务页（subs / rules / connections / stats / diagnostics / settings）。
+   规则一律以 body[data-page=…] #app 开头，不改公共导航(#hdr)与弹窗(#modal)，不隐藏任何功能。 */
+
+/* ===== 0. 主题变量：浅色 = 5.1 绿/米白 ===== */
+body[data-page=subs] #app,
+body[data-page=rules] #app,
+body[data-page=connections] #app,
+body[data-page=stats] #app,
+body[data-page=diagnostics] #app,
+body[data-page=settings] #app{
+  --i51-canvas:#f7f8f5;
+  --i51-paper:#ffffff;
+  --i51-soft:#f1f5f1;
+  --i51-mint:#e4f2e9;
+  --i51-ink:#20342e;
+  --i51-mut:#6d7d77;
+  --i51-line:#e2e7e2;
+  --i51-accent:#17644e;
+  --i51-series:#28795c;
+  --i51-blue:#5e7ccb;
+  --i51-gold:#b27120;
+  --i51-danger:#b34136;
+  --accent:#17644e;
+  --accent-hover:#145440;
+  --accent-soft:#e4f2e9;
+  --accent-line:#cfe3d6;
+  --surface:#ffffff;
+  --subtle:#f1f5f1;
+  --text:#20342e;
+  --muted:#6d7d77;
+  --line:#e2e7e2;
+}
+
+/* ===== 0b. 主题变量：深色 = 5.1 墨绿 ===== */
+body[data-dark=yes][data-page=subs] #app,
+body[data-dark=yes][data-page=rules] #app,
+body[data-dark=yes][data-page=connections] #app,
+body[data-dark=yes][data-page=stats] #app,
+body[data-dark=yes][data-page=diagnostics] #app,
+body[data-dark=yes][data-page=settings] #app{
+  --i51-canvas:#101816;
+  --i51-paper:#1b2724;
+  --i51-soft:#23332f;
+  --i51-mint:#1e4236;
+  --i51-ink:#e7efea;
+  --i51-mut:#a6b9b1;
+  --i51-line:#30423b;
+  --i51-accent:#9ee5bf;
+  --i51-series:#64cfa0;
+  --i51-blue:#95aff6;
+  --i51-gold:#ffc572;
+  --i51-danger:#ff9d91;
+  --accent:#9ee5bf!important;
+  --accent-hover:#c7e1d1;
+  --accent-soft:#1e4236;
+  --accent-line:#396956;
+  --surface:#1b2724;
+  --canvas:#101816;
+  --subtle:#23332f;
+  --text:#e7efea;
+  --muted:#a6b9b1;
+  --line:#30423b;
+}
+
+/* ===== 1. 页面骨架 ===== */
+body[data-page=subs] #app,
+body[data-page=rules] #app,
+body[data-page=connections] #app,
+body[data-page=stats] #app,
+body[data-page=diagnostics] #app,
+body[data-page=settings] #app{
+  width:min(100%,1180px);
+  margin-inline:auto;
+  padding:clamp(14px,1.6vw,22px);
+  gap:14px;
+  border:1px solid var(--i51-line);
+  border-radius:22px;
+  background:var(--i51-canvas);
+  color:var(--i51-ink);
+  box-shadow:0 3px 12px #20352a0a;
+}
+body[data-page=subs] #app .bigtitle,
+body[data-page=rules] #app .bigtitle,
+body[data-page=connections] #app .bigtitle,
+body[data-page=stats] #app .bigtitle,
+body[data-page=diagnostics] #app .bigtitle,
+body[data-page=settings] #app .bigtitle{
+  font-size:24px;
+  font-weight:700;
+  letter-spacing:-.7px;
+  line-height:1.25;
+  color:var(--i51-ink);
+}
+body[data-page=subs] #app :is(.subtop,.rulehead,.monitor-title),
+body[data-page=rules] #app :is(.subtop,.rulehead,.monitor-title),
+body[data-page=connections] #app :is(.subtop,.rulehead,.monitor-title),
+body[data-page=stats] #app :is(.subtop,.rulehead,.monitor-title),
+body[data-page=diagnostics] #app :is(.subtop,.rulehead,.monitor-title),
+body[data-page=settings] #app > .between:first-child{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px 14px;
+  min-height:52px;
+}
+body[data-page=subs] #app :is(.subtop,.rulehead,.monitor-title) > div > small,
+body[data-page=rules] #app :is(.subtop,.rulehead,.monitor-title) > div > small,
+body[data-page=connections] #app :is(.subtop,.rulehead,.monitor-title) > div > small,
+body[data-page=stats] #app :is(.subtop,.rulehead,.monitor-title) > div > small,
+body[data-page=diagnostics] #app :is(.subtop,.rulehead,.monitor-title) > div > small,
+body[data-page=subs] #app :is(.subtop,.rulehead,.monitor-title) > small,
+body[data-page=rules] #app :is(.subtop,.rulehead,.monitor-title) > small,
+body[data-page=connections] #app :is(.subtop,.rulehead,.monitor-title) > small,
+body[data-page=stats] #app :is(.subtop,.rulehead,.monitor-title) > small,
+body[data-page=diagnostics] #app :is(.subtop,.rulehead,.monitor-title) > small,
+body[data-page=settings] #app > .between:first-child > small{
+  display:block;
+  margin-top:3px;
+  color:var(--i51-mut);
+  font-size:12px;
+  font-weight:400;
+  line-height:1.6;
+}
+body[data-page=subs] #app :is(.row,.between),
+body[data-page=rules] #app :is(.row,.between),
+body[data-page=connections] #app :is(.row,.between),
+body[data-page=stats] #app :is(.row,.between),
+body[data-page=diagnostics] #app :is(.row,.between),
+body[data-page=settings] #app :is(.row,.between){
+  gap:8px;
+}
+body[data-page=subs] #app :is(h2,h3),
+body[data-page=rules] #app :is(h2,h3),
+body[data-page=connections] #app :is(h2,h3),
+body[data-page=stats] #app :is(h2,h3),
+body[data-page=diagnostics] #app :is(h2,h3),
+body[data-page=settings] #app :is(h2,h3){
+  color:var(--i51-ink);
+  font-weight:650;
+  letter-spacing:-.1px;
+}
+body[data-page=subs] #app h2,
+body[data-page=rules] #app h2,
+body[data-page=connections] #app h2,
+body[data-page=stats] #app h2,
+body[data-page=diagnostics] #app h2,
+body[data-page=settings] #app h2{font-size:17px}
+body[data-page=subs] #app :is(h3),
+body[data-page=rules] #app :is(h3),
+body[data-page=connections] #app :is(h3),
+body[data-page=stats] #app :is(h3),
+body[data-page=diagnostics] #app :is(h3),
+body[data-page=settings] #app :is(h3){font-size:15px}
+body[data-page=subs] #app :is(p,small),
+body[data-page=rules] #app :is(p,small),
+body[data-page=connections] #app :is(p,small),
+body[data-page=stats] #app :is(p,small),
+body[data-page=diagnostics] #app :is(p,small),
+body[data-page=settings] #app :is(p,small){line-height:1.7}
+body[data-page=subs] #app .note,
+body[data-page=rules] #app .note,
+body[data-page=connections] #app .note,
+body[data-page=stats] #app .note,
+body[data-page=diagnostics] #app .note,
+body[data-page=settings] #app .note{
+  margin:8px 0 0;
+  color:var(--i51-mut);
+  font-size:12px;
+  line-height:1.7;
+}
+
+/* ===== 2. 通用面板 / 按钮 / 输入 / 分段 / 表格 ===== */
+body[data-page=subs] #app :is(.panel,.sitebox),
+body[data-page=rules] #app :is(.panel,.sitebox),
+body[data-page=connections] #app :is(.panel,.sitebox),
+body[data-page=stats] #app :is(.panel,.sitebox),
+body[data-page=diagnostics] #app :is(.panel,.sitebox),
+body[data-page=settings] #app :is(.panel,.sitebox){
+  padding:16px 19px;
+  border:1px solid var(--i51-line);
+  border-radius:17px;
+  background:var(--i51-paper);
+  box-shadow:0 3px 7px #20352a08,0 1px 2px #12291d06;
+}
+body[data-page=subs] #app :is(.outline,.solid),
+body[data-page=rules] #app :is(.outline,.solid),
+body[data-page=connections] #app :is(.outline,.solid),
+body[data-page=stats] #app :is(.outline,.solid),
+body[data-page=diagnostics] #app :is(.outline,.solid),
+body[data-page=settings] #app :is(.outline,.solid){
+  height:34px;
+  padding:0 13px;
+  border:1px solid #dae2db;
+  border-radius:10px;
+  background:var(--i51-paper);
+  color:var(--i51-accent);
+  font-size:13px;
+  font-weight:600;
+  box-shadow:0 2px 3px #20332d0a;
+}
+body[data-page=subs] #app :is(.outline,.solid):hover:not(:disabled),
+body[data-page=rules] #app :is(.outline,.solid):hover:not(:disabled),
+body[data-page=connections] #app :is(.outline,.solid):hover:not(:disabled),
+body[data-page=stats] #app :is(.outline,.solid):hover:not(:disabled),
+body[data-page=diagnostics] #app :is(.outline,.solid):hover:not(:disabled),
+body[data-page=settings] #app :is(.outline,.solid):hover:not(:disabled){
+  background:var(--i51-mint);
+  border-color:#acc4b6;
+  color:#154d3d;
+}
+body[data-page=subs] #app .solid,
+body[data-page=rules] #app .solid,
+body[data-page=connections] #app .solid,
+body[data-page=stats] #app .solid,
+body[data-page=diagnostics] #app .solid,
+body[data-page=settings] #app .solid{
+  background:linear-gradient(#23745c,#145440);
+  border-color:#185741;
+  color:#fff;
+  box-shadow:inset 0 1px #ffffff40,0 2px 4px #17433322;
+}
+body[data-page=subs] #app .solid:hover:not(:disabled),
+body[data-page=rules] #app .solid:hover:not(:disabled),
+body[data-page=connections] #app .solid:hover:not(:disabled),
+body[data-page=stats] #app .solid:hover:not(:disabled),
+body[data-page=diagnostics] #app .solid:hover:not(:disabled),
+body[data-page=settings] #app .solid:hover:not(:disabled){
+  background:linear-gradient(#2a8268,#17614a);
+  border-color:#1a6349;
+  color:#fff;
+}
+body[data-page=subs] #app .link,
+body[data-page=rules] #app .link,
+body[data-page=connections] #app .link,
+body[data-page=stats] #app .link,
+body[data-page=diagnostics] #app .link,
+body[data-page=settings] #app .link{
+  height:auto;
+  padding:5px 7px;
+  border:0;
+  border-radius:8px;
+  background:none;
+  box-shadow:none;
+  color:var(--i51-accent);
+  font-size:13px;
+  font-weight:600;
+}
+body[data-page=subs] #app .link:hover:not(:disabled),
+body[data-page=rules] #app .link:hover:not(:disabled),
+body[data-page=connections] #app .link:hover:not(:disabled),
+body[data-page=stats] #app .link:hover:not(:disabled),
+body[data-page=diagnostics] #app .link:hover:not(:disabled),
+body[data-page=settings] #app .link:hover:not(:disabled){background:var(--i51-mint);color:#154d3d}
+body[data-page=subs] #app :is(input:not([type=checkbox]),select),
+body[data-page=rules] #app :is(input:not([type=checkbox]),select),
+body[data-page=connections] #app :is(input:not([type=checkbox]),select),
+body[data-page=stats] #app :is(input:not([type=checkbox]),select),
+body[data-page=diagnostics] #app :is(input:not([type=checkbox]),select),
+body[data-page=settings] #app :is(input:not([type=checkbox]),select){
+  height:34px;
+  min-width:0;
+  padding:0 10px;
+  border:1px solid #dce3dc;
+  border-radius:9px;
+  background:var(--i51-paper);
+  color:var(--i51-ink);
+  font-size:13px;
+}
+body[data-page=subs] #app :is(input,select):focus-visible,
+body[data-page=rules] #app :is(input,select):focus-visible,
+body[data-page=connections] #app :is(input,select):focus-visible,
+body[data-page=stats] #app :is(input,select):focus-visible,
+body[data-page=diagnostics] #app :is(input,select):focus-visible,
+body[data-page=settings] #app :is(input,select):focus-visible{
+  outline:2px solid #3e9e78;
+  outline-offset:1px;
+}
+body[data-page=subs] #app .seg,
+body[data-page=rules] #app .seg,
+body[data-page=connections] #app .seg,
+body[data-page=stats] #app .seg,
+body[data-page=diagnostics] #app .seg,
+body[data-page=settings] #app .seg{
+  display:inline-flex;
+  flex-wrap:wrap;
+  gap:2px;
+  padding:3px;
+  border-radius:10px;
+  background:#e8ede8;
+}
+body[data-page=subs] #app .seg button,
+body[data-page=rules] #app .seg button,
+body[data-page=connections] #app .seg button,
+body[data-page=stats] #app .seg button,
+body[data-page=diagnostics] #app .seg button,
+body[data-page=settings] #app .seg button{
+  height:28px;
+  padding:0 10px;
+  border:0;
+  border-radius:7px;
+  background:none;
+  box-shadow:none;
+  color:#65746e;
+  font-size:13px;
+}
+body[data-page=subs] #app .seg button:hover,
+body[data-page=rules] #app .seg button:hover,
+body[data-page=connections] #app .seg button:hover,
+body[data-page=stats] #app .seg button:hover,
+body[data-page=diagnostics] #app .seg button:hover,
+body[data-page=settings] #app .seg button:hover{color:#194e3f;background:#ffffff85}
+body[data-page=subs] #app .seg .active,
+body[data-page=rules] #app .seg .active,
+body[data-page=connections] #app .seg .active,
+body[data-page=stats] #app .seg .active,
+body[data-page=diagnostics] #app .seg .active,
+body[data-page=settings] #app .seg .active{
+  background:var(--i51-paper);
+  color:#194e3f;
+  font-weight:600;
+  box-shadow:0 1px 4px #0001;
+}
+body[data-page=connections] #app .monitor-table,
+body[data-page=stats] #app .monitor-table{
+  width:100%;
+  border-collapse:collapse;
+  border-spacing:0;
+  font-size:13px;
+  text-align:left;
+}
+body[data-page=connections] #app .monitor-table th,
+body[data-page=stats] #app .monitor-table th{
+  position:sticky;
+  top:0;
+  z-index:2;
+  padding:8px 12px;
+  background:var(--i51-soft);
+  color:var(--i51-mut);
+  font-size:12px;
+  font-weight:500;
+}
+body[data-page=connections] #app .monitor-table td,
+body[data-page=stats] #app .monitor-table td{
+  padding:9px 12px;
+  border-bottom:1px solid #edf0ed;
+  vertical-align:top;
+}
+body[data-page=connections] #app .monitor-table tr:last-child td,
+body[data-page=stats] #app .monitor-table tr:last-child td{border-bottom:0}
+body[data-page=connections] #app .monitor-table tr:hover td,
+body[data-page=stats] #app .monitor-table tr:hover td{background:#f5f9f6}
+body[data-page=connections] #app .monitor-table td b,
+body[data-page=stats] #app .monitor-table td b{font-weight:600}
+body[data-page=connections] #app .monitor-table td small,
+body[data-page=stats] #app .monitor-table td small{color:var(--i51-mut)}
+body[data-page=subs] #app :is(.chip,.tag),
+body[data-page=rules] #app :is(.chip,.tag),
+body[data-page=connections] #app :is(.chip,.tag),
+body[data-page=stats] #app :is(.chip,.tag),
+body[data-page=diagnostics] #app :is(.chip,.tag),
+body[data-page=settings] #app :is(.chip,.tag){
+  display:inline-flex;
+  align-items:center;
+  padding:3px 8px;
+  border-radius:7px;
+  background:var(--i51-mint);
+  color:#1d7557;
+  font-size:12px;
+  font-weight:500;
+  white-space:nowrap;
+}
+
+/* ===== 3. 订阅页 ===== */
+body[data-page=subs] #app .subtop{padding-bottom:2px}
+body[data-page=subs] #app .subtools{margin:0;padding:2px 2px 0}
+body[data-page=subs] #app .sourcecards{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr));
+  gap:14px;
+  align-items:stretch;
+}
+body[data-page=subs] #app .sourcepanel{
+  display:flex;
+  flex-direction:column;
+  gap:0;
+  min-width:0;
+  margin:0;
+  padding:17px 19px 15px;
+  border-radius:18px;
+  overflow:hidden;
+}
+body[data-page=subs] #app .sourcepanel .between:first-child{
+  gap:10px;
+  align-items:center;
+  color:var(--i51-accent);
+}
+body[data-page=subs] #app .sourcechip{
+  display:inline-flex;
+  align-items:center;
+  max-width:100%;
+  padding:3px 8px;
+  border-radius:7px;
+  background:var(--i51-mint);
+  color:var(--i51-accent);
+  font-size:12px;
+  font-weight:500;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+body[data-page=subs] #app .source-roles{
+  flex:none;
+  color:var(--i51-gold);
+  font-size:12px;
+  font-weight:600;
+  white-space:nowrap;
+}
+body[data-page=subs] #app .sourcepanel h2{
+  margin:12px 0 3px;
+  font-size:18px;
+  letter-spacing:-.2px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+body[data-page=subs] #app .sourcepanel > small{
+  display:block;
+  color:var(--i51-mut);
+  font-size:12px;
+}
+body[data-page=subs] #app .quota{
+  margin:12px 0 8px;
+  padding:12px 13px;
+  border-radius:11px;
+  background:var(--i51-soft);
+  color:var(--i51-ink);
+  font-size:13px;
+  overflow-wrap:anywhere;
+}
+body[data-page=subs] #app .quota .between b{font-size:14px}
+body[data-page=subs] #app .quota small{display:block;margin-top:6px;color:var(--i51-mut);font-size:12px}
+body[data-page=subs] #app .quota meter{
+  display:block;
+  width:100%;
+  height:8px;
+  margin-top:7px;
+  border:0;
+  border-radius:6px;
+  background:var(--i51-soft);
+  appearance:none;
+}
+body[data-page=subs] #app .quota meter::-webkit-meter-bar{background:#dbe5e1;border:0;border-radius:6px}
+body[data-page=subs] #app .quota meter::-webkit-meter-optimum-value{background:var(--i51-series);border-radius:6px}
+body[data-page=subs] #app .quota meter::-moz-meter-bar{background:var(--i51-series);border-radius:6px}
+body[data-page=subs] #app .quota.attention{background:#fff6e8;color:#915d19}
+body[data-page=subs] #app .quota.attention meter::-webkit-meter-optimum-value{background:var(--i51-gold)}
+body[data-page=subs] #app .updatefail{
+  margin:4px 0 0;
+  padding:9px 11px;
+  border-radius:10px;
+  background:#fff5e2;
+  color:#915d19;
+  font-size:12.5px;
+  overflow-wrap:anywhere;
+}
+body[data-page=subs] #app .subjump{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  margin-top:12px;
+  padding-top:10px;
+  border-top:1px solid var(--i51-line);
+}
+body[data-page=subs] #app .source-quality{
+  display:grid;
+  gap:4px;
+  flex:1 1 150px;
+  min-width:0;
+  margin:0;
+  color:var(--i51-mut);
+  font-size:12px;
+}
+body[data-page=subs] #app .source-quality div{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+body[data-page=subs] #app .source-quality dt{flex:none}
+body[data-page=subs] #app .source-quality dd{margin:0;color:var(--i51-ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:right}
+body[data-page=subs] #app .subactions{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px;
+  margin-top:10px;
+  padding-top:10px;
+  border-top:1px solid var(--i51-line);
+}
+body[data-page=subs] #app .subactions button{padding:5px 7px;font-size:12.5px}
+body[data-page=subs] #app .subactions .danger{margin-left:auto}
+body[data-page=subs] #app .danger{color:var(--i51-danger)}
+body[data-page=subs] #app .latest51{margin-top:14px}
+body[data-page=subs] #app .latest51 h2{margin-bottom:4px}
+body[data-page=subs] #app .latest51 .between{padding:10px 0;border-bottom:1px solid #edf0ed;gap:10px}
+body[data-page=subs] #app .latest51 .between:last-child{border-bottom:0}
+body[data-page=subs] #app .latest51 b{font-size:13px}
+body[data-page=subs] #app .latest51 small{color:var(--i51-mut);font-size:12px}
+body[data-page=subs] #app .subscription-empty{
+  display:grid;
+  gap:10px;
+  padding:22px 26px;
+  border:1px solid #2a5f50;
+  border-radius:20px;
+  background:linear-gradient(116deg,#103f35,#1d6754 74%,#297462);
+  color:#fff;
+  box-shadow:0 7px 16px #203b2914,inset 0 1px #ffffff40;
+}
+body[data-page=subs] #app .subscription-empty h2{color:#fff;font-size:22px;letter-spacing:-.2px}
+body[data-page=subs] #app .subscription-empty p{color:#dcf6e7;font-size:13px;max-width:56ch}
+body[data-page=subs] #app .subscription-mark{
+  display:grid;
+  place-items:center;
+  width:42px;
+  height:42px;
+  border-radius:12px;
+  border:1px solid #ffffff3a;
+  background:#ffffff14;
+  color:#c8f7ce;
+}
+body[data-page=subs] #app .subscription-empty .solid{
+  background:#fff;
+  border-color:#fff;
+  color:#145d48;
+  box-shadow:0 2px 4px #092c2640;
+}
+body[data-page=subs] #app .subscription-empty .solid:hover:not(:disabled){background:#e9fff3;color:#0f4b3a}
+
+/* ===== 4. 规则页 ===== */
+body[data-page=rules] #app .rulespage{display:flex;flex-direction:column;gap:12px;min-width:0}
+body[data-page=rules] #app .rulehead{gap:10px}
+body[data-page=rules] #app .rulehead > div{display:flex;flex-direction:column;gap:6px;min-width:0}
+body[data-page=rules] #app .rulehead > div > .row{gap:6px}
+body[data-page=rules] #app .rulebadge{
+  display:inline-flex;
+  align-items:center;
+  padding:3px 10px;
+  border-radius:999px;
+  background:var(--i51-mint);
+  color:#12675e;
+  font-size:12px;
+  font-weight:600;
+}
+body[data-page=rules] #app .rulebadge.rulepending{background:#fff2e5;color:#91482b}
+body[data-page=rules] #app :is(.rulecheck,.rulelist){margin:0;padding:16px 19px;border-radius:17px}
+body[data-page=rules] #app .rulecheck .between{gap:10px}
+body[data-page=rules] #app .rulecheck .between small{color:var(--i51-mut);font-size:12px}
+body[data-page=rules] #app .rulehost{display:flex;flex-wrap:nowrap;gap:8px;margin-top:12px}
+body[data-page=rules] #app .rulehost input{flex:1 1 0;min-width:0;height:36px;padding:0 12px;border-radius:10px}
+body[data-page=rules] #app .rulehost button{flex:none;height:36px}
+body[data-page=rules] #app .rulecompare{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:10px;
+  margin-top:12px;
+}
+body[data-page=rules] #app .rulecompare > div{
+  padding:11px 13px;
+  border:1px solid var(--i51-line);
+  border-radius:12px;
+  background:var(--i51-soft);
+  min-width:0;
+}
+body[data-page=rules] #app .rulecompare b{font-size:13px;color:var(--i51-mut);font-weight:500}
+body[data-page=rules] #app .rulecompare p{margin:5px 0 0;color:var(--i51-accent);font-size:13px;overflow-wrap:anywhere}
+body[data-page=rules] #app .rulecompare .rulewarning{color:#915d19}
+body[data-page=rules] #app .rulelisthead{gap:10px;align-items:center}
+body[data-page=rules] #app .rulelisthead h2 small{color:var(--i51-mut);font-size:12px;font-weight:400;margin-left:6px}
+body[data-page=rules] #app .rulelisthead > .row{gap:2px;justify-content:flex-end}
+body[data-page=rules] #app .ruletemplates{
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  margin-top:12px;
+  padding:10px 0;
+  border-top:1px solid var(--i51-line);
+  border-bottom:1px solid var(--i51-line);
+}
+body[data-page=rules] #app .ruletemplates > small{color:var(--i51-mut);font-size:12px}
+body[data-page=rules] #app .ruletemplates .row{gap:6px;margin:0}
+body[data-page=rules] #app .ruletemplates button{height:30px;padding:0 11px;font-size:12.5px;border-radius:9px}
+body[data-page=rules] #app .rulebatch{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px;
+  margin-top:10px;
+  padding:8px 0;
+  border-bottom:1px solid var(--i51-line);
+}
+body[data-page=rules] #app .rulebatch label,
+body[data-page=rules] #app .ruleselect,
+body[data-page=rules] #app .ruleactions label{
+  display:flex;
+  align-items:center;
+  gap:5px;
+  white-space:nowrap;
+  font-size:12.5px;
+}
+body[data-page=rules] #app .rulebatch input,
+body[data-page=rules] #app .customrow input{accent-color:var(--i51-accent);width:16px;height:16px;margin:0;flex:none}
+body[data-page=rules] #app .customrow{
+  display:grid;
+  grid-template-columns:minmax(74px,auto) minmax(0,1fr) 76px auto;
+  align-items:center;
+  gap:8px 12px;
+  padding:10px 0;
+  border-bottom:1px solid #edf0ed;
+}
+body[data-page=rules] #app .customrow:last-child{border-bottom:0}
+body[data-page=rules] #app .rulelist .customrow:not(:has(.ruleselect)){grid-template-columns:minmax(0,1fr) auto}
+body[data-page=rules] #app .ruleselect{color:var(--i51-mut);font-variant-numeric:tabular-nums}
+body[data-page=rules] #app .rulehandle{
+  flex:none;
+  padding:3px 2px;
+  color:var(--i51-accent);
+  font-size:18px;
+  line-height:1;
+  cursor:grab;
+  user-select:none;
+}
+body[data-page=rules] #app .rulevalue{min-width:0;overflow-wrap:anywhere}
+body[data-page=rules] #app .rulevalue b{display:block;font-size:14px;font-weight:600;letter-spacing:0}
+body[data-page=rules] #app .rulevalue small{display:block;margin-top:2px;color:var(--i51-mut);font-size:12px}
+body[data-page=rules] #app .ruleactions{justify-content:flex-end;gap:2px}
+body[data-page=rules] #app .ruleactions .link{padding:4px 6px;font-size:12.5px}
+body[data-page=rules] #app .actMAIN,
+body[data-page=rules] #app .actDIRECT,
+body[data-page=rules] #app .actREJECT{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  justify-self:start;
+  padding:3px 9px;
+  border-radius:999px;
+  font-size:12px;
+  font-weight:600;
+  white-space:nowrap;
+}
+body[data-page=rules] #app .actMAIN{background:var(--i51-mint);color:#17644e}
+body[data-page=rules] #app .actDIRECT{background:#e9eefb;color:#3f5aa8}
+body[data-page=rules] #app .actREJECT{background:#fdecea;color:#b34136}
+body[data-page=rules] #app .ruleoff{color:var(--i51-mut)}
+body[data-page=rules] #app .rulewarning{
+  margin:8px 0;
+  padding:9px 12px;
+  border-radius:9px;
+  background:#fff5e2;
+  color:#915d19;
+  font-size:12.5px;
+  line-height:1.7;
+}
+body[data-page=rules] #app .rulewarning:empty{margin:0;padding:0;background:none}
+body[data-page=rules] #app .blank{
+  margin-top:10px;
+  padding:26px 14px;
+  border:1px dashed var(--i51-line);
+  border-radius:12px;
+  color:var(--i51-mut);
+  text-align:center;
+  font-size:13px;
+}
+body[data-page=rules] #app .blank .link{margin-left:8px}
+body[data-page=rules] #app .rule-template-domains{
+  columns:2;
+  gap:16px;
+  margin:10px 0;
+  padding-left:18px;
+  color:var(--i51-mut);
+  font-size:13px;
+  overflow-wrap:anywhere;
+}
+
+/* ===== 5. 连接页 ===== */
+body[data-page=connections] #app .monitor-page{
+  --monitor-ink:var(--i51-ink);
+  --monitor-dim:var(--i51-mut);
+  --monitor-rule:var(--i51-line);
+  --monitor-accent:var(--i51-accent);
+  --monitor-danger:var(--i51-danger);
+  --monitor-none:var(--i51-soft);
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+  color:var(--i51-ink);
+}
+body[data-page=connections] #app .monitor-title{gap:12px}
+body[data-page=connections] #app .monitor-title small{display:block;margin-top:3px;color:var(--i51-mut);font-size:12px}
+body[data-page=connections] #app .monitor-note{margin:0}
+body[data-page=connections] #app .monitor-cards{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:10px;
+  margin:0;
+}
+body[data-page=connections] #app .monitor-metric{
+  display:grid;
+  align-content:start;
+  gap:3px;
+  min-width:0;
+  padding:11px 14px;
+  border:1px solid var(--i51-line);
+  border-radius:14px;
+  background:var(--i51-paper);
+}
+body[data-page=connections] #app .monitor-metric small{color:var(--i51-mut);font-size:12px}
+body[data-page=connections] #app .monitor-metric strong{
+  font-size:20px;
+  font-weight:600;
+  letter-spacing:-.4px;
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;
+}
+body[data-page=connections] #app .monitor-panel{margin:0;padding:14px 16px;border-radius:17px}
+body[data-page=connections] #app .connection-search input{
+  width:100%;
+  height:36px;
+  padding:0 11px;
+  border-radius:10px;
+}
+body[data-page=connections] #app .connection-options{
+  margin-top:8px;
+  padding:0 12px;
+  border:1px solid var(--i51-line);
+  border-radius:12px;
+  background:var(--i51-soft);
+}
+body[data-page=connections] #app .connection-options summary{
+  padding:9px 0;
+  color:var(--i51-accent);
+  font-size:13px;
+  font-weight:600;
+  cursor:pointer;
+}
+body[data-page=connections] #app .monitor-filters{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:10px;
+  padding-bottom:12px;
+}
+body[data-page=connections] #app .monitor-filters label{display:grid;gap:5px;color:var(--i51-mut);font-size:12px}
+body[data-page=connections] #app .monitor-filters input{width:100%}
+body[data-page=connections] #app .monitor-toolbar{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px;
+  margin:10px 0 0;
+}
+body[data-page=connections] #app .monitor-toolbar > label{display:flex;align-items:center;gap:6px;color:var(--i51-mut);font-size:12.5px}
+body[data-page=connections] #app .monitor-pager{
+  justify-content:center;
+  gap:10px;
+  margin-top:10px;
+  padding-top:10px;
+  border-top:1px solid var(--i51-line);
+}
+body[data-page=connections] #app .monitor-pager small{color:var(--i51-mut);font-size:12px;font-variant-numeric:tabular-nums}
+body[data-page=connections] #app .monitor-scroll{
+  margin-top:10px;
+  max-height:52vh;
+  overflow:auto;
+  border:1px solid var(--i51-line);
+  border-radius:12px;
+  scrollbar-width:thin;
+  scrollbar-color:#c6d3cb transparent;
+}
+body[data-page=connections] #app .monitor-num{font-variant-numeric:tabular-nums;white-space:nowrap}
+body[data-page=connections] #app .monitor-num small{display:block;margin-top:2px;font-size:11px}
+body[data-page=connections] #app .monitor-row-actions{display:flex;justify-content:flex-end;gap:2px}
+body[data-page=connections] #app .monitor-row-actions button{padding:3px 6px;font-size:12.5px}
+body[data-page=connections] #app .monitor-danger:not(:disabled){color:var(--i51-danger)}
+body[data-page=connections] #app .monitor-warning{
+  margin:8px 0;
+  padding:9px 12px;
+  border-radius:10px;
+  background:#fff5e2;
+  color:#915d19;
+  font-size:12.5px;
+}
+body[data-page=connections] #app .monitor-empty td{padding:26px 12px;color:var(--i51-mut);text-align:center}
+body[data-page=connections] #app .monitor-volume{
+  height:6px;
+  min-width:64px;
+  margin:6px 0;
+  border-radius:6px;
+  background:var(--i51-soft);
+  overflow:hidden;
+}
+body[data-page=connections] #app .monitor-volume span{display:block;height:100%;border-radius:inherit;background:var(--i51-series)}
+
+/* ===== 6. 统计页 ===== */
+body[data-page=stats] #app .monitor-page{
+  --monitor-ink:var(--i51-ink);
+  --monitor-dim:var(--i51-mut);
+  --monitor-rule:var(--i51-line);
+  --monitor-accent:var(--i51-accent);
+  --monitor-danger:var(--i51-danger);
+  --monitor-none:var(--i51-soft);
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+  color:var(--i51-ink);
+}
+body[data-page=stats] #app .monitor-title small{display:block;margin-top:3px;color:var(--i51-mut);font-size:12px}
+body[data-page=stats] #app .monitor-panel{margin:0;padding:16px 19px;border-radius:17px}
+body[data-page=stats] #app #monitor-bench .between{gap:10px;flex-wrap:wrap}
+body[data-page=stats] #app #monitor-bench .between label{display:flex;align-items:center;gap:6px;color:var(--i51-mut);font-size:12.5px}
+body[data-page=stats] #app #monitor-bench .note{margin-top:6px}
+body[data-page=stats] #app .monitor-toolbar.panel{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:12px;
+}
+body[data-page=stats] #app .monitor-toolbar.panel label{display:flex;align-items:center;gap:6px;color:var(--i51-mut);font-size:12.5px}
+body[data-page=stats] #app .monitor-toolbar.panel small{color:var(--i51-mut);font-size:12px}
+body[data-page=stats] #app #monitor-quality{display:flex;flex-direction:column;gap:12px;min-width:0}
+body[data-page=stats] #app .monitor-cards{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:10px;
+  margin:0;
+}
+body[data-page=stats] #app .monitor-metric{
+  display:grid;
+  align-content:start;
+  gap:3px;
+  min-width:0;
+  padding:12px 14px;
+  border:1px solid var(--i51-line);
+  border-radius:14px;
+  background:var(--i51-paper);
+}
+body[data-page=stats] #app .monitor-metric small{color:var(--i51-mut);font-size:12px}
+body[data-page=stats] #app .monitor-metric strong{
+  font-size:20px;
+  font-weight:600;
+  letter-spacing:-.4px;
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;
+}
+body[data-page=stats] #app .monitor-trend{
+  display:block;
+  width:100%;
+  margin-top:10px;
+  border-radius:12px;
+  background:var(--i51-paper);
+}
+body[data-page=stats] #app .monitor-trend text{fill:var(--i51-mut);font:12px system-ui,sans-serif}
+body[data-page=stats] #app .monitor-gridline{stroke:var(--i51-line);stroke-dasharray:4 4}
+body[data-page=stats] #app .monitor-range{stroke:#81afa8;stroke-width:2;opacity:.7}
+body[data-page=stats] #app .monitor-mean{fill:none;stroke:var(--i51-series);stroke-width:2.5;stroke-linejoin:round}
+body[data-page=stats] #app .monitor-dot{fill:var(--i51-series)}
+body[data-page=stats] #app .monitor-heat{
+  display:grid;
+  grid-template-columns:repeat(var(--monitor-columns),minmax(0,1fr));
+  gap:4px;
+  margin-top:8px;
+}
+body[data-page=stats] #app .monitor-heat-cell{
+  padding:7px 3px;
+  border:1px solid #223f4714;
+  border-radius:6px;
+  background:var(--monitor-level);
+  color:#253d42;
+  text-align:center;
+  font-size:11px;
+  font-variant-numeric:tabular-nums;
+}
+body[data-page=stats] #app .monitor-good{--monitor-level:#d0efe1}
+body[data-page=stats] #app .monitor-fair{--monitor-level:#ffebc4}
+body[data-page=stats] #app .monitor-warm{--monitor-level:#f6d2c9}
+body[data-page=stats] #app .monitor-slow{--monitor-level:#f3c1b4}
+body[data-page=stats] #app .monitor-failed{--monitor-level:#f5acb9}
+body[data-page=stats] #app .monitor-none{--monitor-level:var(--i51-soft)}
+body[data-page=stats] #app .monitor-good{color:#166145}
+body[data-page=stats] #app .monitor-fair{color:#804f10}
+body[data-page=stats] #app .monitor-warm,
+body[data-page=stats] #app .monitor-slow{color:#88392b}
+body[data-page=stats] #app .monitor-failed{color:#8a3341}
+body[data-page=stats] #app .monitor-none{color:var(--i51-mut)}
+body[data-page=stats] #app .monitor-legend{
+  display:flex;
+  flex-wrap:wrap;
+  gap:5px 14px;
+  margin-top:10px;
+  color:var(--i51-mut);
+  font-size:12px;
+}
+body[data-page=stats] #app .monitor-legend span{display:inline-flex;align-items:center;gap:5px}
+body[data-page=stats] #app .monitor-legend i{
+  width:12px;
+  height:12px;
+  border-radius:3px;
+  border:1px solid #223f4714;
+  background:var(--monitor-level);
+}
+body[data-page=stats] #app .stable-lines{
+  display:grid;
+  gap:8px;
+  margin:12px 0 0;
+  padding:0;
+  list-style:none;
+}
+body[data-page=stats] #app .stable-lines li{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(90px,180px) auto;
+  align-items:center;
+  gap:12px;
+  font-size:13px;
+}
+body[data-page=stats] #app .stable-lines li > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body[data-page=stats] #app .stable-lines meter{
+  width:100%;
+  height:8px;
+  border:0;
+  border-radius:6px;
+  background:var(--i51-soft);
+  appearance:none;
+}
+body[data-page=stats] #app .stable-lines meter::-webkit-meter-bar{background:#dbe5e1;border:0;border-radius:6px}
+body[data-page=stats] #app .stable-lines meter::-webkit-meter-optimum-value{background:var(--i51-series);border-radius:6px}
+body[data-page=stats] #app .stable-lines strong{font-variant-numeric:tabular-nums;font-weight:600}
+body[data-page=stats] #app .bench-trends{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:10px;
+  margin:12px 0 0;
+}
+body[data-page=stats] #app .bench-trend{
+  display:grid;
+  gap:4px;
+  min-width:0;
+  padding:10px 12px;
+  border:1px solid var(--i51-line);
+  border-radius:12px;
+  background:var(--i51-soft);
+}
+body[data-page=stats] #app .bench-trend small{color:var(--i51-mut);font-size:12px}
+body[data-page=stats] #app .bench-trend strong{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
+body[data-page=stats] #app .bench-trend svg{display:block;width:100%;height:44px;overflow:visible}
+body[data-page=stats] #app .bench-trend path{fill:none;stroke:var(--i51-series);stroke-width:2;stroke-linejoin:round}
+body[data-page=stats] #app .bench-trend .bench-axis{stroke:var(--i51-line);stroke-dasharray:3 3;stroke-width:1}
+body[data-page=stats] #app .bench-trend circle{fill:var(--i51-series)}
+body[data-page=stats] #app .bench-dates{
+  display:flex;
+  justify-content:space-between;
+  gap:10px;
+  margin-top:10px;
+  padding-top:8px;
+  border-top:1px solid var(--i51-line);
+  color:var(--i51-mut);
+  font-size:12px;
+}
+body[data-page=stats] #app .monitor-warning{
+  margin:8px 0;
+  padding:9px 12px;
+  border-radius:10px;
+  background:#fff5e2;
+  color:#915d19;
+  font-size:12.5px;
+}
+body[data-page=stats] #app #monitor-quality > p:not(.note){margin:0;color:var(--i51-mut);font-size:13px}
+body[data-page=stats] #app .monitor-empty{margin:6px 0;padding:14px;color:var(--i51-mut);text-align:center;font-size:13px}
+
+/* ===== 7. 诊断页 ===== */
+body[data-page=diagnostics] #app .bigtitle{margin-bottom:0}
+body[data-page=diagnostics] #app .networkHealth{padding:16px 19px;border-radius:17px}
+body[data-page=diagnostics] #app .networkHealth > .between{gap:10px;flex-wrap:wrap}
+body[data-page=diagnostics] #app .networkHealthGrid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:10px;
+  margin-top:10px;
+}
+body[data-page=diagnostics] #app .networkHealthGrid > section{
+  display:grid;
+  align-content:start;
+  gap:4px;
+  min-width:0;
+  padding:12px 14px;
+  border:1px solid var(--i51-line);
+  border-radius:14px;
+  background:var(--i51-soft);
+}
+body[data-page=diagnostics] #app .networkHealthGrid h3{color:var(--i51-mut);font-size:13px;font-weight:500}
+body[data-page=diagnostics] #app .networkHealthGrid b{
+  font-size:18px;
+  font-weight:600;
+  letter-spacing:-.3px;
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;
+}
+body[data-page=diagnostics] #app .networkHealthGrid small{color:var(--i51-mut);font-size:12px}
+body[data-page=diagnostics] #app .networkHealthGrid button{justify-self:start;height:30px;margin-top:4px;font-size:12px}
+body[data-page=diagnostics] #app .auditBox{
+  padding:20px 22px;
+  border:1px solid #2a5f50;
+  border-radius:18px;
+  background:linear-gradient(118deg,#174c40,#26745e);
+  color:#fff;
+  box-shadow:0 7px 16px #203b2914,inset 0 1px #ffffff26;
+}
+body[data-page=diagnostics] #app .auditBox h2{color:#fff}
+body[data-page=diagnostics] #app .auditBox .between{margin-bottom:6px}
+body[data-page=diagnostics] #app .auditBox .between + .between,
+body[data-page=diagnostics] #app .auditBox .between:not(:first-child){margin-top:12px}
+body[data-page=diagnostics] #app .dnsSummary{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px;margin:4px 0 0}
+body[data-page=diagnostics] #app .dnsSummary strong{color:#c8f7ce;font-size:14px}
+body[data-page=diagnostics] #app .dnsSummary span{color:#e2f6ed;font-size:12px}
+body[data-page=diagnostics] #app .auditBox p{color:#dcf6e7;font-size:13px}
+body[data-page=diagnostics] #app .auditBox pre{
+  margin:8px 0 0;
+  padding:10px 12px;
+  border-radius:10px;
+  background:#0b2b24a6;
+  color:#eaf8f1;
+  font-size:12px;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+}
+body[data-page=diagnostics] #app .auditBox .solid{
+  background:#e4f2e9;
+  border-color:#bfe3ce;
+  color:#145d48;
+  box-shadow:0 2px 4px #092c2633;
+}
+body[data-page=diagnostics] #app .auditBox .solid:hover:not(:disabled){background:#fff;color:#0f4b3a}
+body[data-page=diagnostics] #app .auditBox .outline{
+  background:#ffffff14;
+  border-color:#ffffff3a;
+  color:#f4fff9;
+}
+body[data-page=diagnostics] #app .auditBox .outline:hover:not(:disabled){background:#ffffff26;color:#fff}
+body[data-page=diagnostics] #app .sitehead{gap:10px;flex-wrap:wrap;align-items:center}
+body[data-page=diagnostics] #app .sitehead small{color:var(--i51-mut);font-size:12px}
+body[data-page=diagnostics] #app .sitebox .sitegrid{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:8px;
+  margin-top:12px;
+}
+body[data-page=diagnostics] #app .site{
+  display:block;
+  height:auto;
+  min-height:0;
+  padding:10px 11px;
+  border:1px solid transparent;
+  border-radius:10px;
+  background:var(--i51-soft);
+  text-align:left;
+  box-shadow:none;
+  white-space:normal;
+}
+body[data-page=diagnostics] #app .site:hover{background:var(--i51-mint)}
+body[data-page=diagnostics] #app .site-name{display:flex;align-items:center;gap:6px;min-width:0;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body[data-page=diagnostics] #app .site-reading{display:flex;flex-direction:column;gap:1px;min-width:0}
+body[data-page=diagnostics] #app .site-reading span{color:var(--i51-mut);font-size:11px}
+body[data-page=diagnostics] #app .site-reading b{font-size:12px;font-variant-numeric:tabular-nums}
+body[data-page=diagnostics] #app .site-last-check{display:block;margin-top:4px;color:var(--i51-mut);font-size:11px;line-height:1.5}
+body[data-page=diagnostics] #app .udpbox{padding:16px 19px;border-radius:17px}
+body[data-page=diagnostics] #app .udpbox > .between{gap:10px;flex-wrap:wrap}
+body[data-page=diagnostics] #app .udpgroup{margin-top:12px}
+body[data-page=diagnostics] #app .udpgroup h3{margin-bottom:6px;font-size:13px;color:var(--i51-mut)}
+body[data-page=diagnostics] #app .verdict{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  gap:8px;
+  padding:9px 12px;
+  border-radius:10px;
+  background:var(--i51-soft);
+  color:#4a606a;
+  font-size:13px;
+}
+body[data-page=diagnostics] #app .verdict.warn{background:#fff5e2;color:#854500}
+body[data-page=diagnostics] #app .verdict.ok{background:var(--i51-mint);color:#006348}
+body[data-page=diagnostics] #app .iprow{
+  display:grid;
+  grid-template-columns:minmax(90px,110px) minmax(0,1fr) auto;
+  align-items:baseline;
+  gap:8px;
+  padding:8px 0;
+  border-bottom:1px solid #edf0ed;
+  font-size:12.5px;
+}
+body[data-page=diagnostics] #app .iprow span{color:var(--i51-mut)}
+body[data-page=diagnostics] #app .iprow b{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+body[data-page=diagnostics] #app .iprow small{color:var(--i51-mut);font-size:11.5px}
+body[data-page=diagnostics] #app .claudeDiagnostics{
+  display:grid;
+  gap:10px;
+  padding:16px 19px;
+  border:1px solid var(--i51-line);
+  border-radius:17px;
+  background:var(--i51-paper);
+  box-shadow:0 3px 7px #20352a08,0 1px 2px #12291d06;
+}
+body[data-page=diagnostics] #app .claudeDiagnostics > .between{gap:10px;flex-wrap:wrap}
+body[data-page=diagnostics] #app .claudeDiagnostics > .note{margin:0;color:var(--i51-mut)}
+body[data-page=diagnostics] #app .ipgrid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px;
+}
+body[data-page=diagnostics] #app .ipbox{
+  display:grid;
+  gap:6px;
+  min-width:0;
+  padding:14px 16px;
+  border:1px solid var(--i51-line);
+  border-radius:15px;
+  background:var(--i51-paper);
+  --status:#49606b;
+  --fog:#edf2f4;
+}
+body[data-page=diagnostics] #app .ipbox.observed,body[data-page=diagnostics] #app .ipbox.checking{--status:#23609e;--fog:#e9f1ff}
+body[data-page=diagnostics] #app .ipbox.stable{--status:#056955;--fog:#e3f7ef}
+body[data-page=diagnostics] #app .ipbox.uncertain{--status:#8a4c0a;--fog:#fff0d8}
+body[data-page=diagnostics] #app .ipbox.failed{--status:#a72738;--fog:#ffebef}
+body[data-page=diagnostics] #app .ipbox .between{gap:8px}
+body[data-page=diagnostics] #app .ipbox h3{font-size:14px}
+body[data-page=diagnostics] #app .exitbadge{
+  padding:3px 10px;
+  border-radius:999px;
+  background:var(--fog);
+  color:var(--status);
+  font-size:12px;
+  font-weight:600;
+  white-space:nowrap;
+}
+body[data-page=diagnostics] #app .ipvalue{
+  color:var(--status);
+  font-size:22px;
+  font-weight:600;
+  letter-spacing:-.4px;
+  line-height:1.3;
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;
+}
+body[data-page=diagnostics] #app .ipbox .last{color:var(--i51-mut);font-size:12px;overflow-wrap:anywhere}
+body[data-page=diagnostics] #app .ipbox .between span{color:var(--i51-mut);font-size:12px}
+body[data-page=diagnostics] #app .ipbox .between b{font-size:13px;font-weight:600}
+body[data-page=diagnostics] #app .attention{color:var(--i51-gold)}
+body[data-page=diagnostics] #app .refcheck{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px 12px;
+  margin:0;
+  padding:10px 14px;
+  border:1px solid var(--i51-line);
+  border-radius:12px;
+  background:var(--i51-soft);
+}
+body[data-page=diagnostics] #app .refcheck b{font-size:13px}
+body[data-page=diagnostics] #app .refcheck span{color:var(--i51-ink);font-size:12.5px;font-variant-numeric:tabular-nums}
+body[data-page=diagnostics] #app .refcheck small{color:var(--i51-mut);font-size:12px}
+body[data-page=diagnostics] #app .testrow{
+  display:flex;
+  justify-content:space-between;
+  align-items:baseline;
+  gap:10px;
+  padding:9px 0;
+  border-bottom:1px solid #edf0ed;
+  font-size:13px;
+}
+body[data-page=diagnostics] #app .testrow:last-child{border-bottom:0}
+body[data-page=diagnostics] #app .testrow small{color:var(--i51-mut);font-size:12px}
+body[data-page=diagnostics] #app .healthlog{padding:16px 19px;border-radius:17px}
+body[data-page=diagnostics] #app .healthlog .event{
+  display:grid;
+  grid-template-columns:120px 108px minmax(0,1.5fr) minmax(0,1fr);
+  align-items:center;
+  gap:10px;
+  padding:9px 0;
+  border-bottom:1px solid #edf0ed;
+  font-size:12.5px;
+}
+body[data-page=diagnostics] #app .healthlog .event:last-of-type{border-bottom:0}
+body[data-page=diagnostics] #app .healthlog .event small{color:var(--i51-mut);font-size:11.5px}
+body[data-page=diagnostics] #app .healthlog .event b{font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+body[data-page=diagnostics] #app .healthlog .event > *{min-width:0;overflow-wrap:anywhere}
+
+/* ===== 8. 设置页 ===== */
+body[data-page=settings] #app section.app-update-entry{
+  display:grid;
+  gap:10px;
+  padding:16px 19px;
+  border-radius:17px;
+}
+body[data-page=settings] #app .app-update-entry h2{font-size:16px}
+body[data-page=settings] #app .app-update-entry p{color:var(--i51-mut);font-size:12.5px;margin-top:3px}
+body[data-page=settings] #app .app-update-entry small{color:var(--i51-mut);font-size:12px}
+body[data-page=settings] #app .app-update-entry .row{gap:8px;flex-wrap:wrap}
+body[data-page=settings] #app .release-tag{
+  display:inline-flex;
+  align-items:center;
+  padding:3px 9px;
+  border-radius:999px;
+  background:var(--i51-mint);
+  color:#1d7557;
+  font-size:12px;
+  font-weight:600;
+  white-space:nowrap;
+}
+body[data-page=settings] #app > .row{
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+}
+body[data-page=settings] #app > .row button{height:33px;font-size:12.5px}
+body[data-page=settings] #app .prefgrid{
+  display:grid;
+  grid-template-columns:172px minmax(0,1fr);
+  gap:22px;
+  min-height:440px;
+  margin:0;
+  padding:16px 19px;
+  border-radius:17px;
+}
+body[data-page=settings] #app .prefnav{
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  gap:4px;
+  align-self:start;
+  position:sticky;
+  top:10px;
+  padding:2px 14px 2px 0;
+  border-right:1px solid var(--i51-line);
+  background:none;
+}
+body[data-page=settings] #app .prefnav input[type=search]{
+  width:100%;
+  height:32px;
+  margin-bottom:6px;
+  border-radius:9px;
+  font-size:12.5px;
+}
+body[data-page=settings] #app .prefnav button{
+  justify-content:flex-start;
+  width:100%;
+  height:38px;
+  padding:0 12px;
+  border:0;
+  border-radius:10px;
+  background:none;
+  box-shadow:none;
+  color:#53645e;
+  font-size:13.5px;
+  font-weight:500;
+}
+body[data-page=settings] #app .prefnav button:hover{background:var(--i51-soft);color:var(--i51-accent)}
+body[data-page=settings] #app .prefnav button[aria-pressed=true]{
+  background:var(--i51-mint);
+  color:var(--i51-accent);
+  font-weight:650;
+  box-shadow:inset 0 0 0 1px var(--accent-line);
+}
+body[data-page=settings] #app .prefbody{display:flex;flex-direction:column;min-width:0;gap:10px}
+body[data-page=settings] #app .prefs{display:block;min-width:0}
+body[data-page=settings] #app .prefpane{min-width:0}
+body[data-page=settings] #app .prefpane h2{
+  margin:0 0 10px;
+  padding-bottom:8px;
+  border-bottom:1px solid var(--i51-line);
+  font-size:17px;
+}
+body[data-page=settings] #app .prefpane .between{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px 12px;
+  padding:10px 0;
+  border-bottom:1px solid #edf0ed;
+}
+body[data-page=settings] #app .prefpane .between:last-child{border-bottom:0}
+body[data-page=settings] #app .prefpane .between > :is(label,b,span){font-size:13.5px}
+body[data-page=settings] #app .prefpane select{max-width:260px}
+body[data-page=settings] #app .prefpane .choice{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  width:100%;
+  height:auto;
+  margin:6px 0;
+  padding:10px 12px;
+  border:1px solid var(--i51-line);
+  border-radius:11px;
+  background:var(--i51-paper);
+  text-align:left;
+  box-shadow:none;
+}
+body[data-page=settings] #app .prefpane .choice:hover{background:var(--i51-mint);border-color:#acc4b6}
+body[data-page=settings] #app .prefpane .choice small{color:var(--i51-mut);font-size:12px;text-align:right;max-width:62%}
+body[data-page=settings] #app .prefpane .hint{
+  margin:8px 0;
+  padding:10px 12px;
+  border-radius:10px;
+  background:var(--i51-soft);
+  color:var(--i51-mut);
+  font-size:12.5px;
+  line-height:1.7;
+}
+body[data-page=settings] #app .prefpane .modes{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  margin:8px 0;
+  padding:0;
+  border:0;
+  border-radius:0;
+  background:none;
+  box-shadow:none;
+}
+body[data-page=settings] #app .prefpane .modes > div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+body[data-page=settings] #app .prefpane .modes small{color:var(--i51-mut);font-size:12px}
+body[data-page=settings] #app .preffoot{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  margin-top:auto;
+  padding-top:14px;
+  border-top:1px solid var(--i51-line);
+}
+body[data-page=settings] #app .preffoot small{color:var(--i51-mut);font-size:12px}
+body[data-page=settings] #app .preffoot button{flex:none;height:36px}
+body[data-page=settings] #app #prefEmpty{margin:4px 0 8px;padding:9px 12px;border-radius:10px;background:#fff5e2;color:#915d19;font-size:12.5px}
+body[data-page=settings] #app .about-card{
+  display:grid;
+  gap:10px;
+  padding:16px 19px;
+  border-radius:17px;
+}
+body[data-page=settings] #app .about-card .between{gap:10px;flex-wrap:wrap}
+body[data-page=settings] #app .about-card .row{gap:6px}
+body[data-page=settings] #app .about-card h2 small{color:var(--i51-mut);font-size:12px;font-weight:400;margin-left:6px}
+body[data-page=settings] #app .about-card > .between > small{color:var(--i51-mut);font-size:12px}
+body[data-page=settings] #app > .between:last-child{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  color:var(--i51-mut);
+  font-size:12px;
+}
+body[data-page=settings] #app .support-button{
+  background:var(--support-face);
+  border-color:var(--support-line);
+  color:var(--support-ink);
+  box-shadow:inset 0 1px 0 #ffffff55,0 2px 4px #391e3312;
+}
+body[data-page=settings] #app .support-button:hover:not(:disabled){background:var(--support-hover);color:var(--support-ink)}
+
+/* ===== 9. 深色覆盖 ===== */
+body[data-dark=yes][data-page=subs] #app,
+body[data-dark=yes][data-page=rules] #app,
+body[data-dark=yes][data-page=connections] #app,
+body[data-dark=yes][data-page=stats] #app,
+body[data-dark=yes][data-page=diagnostics] #app,
+body[data-dark=yes][data-page=settings] #app{
+  background:var(--i51-canvas);
+  border-color:var(--i51-line);
+  box-shadow:0 3px 14px #00000059,inset 0 1px #ffffff0a;
+}
+body[data-dark=yes][data-page=subs] #app :is(.panel,.sitebox),
+body[data-dark=yes][data-page=rules] #app :is(.panel,.sitebox),
+body[data-dark=yes][data-page=connections] #app :is(.panel,.sitebox),
+body[data-dark=yes][data-page=stats] #app :is(.panel,.sitebox),
+body[data-dark=yes][data-page=diagnostics] #app :is(.panel,.sitebox),
+body[data-dark=yes][data-page=settings] #app :is(.panel,.sitebox){
+  background:var(--i51-paper);
+  border-color:var(--i51-line);
+  box-shadow:0 2px 6px #00000033;
+}
+body[data-dark=yes][data-page=subs] #app :is(.outline,.solid),
+body[data-dark=yes][data-page=rules] #app :is(.outline,.solid),
+body[data-dark=yes][data-page=connections] #app :is(.outline,.solid),
+body[data-dark=yes][data-page=stats] #app :is(.outline,.solid),
+body[data-dark=yes][data-page=diagnostics] #app :is(.outline,.solid),
+body[data-dark=yes][data-page=settings] #app :is(.outline,.solid){
+  background:var(--i51-paper);
+  border-color:#3b4f47;
+  color:var(--i51-accent);
+}
+body[data-dark=yes][data-page=subs] #app :is(.outline,.solid):hover:not(:disabled),
+body[data-dark=yes][data-page=rules] #app :is(.outline,.solid):hover:not(:disabled),
+body[data-dark=yes][data-page=connections] #app :is(.outline,.solid):hover:not(:disabled),
+body[data-dark=yes][data-page=stats] #app :is(.outline,.solid):hover:not(:disabled),
+body[data-dark=yes][data-page=diagnostics] #app :is(.outline,.solid):hover:not(:disabled),
+body[data-dark=yes][data-page=settings] #app :is(.outline,.solid):hover:not(:disabled){
+  background:#2b4039;
+  border-color:#56796a;
+  color:#d7f9e7;
+}
+body[data-dark=yes][data-page=subs] #app .solid,
+body[data-dark=yes][data-page=rules] #app .solid,
+body[data-dark=yes][data-page=connections] #app .solid,
+body[data-dark=yes][data-page=stats] #app .solid,
+body[data-dark=yes][data-page=diagnostics] #app .solid,
+body[data-dark=yes][data-page=settings] #app .solid{
+  background:linear-gradient(#90dfb7,#6dc99e);
+  border-color:#89dcb0;
+  color:#103627;
+}
+body[data-dark=yes][data-page=subs] #app .solid:hover:not(:disabled),
+body[data-dark=yes][data-page=rules] #app .solid:hover:not(:disabled),
+body[data-dark=yes][data-page=connections] #app .solid:hover:not(:disabled),
+body[data-dark=yes][data-page=stats] #app .solid:hover:not(:disabled),
+body[data-dark=yes][data-page=diagnostics] #app .solid:hover:not(:disabled),
+body[data-dark=yes][data-page=settings] #app .solid:hover:not(:disabled){
+  background:linear-gradient(#a5ecc6,#7fd6ac);
+  color:#0c2e21;
+}
+body[data-dark=yes][data-page=subs] #app .link,
+body[data-dark=yes][data-page=rules] #app .link,
+body[data-dark=yes][data-page=connections] #app .link,
+body[data-dark=yes][data-page=stats] #app .link,
+body[data-dark=yes][data-page=diagnostics] #app .link,
+body[data-dark=yes][data-page=settings] #app .link{color:var(--i51-accent)}
+body[data-dark=yes][data-page=subs] #app .link:hover:not(:disabled),
+body[data-dark=yes][data-page=rules] #app .link:hover:not(:disabled),
+body[data-dark=yes][data-page=connections] #app .link:hover:not(:disabled),
+body[data-dark=yes][data-page=stats] #app .link:hover:not(:disabled),
+body[data-dark=yes][data-page=diagnostics] #app .link:hover:not(:disabled),
+body[data-dark=yes][data-page=settings] #app .link:hover:not(:disabled){background:#2b4039;color:#d7f9e7}
+body[data-dark=yes][data-page=subs] #app :is(input:not([type=checkbox]),select),
+body[data-dark=yes][data-page=rules] #app :is(input:not([type=checkbox]),select),
+body[data-dark=yes][data-page=connections] #app :is(input:not([type=checkbox]),select),
+body[data-dark=yes][data-page=stats] #app :is(input:not([type=checkbox]),select),
+body[data-dark=yes][data-page=diagnostics] #app :is(input:not([type=checkbox]),select),
+body[data-dark=yes][data-page=settings] #app :is(input:not([type=checkbox]),select){
+  background:var(--i51-soft);
+  border-color:#3b4f47;
+  color:var(--i51-ink);
+}
+body[data-dark=yes][data-page=subs] #app .seg,
+body[data-dark=yes][data-page=rules] #app .seg,
+body[data-dark=yes][data-page=connections] #app .seg,
+body[data-dark=yes][data-page=stats] #app .seg,
+body[data-dark=yes][data-page=diagnostics] #app .seg,
+body[data-dark=yes][data-page=settings] #app .seg{background:#23332f}
+body[data-dark=yes][data-page=subs] #app .seg button,
+body[data-dark=yes][data-page=rules] #app .seg button,
+body[data-dark=yes][data-page=connections] #app .seg button,
+body[data-dark=yes][data-page=stats] #app .seg button,
+body[data-dark=yes][data-page=diagnostics] #app .seg button,
+body[data-dark=yes][data-page=settings] #app .seg button{color:#b4c6be}
+body[data-dark=yes][data-page=subs] #app .seg .active,
+body[data-dark=yes][data-page=rules] #app .seg .active,
+body[data-dark=yes][data-page=connections] #app .seg .active,
+body[data-dark=yes][data-page=stats] #app .seg .active,
+body[data-dark=yes][data-page=diagnostics] #app .seg .active,
+body[data-dark=yes][data-page=settings] #app .seg .active{background:#385247;color:#edfff4}
+body[data-dark=yes][data-page=connections] #app .monitor-table td,
+body[data-dark=yes][data-page=stats] #app .monitor-table td,
+body[data-dark=yes][data-page=diagnostics] #app .healthlog .event,
+body[data-dark=yes][data-page=diagnostics] #app .testrow,
+body[data-dark=yes][data-page=diagnostics] #app .iprow,
+body[data-dark=yes][data-page=settings] #app .prefpane .between,
+body[data-dark=yes][data-page=subs] #app .latest51 .between{border-color:var(--i51-line)}
+body[data-dark=yes][data-page=connections] #app .monitor-table th,
+body[data-dark=yes][data-page=stats] #app .monitor-table th{background:var(--i51-soft);color:var(--i51-mut)}
+body[data-dark=yes][data-page=connections] #app .monitor-table tr:hover td,
+body[data-dark=yes][data-page=stats] #app .monitor-table tr:hover td{background:#2b4039}
+body[data-dark=yes][data-page=connections] #app .monitor-metric,
+body[data-dark=yes][data-page=stats] #app .monitor-metric{background:var(--i51-paper);border-color:var(--i51-line)}
+body[data-dark=yes][data-page=connections] #app .connection-options,
+body[data-dark=yes][data-page=connections] #app .monitor-volume,
+body[data-dark=yes][data-page=stats] #app .bench-trend,
+body[data-dark=yes][data-page=stats] #app .stable-lines meter,
+body[data-dark=yes][data-page=diagnostics] #app .networkHealthGrid > section,
+body[data-dark=yes][data-page=diagnostics] #app .refcheck,
+body[data-dark=yes][data-page=diagnostics] #app .verdict,
+body[data-dark=yes][data-page=settings] #app .prefpane .hint{background:var(--i51-soft);border-color:var(--i51-line)}
+body[data-dark=yes][data-page=connections] #app .monitor-scroll{border-color:var(--i51-line);scrollbar-color:#456155 transparent}
+body[data-dark=yes][data-page=stats] #app .monitor-heat-cell{border-color:#00000047;color:#dff6ea}
+body[data-dark=yes][data-page=stats] #app .monitor-good{--monitor-level:#205443;color:#b4fada}
+body[data-dark=yes][data-page=stats] #app .monitor-fair{--monitor-level:#543f21;color:#ffdf92}
+body[data-dark=yes][data-page=stats] #app .monitor-warm{--monitor-level:#583431;color:#ffc0ad}
+body[data-dark=yes][data-page=stats] #app .monitor-slow{--monitor-level:#4d2f2b;color:#ffb9a4}
+body[data-dark=yes][data-page=stats] #app .monitor-failed{--monitor-level:#62282f;color:#ffb3bd}
+body[data-dark=yes][data-page=stats] #app .monitor-none{--monitor-level:#23332f;color:var(--i51-mut)}
+body[data-dark=yes][data-page=stats] #app .monitor-legend i{border-color:#00000047}
+body[data-dark=yes][data-page=stats] #app .monitor-range{stroke:#4f8b7d}
+body[data-dark=yes][data-page=subs] #app .sourcechip,
+body[data-dark=yes][data-page=rules] #app .actMAIN,
+body[data-dark=yes][data-page=settings] #app .release-tag,
+body[data-dark=yes][data-page=subs] #app :is(.chip,.tag),
+body[data-dark=yes][data-page=rules] #app :is(.chip,.tag),
+body[data-dark=yes][data-page=connections] #app :is(.chip,.tag),
+body[data-dark=yes][data-page=stats] #app :is(.chip,.tag),
+body[data-dark=yes][data-page=diagnostics] #app :is(.chip,.tag),
+body[data-dark=yes][data-page=settings] #app :is(.chip,.tag){background:var(--i51-mint);color:#9ce6c3}
+body[data-dark=yes][data-page=rules] #app .rulebadge{background:var(--i51-mint);color:#9ce6c3}
+body[data-dark=yes][data-page=rules] #app .rulebadge.rulepending{background:#44321f;color:#ffd297}
+body[data-dark=yes][data-page=rules] #app .actDIRECT{background:#2a3350;color:#b9cbff}
+body[data-dark=yes][data-page=rules] #app .actREJECT{background:#4a2a2c;color:#ffb3ad}
+body[data-dark=yes][data-page=rules] #app .rulecompare > div{background:var(--i51-soft);border-color:var(--i51-line)}
+body[data-dark=yes][data-page=rules] #app .customrow{border-color:var(--i51-line)}
+body[data-dark=yes][data-page=rules] #app .rulewarning,
+body[data-dark=yes][data-page=connections] #app .monitor-warning,
+body[data-dark=yes][data-page=stats] #app .monitor-warning,
+body[data-dark=yes][data-page=subs] #app .updatefail{background:#44321f;color:#ffd297}
+body[data-dark=yes][data-page=subs] #app .quota{background:var(--i51-soft);color:var(--i51-ink)}
+body[data-dark=yes][data-page=subs] #app .quota meter::-webkit-meter-bar{background:#34473f}
+body[data-dark=yes][data-page=subs] #app .quota.attention{background:#44321f;color:#ffd297}
+body[data-dark=yes][data-page=subs] #app .subscription-empty{
+  background:linear-gradient(110deg,#103d32,#1c5c4b);
+  border-color:#366957;
+}
+body[data-dark=yes][data-page=subs] #app .subscription-empty .solid{background:#e4f2e9;border-color:#bfe3ce;color:#145d48}
+body[data-dark=yes][data-page=diagnostics] #app .auditBox{
+  background:linear-gradient(110deg,#103d32,#1c5c4b);
+  border-color:#366957;
+}
+body[data-dark=yes][data-page=diagnostics] #app .auditBox .solid{background:#e4f2e9;border-color:#bfe3ce;color:#145d48}
+body[data-dark=yes][data-page=diagnostics] #app .site{background:var(--i51-soft)}
+body[data-dark=yes][data-page=diagnostics] #app .verdict{color:#c3d5cd}
+body[data-dark=yes][data-page=diagnostics] #app .verdict.warn{background:#44321f;color:#ffd297}
+body[data-dark=yes][data-page=diagnostics] #app .verdict.ok{background:#1b3a31;color:#9ce6c3}
+body[data-dark=yes][data-page=diagnostics] #app .site:hover{background:#2b4039}
+body[data-dark=yes][data-page=diagnostics] #app .site.good .site-reading b{color:#65dfc1}
+body[data-dark=yes][data-page=diagnostics] #app .site.warn .site-reading b{color:#ffcc85}
+body[data-dark=yes][data-page=diagnostics] #app .site.bad .site-reading b{color:var(--i51-danger)}
+body[data-dark=yes][data-page=diagnostics] #app .ipbox{background:var(--i51-paper);border-color:var(--i51-line)}
+body[data-dark=yes][data-page=diagnostics] #app .ipbox.observed,
+body[data-dark=yes][data-page=diagnostics] #app .ipbox.checking{--status:#9fc2ff;--fog:#1d3350}
+body[data-dark=yes][data-page=diagnostics] #app .ipbox.stable{--status:#8fe6c8;--fog:#1b3a31}
+body[data-dark=yes][data-page=diagnostics] #app .ipbox.uncertain{--status:#ffcf8a;--fog:#43331d}
+body[data-dark=yes][data-page=diagnostics] #app .ipbox.failed{--status:#ffb0b5;--fog:#422529}
+body[data-dark=yes][data-page=settings] #app .app-update-entry,
+body[data-dark=yes][data-page=settings] #app .about-card{background:var(--i51-paper);border-color:var(--i51-line)}
+body[data-dark=yes][data-page=settings] #app .prefnav button{color:#b4c6be}
+body[data-dark=yes][data-page=settings] #app .prefnav button:hover{background:#2b4039;color:#d7f9e7}
+body[data-dark=yes][data-page=settings] #app .prefnav button[aria-pressed=true]{background:#1e4236;color:#edfff4}
+body[data-dark=yes][data-page=settings] #app #prefEmpty{background:#44321f;color:#ffd297}
+body[data-dark=yes][data-page=settings] #app .support-button{background:var(--support-face);border-color:var(--support-line);color:var(--support-ink)}
+body[data-dark=yes][data-page=settings] #app .prefpane .choice{background:var(--i51-paper);border-color:var(--i51-line)}
+body[data-dark=yes][data-page=settings] #app .prefpane .choice:hover{background:#2b4039;border-color:#56796a}
+body[data-dark=yes][data-page=subs] #app .latest51 .between,
+body[data-dark=yes][data-page=settings] #app .prefpane .between,
+body[data-dark=yes][data-page=settings] #app .preffoot,
+body[data-dark=yes][data-page=diagnostics] #app .testrow,
+body[data-dark=yes][data-page=diagnostics] #app .iprow{border-color:var(--i51-line)}
+body[data-dark=yes][data-page=settings] #app .prefgrid{background:var(--i51-paper);border-color:var(--i51-line)}
+body[data-dark=yes][data-page=rules] #app .blank{border-color:#3b4f47;color:var(--i51-mut)}
+body[data-dark=yes][data-page=rules] #app .rule-template-domains{color:var(--i51-mut)}
+
+/* ===== 10. 响应式 ===== */
+@media(max-width:1100px){
+  body[data-page=connections] #app .monitor-cards,
+  body[data-page=stats] #app .monitor-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  body[data-page=connections] #app .monitor-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+  body[data-page=diagnostics] #app .sitebox .sitegrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:980px){
+  body[data-page=subs] #app,
+  body[data-page=rules] #app,
+  body[data-page=connections] #app,
+  body[data-page=stats] #app,
+  body[data-page=diagnostics] #app,
+  body[data-page=settings] #app{padding:13px;border-radius:18px;gap:12px}
+  body[data-page=settings] #app .prefgrid{grid-template-columns:132px minmax(0,1fr);gap:14px;padding:13px}
+  body[data-page=settings] #app .prefnav{padding-right:10px}
+  body[data-page=settings] #app .prefnav button{height:34px;padding:0 9px;font-size:12.5px}
+  body[data-page=subs] #app .sourcecards{grid-template-columns:minmax(0,1fr)}
+  body[data-page=stats] #app .bench-trends{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  body[data-page=diagnostics] #app .networkHealthGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  body[data-page=rules] #app .customrow{grid-template-columns:minmax(66px,auto) minmax(0,1fr) auto}
+  body[data-page=rules] #app .ruleactions{grid-column:2/-1;justify-content:flex-start}
+}
+@media(max-width:780px){
+  body[data-page=subs] #app .bigtitle,
+  body[data-page=rules] #app .bigtitle,
+  body[data-page=connections] #app .bigtitle,
+  body[data-page=stats] #app .bigtitle,
+  body[data-page=diagnostics] #app .bigtitle,
+  body[data-page=settings] #app .bigtitle{font-size:21px}
+  body[data-page=connections] #app .monitor-cards,
+  body[data-page=stats] #app .monitor-cards{grid-template-columns:minmax(0,1fr)}
+  body[data-page=connections] #app .monitor-filters{grid-template-columns:minmax(0,1fr)}
+  body[data-page=diagnostics] #app .networkHealthGrid,
+  body[data-page=diagnostics] #app .ipgrid,
+  body[data-page=diagnostics] #app .sitebox .sitegrid{grid-template-columns:minmax(0,1fr)}
+  body[data-page=diagnostics] #app .healthlog .event{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  body[data-page=stats] #app .bench-trends{grid-template-columns:minmax(0,1fr)}
+  body[data-page=settings] #app .prefgrid{grid-template-columns:minmax(0,1fr)}
+  body[data-page=settings] #app .prefnav{
+    position:static;
+    flex-direction:row;
+    flex-wrap:wrap;
+    gap:4px;
+    padding:0 0 8px;
+    border-right:0;
+    border-bottom:1px solid var(--i51-line);
+  }
+  body[data-page=settings] #app .prefnav input[type=search]{flex:1 1 100%;margin-bottom:2px}
+  body[data-page=settings] #app .prefnav button{flex:0 1 auto;width:auto;padding:0 10px}
+  body[data-page=rules] #app .rulecompare{grid-template-columns:minmax(0,1fr)}
+  body[data-page=rules] #app .rulehost{flex-wrap:wrap}
+  body[data-page=rules] #app .rule-template-domains{columns:1}
+  body[data-page=subs] #app .source-quality div{flex-direction:column;align-items:flex-start;gap:0}
+  body[data-page=subs] #app .source-quality dd{text-align:left}
+}
+@media(max-height:730px){
+  body[data-page=subs] #app .subscription-empty{padding:16px 20px}
+  body[data-page=subs] #app .sourcepanel{padding:14px 16px 12px}
+  body[data-page=connections] #app .monitor-scroll{max-height:46vh}
+  body[data-page=settings] #app .prefgrid{min-height:380px}
+  body[data-page=settings] #app .prefnav button{height:32px}
+}

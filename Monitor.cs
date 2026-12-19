@@ -219,6 +219,16 @@ partial class Shell {
  bool MonitorFresh()=>
   monitorAt.HasValue&&Stopwatch.GetTimestamp()-monitorStamp<=5L*Stopwatch.Frequency&&monitorError=="";
 
+  // Only byte totals are retained for this process. Never record destinations here.
+  readonly SortedDictionary<long,long[]> trafficBuckets=new();
+  void CountTraffic(long down,long up){
+   var now=DateTime.Now;
+   var slot=new DateTimeOffset(now.Date.AddHours(now.Hour/3*3)).ToUnixTimeSeconds();
+   while(trafficBuckets.Count>0&&trafficBuckets.First().Key<slot-31L*86400)trafficBuckets.Remove(trafficBuckets.First().Key);
+   if(!trafficBuckets.TryGetValue(slot,out var counters))trafficBuckets[slot]=counters=new long[]{slot,0,0};
+   counters[1]+=Math.Max(0,down);
+   counters[2]+=Math.Max(0,up);
+  }
   object MonitorState(){
    MonitorAlignEngine();
    var now=DateTimeOffset.UtcNow;
@@ -226,7 +236,7 @@ partial class Shell {
    return new{
     available=monitorEngine!=null,paused=monitorPaused,epoch=monitorEpoch,asOf=monitorAt,
     fresh=!monitorPaused&&MonitorFresh(),error,processWarning=monitorProcessError,
-   rows=monitorDetails?monitorRows:Array.Empty<MonitorConnection>(),upTotal=monitorUp,downTotal=monitorDown,stats=MonitorQuality(now)
+   traffic=trafficBuckets.Values,rows=monitorDetails?monitorRows:Array.Empty<MonitorConnection>(),upTotal=monitorUp,downTotal=monitorDown,stats=MonitorQuality(now)
   };
  }
 

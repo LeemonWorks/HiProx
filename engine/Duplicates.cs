@@ -86,7 +86,7 @@ partial class Engine {
   checkPorts.Clear();
   do{ReferencePort=FreePort(Port);}while(ReferencePort==apiPort);
   var listeners=new List<Map>();
-  string route=!Pref.Global&&Pref.AI!=""?"AI":"MAIN";
+  string route=!Pref.Global&&!Pref.DirectMode&&Pref.AI!=""?"AI":"MAIN";
   listeners.Add(new(){["type"]="http",["name"]="diagnostic",["listen"]="127.0.0.1",["port"]=ReferencePort,["proxy"]=route});
   rules.Insert(0,"IN-NAME,diagnostic,"+route);
   MainProbePort=ReferencePort;

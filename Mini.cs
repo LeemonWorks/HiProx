@@ -30,7 +30,7 @@ partial class Shell {
     }
 
     var active=!ui.Private&&live is {Dead:false} ? live.Routes.FirstOrDefault()?.Active : null;
-    mini.Refresh(ui,connected,status+(live is {Dead:false}?(pref.Global?" · 全局":" · 规则")+(live.TunOn?" · TUN":""):""),active,dRate,uRate);
+    mini.Refresh(ui,connected,status+(live is {Dead:false}?(pref.DirectMode?" · 直连":pref.Global?" · 全局":" · 规则")+(live.TunOn?" · TUN":""):""),active,dRate,uRate);
     if(!mini.IsVisible)mini.Show();
   }
 
@@ -40,6 +40,7 @@ partial class Shell {
     readonly Effects.DropShadowEffect shadow=new(){BlurRadius=12,ShadowDepth=3,Direction=270};
     MiniPalette palette;
     Wpf.Point? dragStart;
+    bool hover,press;
 
     public MiniWindow(Action open){
       Title="HiProx · 迷你窗";
@@ -57,7 +58,7 @@ partial class Shell {
 
       statusText=Label(11,Wpf.FontWeights.SemiBold);
       nodeText=Label(14,Wpf.FontWeights.SemiBold);
-      nodeText.Margin=new Wpf.Thickness(0,3,0,0);
+      nodeText.Margin=new Wpf.Thickness(0,2,0,0);
       nodeText.TextTrimming=Wpf.TextTrimming.CharacterEllipsis;
       delayText=Label(11,Wpf.FontWeights.SemiBold);
       delayText.Margin=new Wpf.Thickness(8,0,0,0);
@@ -94,7 +95,7 @@ partial class Shell {
       rates.Children.Add(upText);
       traffic=new Controls.Border{
         BorderThickness=new Wpf.Thickness(1,0,0,0),
-        Padding=new Wpf.Thickness(10,3,10,3),Margin=new Wpf.Thickness(10,0,0,0),Child=rates
+        Padding=new Wpf.Thickness(12,2,0,2),Margin=new Wpf.Thickness(12,0,0,0),Child=rates
       };
       var body=new Controls.Grid{Children={identity,traffic}};
       body.ColumnDefinitions.Add(new Controls.ColumnDefinition());
@@ -103,7 +104,7 @@ partial class Shell {
 
       capsule=new Controls.Border{
         Width=394,Height=64,CornerRadius=new Wpf.CornerRadius(17),
-        Padding=new Wpf.Thickness(17,8,9,8),BorderThickness=new Wpf.Thickness(1),Child=body
+        Padding=new Wpf.Thickness(16,7,12,7),BorderThickness=new Wpf.Thickness(1),Child=body
       };
       // Shadow only the silhouette so the text is drawn independently.
       shadowLayer=new Controls.Border{
@@ -113,7 +114,11 @@ partial class Shell {
         Margin=new Wpf.Thickness(10,8,10,12),Children={shadowLayer,capsule}
       };
 
+      capsule.MouseEnter+=(_,_)=>{hover=true;Chrome();};
+      capsule.MouseLeave+=(_,_)=>{hover=false;press=false;Chrome();};
       capsule.MouseLeftButtonDown+=(_,e)=>{
+        press=true;
+        Chrome();
         if(e.ClickCount==2){
           open();
         }else if(capsule.CaptureMouse()){
@@ -128,20 +133,28 @@ partial class Shell {
            Math.Abs(delta.Y)<Wpf.SystemParameters.MinimumVerticalDragDistance)return;
         capsule.ReleaseMouseCapture();
         DragMove();
+        press=false;
+        Chrome();
       };
-      capsule.MouseLeftButtonUp+=(_,_)=>capsule.ReleaseMouseCapture();
-      capsule.LostMouseCapture+=(_,_)=>dragStart=null;
+      capsule.MouseLeftButtonUp+=(_,_)=>{
+        press=false;
+        Chrome();
+        capsule.ReleaseMouseCapture();
+      };
+      capsule.LostMouseCapture+=(_,_)=>{
+        dragStart=null;
+        press=false;
+        Chrome();
+      };
     }
 
     public void Refresh(DesktopPrefs ui,bool connected,string status,Line active,string down,string up){
       var nextPalette=UseDark(ui.Theme)?MiniPalette.Dark:MiniPalette.Light;
       if(palette!=nextPalette){
         palette=nextPalette;
-        capsule.Background=shadowLayer.Background=palette.Surface;
-        capsule.BorderBrush=palette.Rim;
         shadow.Color=palette.Shadow;
-        shadow.Opacity=palette.ShadowOpacity;
         traffic.BorderBrush=palette.Rim;
+        Chrome();
         nodeText.Foreground=downText.Foreground=upText.Foreground=palette.Text;
         downLabel.Foreground=palette.Down;
         upLabel.Foreground=palette.Up;
@@ -167,6 +180,13 @@ partial class Shell {
 
       SetText(downText,down);
       SetText(upText,up);
+    }
+
+    void Chrome(){
+      if(palette==null)return;
+      capsule.Background=shadowLayer.Background=press?palette.Press:hover?palette.Hover:palette.Surface;
+      capsule.BorderBrush=press?palette.RimPress:hover?palette.RimHover:palette.Rim;
+      shadow.Opacity=palette.ShadowOpacity*(press?0.78:hover?0.9:1.0);
     }
 
     static Controls.TextBlock Label(double size,Wpf.FontWeight weight,string text="")=>new(){
@@ -197,20 +217,24 @@ partial class Shell {
       public readonly Media.Brush Surface,Rim,Text,Down,Up;
       public readonly Media.Color Shadow;
       public readonly double ShadowOpacity;
-      public readonly Media.Brush Neutral,Fast,Good,Slow,High;
+      public readonly Media.Brush Neutral,Fast,Good,Slow,High,Hover,Press,RimHover,RimPress;
 
       MiniPalette(bool dark){
-        Surface=Solid(dark?0x292d29:0xfffdfa);
-        Rim=Solid(dark?0x454e46:0xe5e1d8);
-        Text=Solid(dark?0xf3f1e9:0x292d29);
-        Down=Solid(dark?0xafd2bd:0x395b4e);
-        Up=Neutral=Solid(dark?0xbac3ba:0x5c635c);
+        Surface=Solid(dark?0x282c27:0xfffdfa);
+        Hover=Solid(dark?0x30352f:0xf7f4ec);
+        Press=Solid(dark?0x232722:0xefe9dd);
+        Rim=Solid(dark?0x525c52:0xe5e1d8);
+        RimHover=Solid(dark?0x5d685c:0xd6d0c2);
+        RimPress=Solid(dark?0x6a7569:0xc7c1b0);
+        Text=Solid(dark?0xf5f3ec:0x292d29);
+        Down=Solid(dark?0xb8dcc6:0x395b4e);
+        Up=Neutral=Solid(dark?0xc3ccc3:0x5c635c);
         Shadow=Rgb(dark?0x080908:0x51463b);
         ShadowOpacity=dark ? .55 : .24;
-        Fast=Solid(dark?0xa7d4b6:0x36664e);
-        Good=Solid(dark?0xb5cbd2:0x436472);
-        Slow=Solid(dark?0xebc48d:0x79512e);
-        High=Solid(dark?0xf3a7a4:0x92383f);
+        Fast=Solid(dark?0xaedcbd:0x36664e);
+        Good=Solid(dark?0xbdd5dd:0x436472);
+        Slow=Solid(dark?0xf0cd97:0x79512e);
+        High=Solid(dark?0xf7b1ae:0x92383f);
       }
 
       static Media.Brush Solid(int rgb){

@@ -14,9 +14,10 @@ const send=(op,args={})=>{
 }
 const node=id=>index[id],chip=(label,ok=true)=>`<span class="${ok?'ready':'tag'}">${label}</span>`
 const regionCode=r=>({'日本':'jp','香港':'hk','美国':'us','新加坡':'sg'})[r]
-const marker=r=>regionCode(r)?flag(regionCode(r)):`<span class="logo">${ico('globe',19)}</span>`
-const short=x=>esc(x?.name?.replace(/[\u{1f1e6}-\u{1f1ff}]/gu,'').trim()||x?.name||'等待检测')
-const place=x=>`<div class="place">${marker(x.region)}<div><strong title="${esc(x.name)} · ${esc(sourceLabel(x))}">${short(x)}</strong><small class="sub">${esc(x.region)} · ${esc(x.type)}</small></div></div>`
+function countryR(i){if(i===5)return '<svg class="flag" viewBox="0 0 32 22"><rect width="32" height="22" fill="#234681"/><path stroke="white" stroke-width="5" d="M0 0l32 22M0 22 32 0"/><path stroke="#d83246" stroke-width="2" d="M0 0l32 22M0 22 32 0"/><path stroke="white" stroke-width="8" d="M16 0v22M0 11h32"/><path stroke="#d83246" stroke-width="4" d="M16 0v22M0 11h32"/></svg>';return `<svg class="flag" viewBox="0 0 30 21">${['121713 cc3437 f8cd41','','24478d ffffff e74150','c13545 ffffff 29457e','198866 ffffff d73641'][i-4].split(' ').map((c,k)=>`<rect x="${i===6||i===8?k*10:0}" y="${i===6||i===8?0:k*7}" width="${i===6||i===8?10:30}" height="7" fill="#${c}"/>`.replace('height="7"',i===6||i===8?'height="21"':'height="7"')).join('')}</svg>`}
+const marker=r=>regionCode(r)?flag(regionCode(r)):["德国","英国","法国","荷兰","意大利"].includes(r)?countryR(4+["德国","英国","法国","荷兰","意大利"].indexOf(r)):`<span class="logo">${ico('globe',19)}</span>`
+const short=x=>esc(x?.alias||x?.name?.replace(/[\u{1f1e6}-\u{1f1ff}]/gu,'').trim()||x?.name||'等待检测')
+const place=x=>`<div class="place">${marker(x.region)}<div><strong title="${esc(x.name)} · ${esc(sourceLabel(x))} · ${esc(x.type)} · ${esc(nodeRole(x))}">${short(x)}</strong><small class="sub">${esc(x.region)} · ${esc(x.type)}</small></div></div>`
 const elapsed=seconds=>Number.isFinite(seconds)&&seconds>=0?(seconds<60?seconds+' 秒前':Math.floor(seconds/60)+' 分钟前'):'未测'
 const age=x=>elapsed(x.age)
 const usable=x=>x?.ready&&!d.dead
@@ -62,7 +63,7 @@ function go(p,focusId){
  if(p==='rules')resetRuleTools()
  if(page==='stats'&&p!=='stats')resetStatsRead()
  if(page==='vault'&&p!=='vault')leaveVault()
- if((page==='connections')!==(p==='connections'))window.chrome?.webview?.postMessage({op:'monitorView',active:p==='connections'})
+ if(['connections','stats'].includes(page)!==['connections','stats'].includes(p))window.chrome?.webview?.postMessage({op:'monitorView',active:['connections','stats'].includes(p)})
  hide();page=p;dirty=false;render();scrollTo(0,0)
  if(focusId)$(focusId)?.focus()
 }
@@ -82,7 +83,8 @@ const defaultSpeedColors={latencyColors:[80,150,250,400],downloadColors:[0.3,1,2
 const positive=x=>Number.isFinite(x)&&x>0
 const manualFailed=x=>x?.bench?.attempts>0&&x.bench.passed===0&&x.bench.age>=0&&x.bench.age<=600
 const measuredMs=x=>positive(x?.bench?.median)?x.bench.median:null
-const measuredSpeed=x=>positive(x?.speed)&&!x.bench?.failed?x.speed:null
+const failedDelay=x=>!!x?.bench?.delayFailed||manualFailed(x)
+const measuredSpeed=x=>positive(x?.speed)&&!x.bench?.failed&&!failedDelay(x)&&x.speedTest!=='download'?x.speed:null
 const speedText=s=>(s<0.001?'＜0.001':s.toFixed(s<0.1?3:2))+' MB/s'
 const percentText=n=>Number.isFinite(n)?`${n}%`:'—'
 const speedColors=key=>d.speed?.[key]??defaultSpeedColors[key]
@@ -108,18 +110,18 @@ function metricTicks(level,max){
 function nodeReadings(x,manualOnly=false){
  const manual=measuredMs(x),ms=manual??(!manualOnly?standardMs(x):null)
  const speed=measuredSpeed(x),download=downloadValue(x),bench=x.bench
- const missed=manualFailed(x)
- const lag=missed?'失败':manual?`${esc(ms)} ms`:!manualOnly&&positive(ms)?`${esc(ms)} ms`:'未测'
- const lagTime=missed?`手测 0/${bench.attempts} · ${elapsed(bench.age)}`:manual?`手测 · ${elapsed(bench.age)}${bench.attempts?' · '+bench.passed+'/'+bench.attempts:''}`:
+ const missed=failedDelay(x),alternate=positive(bench?.alternateMs),reference=missed&&positive(bench?.referenceSpeed)
+ const lag=x.speedTest==='standard'?'检测中':missed?(alternate?bench.alternateMs+' ms':'无响应'):manual?`${esc(ms)} ms`:!manualOnly&&positive(ms)?`${esc(ms)} ms`:!manualOnly&&x.fail?'无响应':'未测'
+ const lagTime=alternate?'备用可达 · 主测 0/'+bench.attempts:missed?`手测 0/${bench.attempts} · ${elapsed(bench.age)}`:manual?`手测 · ${elapsed(bench.age)}${bench.attempts?' · '+bench.passed+'/'+bench.attempts:''}`:
   !manualOnly&&positive(ms)?`后台 · ${age(x)}`:'手测 · 暂无样本'
  const downloadAge=positive(x.speed)?x.speedAge:bench?.lastAge
- const downloadTime=x.speedTest==='download'?'采样中':positive(speed)?
-  `${bench&&!positive(x.speed)?'上次实测':'最近实测'} · ${elapsed(downloadAge)}${bench?.failed?' · 最近失败':bench?.lowConfidence?' · 低置信':''}`:positive(bench?.lastSpeed)?`旧值 ${speedText(bench.lastSpeed)} · ${elapsed(bench.lastAge)}`:'暂无有效样本'
+ const downloadTime=x.speedTest==='download'?'采样中':reference?'仅供参考 · '+elapsed(bench.lastAge):positive(speed)?
+  `${bench&&!positive(x.speed)?'上次实测':'最近实测'} · ${elapsed(downloadAge)}${bench?.lowConfidence?' · 仅供参考':bench?.sampleSource?' · '+bench.sampleSource:''}`:positive(bench?.lastSpeed)?`旧值 ${speedText(bench.lastSpeed)} · ${elapsed(bench.lastAge)}`:'暂无有效样本'
  const slot=(kind,label,value,time,level,max)=>{
   const [,number=value,unit]=/^(\S+) (ms|[KM]B\/s)$/.exec(value)||[]
   return `<span class="reading ${kind} level${level}" title="${esc(`${label} ${value} · ${time}`)}"><small>${label}</small><strong>${esc(number)}${unit?`<small>${esc(unit)}</small>`:''}${metricTicks(level,max)}</strong><small class="reading-age">${esc(time)}</small></span>`
  }
- return `<span class="node-readings">${slot('lag','延迟',lag,lagTime,missed?0:latencyLevel(ms),5)}${slot('download','下载',positive(speed)?speedText(speed):bench?.failed?(x.downloadState||'失败'):positive(bench?.lastSpeed)?'已过期':download,downloadTime,bench?.lowConfidence?0:downloadLevel(speed),6)}</span>`
+ return `<span class="node-readings">${slot('lag','延迟',lag,lagTime,missed?0:latencyLevel(ms),5)}${slot('download','下载',x.speedTest==='download'?'采样中':reference?speedText(bench.referenceSpeed):missed&&!bench?.failed?(positive(bench?.lastSpeed)?'已过期':'未测'):positive(speed)?speedText(speed):bench?.failed?(bench.sampleNote?.includes('限流')?'源限流':x.downloadState||'失败'):positive(bench?.lastSpeed)?'已过期':download,downloadTime,bench?.lowConfidence?0:downloadLevel(speed),6)}</span>`
 }
 function latency(x,format){
     const ms=standardMs(x)
@@ -135,12 +137,13 @@ function latency(x,format){
 }
 function editRemark(i){
  const s=d.sources[i]
- panel('编辑订阅备注',`<p>原名　${esc(s.name)}</p><label for="remark">显示名称</label><input id="remark" value="${esc(s.remark)}" placeholder="留空恢复原名" onkeydown="if(event.key==='Enter'&&!event.isComposing)saveRemark(${i})"><p>首页和线路页会同步显示这个备注。</p>${btn('保存备注',`saveRemark(${i})`,'solid block')}`)
+ panel('编辑订阅备注',`<p>原名　${esc(s.name)}</p><label for="remark">显示名称</label><input id="remark" maxlength="40" value="${esc(s.remark)}" placeholder="留空恢复原名" onkeydown="if(event.key==='Enter'&&!event.isComposing)saveRemark(${i})"><p>最多 40 个字符，首页和线路页同步显示。</p>${btn('保存备注',`saveRemark(${i})`,'solid block')}`)
  $('remark').select()
 }
 function saveRemark(index){
  if(d.busy)return toast('正在处理，请稍后保存','warning')
  const remark=$('remark').value.trim()
+ if(remark.length>40||/[\x00-\x1f\x7f-\x9f]/.test(remark))return toast('备注最多 40 个字符，不能包含控制字符','warning')
  hide();send('remark',{index,remark})
 }
 function metric(x){
@@ -166,27 +169,31 @@ function sourceMenu(){
 }
 const inSource=x=>sourcePick===-1||x.sourceIndex===sourcePick
 function chooseSource(i){
+ onlySelected51=false;
  sourcePick=i
  if(area>=0&&!lines.some(x=>inSource(x)&&!x.excluded&&x.region===d.areas[area]))area=-3
  render();$('sourcePick')?.focus()
 }
 function clearSearch(){
+ onlySelected51=false
  sourcePick=-1;area=-3;search='';quickFilter='全部';render();$('q')?.focus()
 }
 let area=-3
 let quickFilter='全部'
-const recommended=x=>!d.dead&&x.ready&&!x.fail&&!x.excluded&&!x.info&&!x.cooling&&!x.bench?.lowConfidence&&x.rank>=80
+const recommended=x=>!failedDelay(x)&&!x.speedError&&!x.bench?.failed&&!d.dead&&x.ready&&!x.fail&&!x.excluded&&!x.info&&!x.cooling&&!x.bench?.lowConfidence&&x.rank>=80
 const quickFilters={
  '全部':()=>true,
+ '可用':x=>x.ready&&!d.dead,
  '推荐':recommended,
  '收藏':x=>x.favorite,
  '高速':x=>!x.bench?.failed&&!x.bench?.lowConfidence&&measuredSpeed(x)>=speedColors('downloadColors')[3],
- '低延迟':x=>!manualFailed(x)&&latencyLevel(measuredMs(x)??standardMs(x))>=4&&!x.fail,
- '稳定':x=>x.success>=95&&Number.isFinite(x.jitter)&&x.jitter<=30&&!x.cooling&&!x.fail,
- '异常':x=>!!(x.fail||x.cooling||x.bench?.failed||x.speedError),
+ '低延迟':x=>!failedDelay(x)&&latencyLevel(measuredMs(x)??standardMs(x))>=4&&!x.fail,
+ '稳定':x=>!failedDelay(x)&&x.success>=95&&Number.isFinite(x.jitter)&&x.jitter<=30&&!x.cooling&&!x.fail,
+ '异常':x=>!!(failedDelay(x)||x.fail||x.cooling||x.bench?.failed||x.speedError),
  '未测速':x=>!x.bench?.attempts&&!measuredMs(x)&&!positive(measuredSpeed(x))&&!x.first&&!x.tcp
 }
 const lineSorts={
+ '名称':x=>x.name,
  '综合':x=>-(x.rank??-1),
  '速度':x=>!x.bench?.lowConfidence&&positive(measuredSpeed(x))?-measuredSpeed(x):Infinity,
  '延迟':x=>x.fail||manualFailed(x)?Infinity:measuredMs(x)??(standardMs(x)||Infinity),
@@ -199,7 +206,9 @@ const nodeChip=(text,kind='')=>`<small class="node-chip${kind?' '+kind:''}">${es
 const nodeRole=x=>x.id===d.active?(d.failover?'备用驻留':'主线路'):d.preferred===x.id?'指定备用 1':d.secondary===x.id?'指定备用 2':d.backups?.includes(x.id)?'备用':x.info?'订阅提示':''
 function nodeTags(x){
   const role=nodeRole(x)
+  const stage=d.speed?.queue?.running&&d.speed.queue.stages?.[x.id]
   return [
+    stage&&nodeChip(stage,['失败','中断','部分成功','样本不足'].includes(stage)?'node-attention':'node-role'),
     x.region&&nodeChip(x.region,'node-region'),
     role&&nodeChip(role,role==='订阅提示'?'node-attention':'node-role'),
     x.type&&nodeChip(x.type,'node-protocol'),
@@ -226,20 +235,45 @@ function quality(x,card=false){
    }
    return `<span class="quality node-chips" title="${title}">${nodeChip('评分 '+score,'node-score')} ${nodeChip('成功率 '+success)} ${nodeChip('抖动 '+jitter)} ${incomplete?nodeChip('评分依据不完整','node-attention'):''} ${warnings}</span>`
 }
+const listKey=()=>JSON.stringify([d.generation,area,sourcePick,search,quickFilter,sort,reverseR,onlySelected51])
+let frozenList
 function visibleLines(){
+ if(!frozenList||frozenList.key!==listKey())return matchingLines()
+ return frozenList.ids.map(node).filter(x=>x&&!!x.excluded===(area===-1))
+}
+function orderedLines(){
+ const key=listKey()
+ const hold=d.speedBusy||d.speed?.queue?.running||pendingBenchmark||d.scanning
+ if(!hold||frozenList?.key!==key)frozenList=null
+ if(frozenList)return visibleLines()
+ const value=lineSorts[sort]
+ let items=matchingLines().sort((a,b)=>(reverseR?-1:1)*(sort==='名称'?shortName(a).localeCompare(shortName(b),'zh-CN'):value(a)-value(b)))
+ if(hold){
+  // The first progress update can already contain a measurement.
+  if(lineWindow?.key===key)items=lineWindow.items.map(x=>node(x.id)).filter(x=>x&&!!x.excluded===(area===-1))
+  frozenList={key,ids:items.map(x=>x.id)}
+ }
+ if(lineWindow)lineWindow.key=key
+ return items
+}
+function matchingLines(){
+ if(onlySelected51)return lines.filter(x=>speedSelection.has(x.id)&&!x.excluded)
  const query=search.trim().toLowerCase()
  return lines.filter(x=>inSource(x)&&(area===-1?x.excluded:!x.excluded&&(area===-3||(area===-2?x.favorite:x.region===d.areas[area])))&&
   (area===-1||quickFilters[quickFilter](x))&&
-  (!query||(x.name+x.region+x.type+x.source+sourceLabel(x)).toLowerCase().includes(query)))
+  (!query||(x.name+(x.alias||'')+x.region+x.type+x.source+sourceLabel(x)).toLowerCase().includes(query)))
 }
 function chooseQuick(btn){
+ onlySelected51=false;
  quickFilter=btn.dataset.filter
  if(area===-1||area===-2){area=-3;render();document.querySelector('.quick-filters [aria-pressed=true]')?.focus();return}
  document.querySelectorAll('.quick-filters button').forEach(el=>el.setAttribute('aria-pressed',String(el===btn)))
  refreshLineSearch()
 }
 function refreshLineSearch(){
+
  list()
+ if(speedPicking)refreshSpeedSelection()
  const next=document.createElement('div')
  next.innerHTML=lineBar()
  sync(document.querySelector('.linehead'),next.firstElementChild)
@@ -248,48 +282,19 @@ function scanScope(){
  const ids=visibleLines().filter(x=>!x.excluded).map(x=>x.id)
  if(ids.length)send('rescan',{ids})
 }
-function lineBar(){
- const rows=visibleLines().filter(x=>!x.excluded),ready=rows.filter(x=>x.ready&&!d.dead)
- const busy=d.dead||d.scanning||d.busy
-  const {Slow}=latencyThresholds()
-  return `<div class="between linehead"><div><h1 class="bigtitle">线路</h1><small>${rows.length} 条候选 · ${ready.length} 近期响应 · ${ready.filter(x=>standardMs(x)>Slow).length} 较慢${d.checking?' · 判重中':''}${d.scanning?' · 全局待测 '+d.remaining:''}</small></div><div class="row">
- ${btn(ico('filter')+'排除节点','filters()')}
- ${btn('检测全部',"send('rescan')",'outline',busy||!lines.some(x=>!x.excluded)?'disabled':'')}
- ${btn(ico('refresh')+'检测当前 '+rows.length+' 条','scanScope()','solid',busy||!rows.length?'disabled':'')}</div></div>`
-}
-function linesView(){
- const chosen=[node(d.active),...(d.backups||[]).slice(0,2).map(node)]
- const counts=new Map()
-  let included=0,excluded=0
- for(const x of lines){
-  if(!inSource(x))continue
-  if(x.excluded){excluded++;continue}
-   included++
-  counts.set(x.region,(counts.get(x.region)||0)+1)
- }
-  const [deep,Fast,Good,Slow]=latencyColors()
-  const filtersHelp={'推荐':'近期可用、综合评分至少 80 且无低置信度标记','高速':`下载 ≥ ${speedColors('downloadColors')[3]} MB/s`,'低延迟':`延迟 ≤ ${Fast} ms`,'稳定':'成功率 ≥ 95%，抖动 ≤ 30 ms','未测速':'尚无主动测速记录'}
-  return `${lineBar()}<section class="lockline routeband"><div class="routecards">${[d.failover?'备用驻留':'主线路','备用 1','备用 2'].map((name,i)=>{
-   const x=chosen[i]
-   return btn(`<small>${name}${x&&(x.id===d.preferred||x.id===d.secondary)?' · 指定':''}</small><span class="route-name">${x?short(x):'等待可用线路'}</span>${x?nodeReadings(x):''}`,x?`details('${x.id}')`:'','routecard',x?`title="${esc(x.name+' · '+sourceLabel(x))}"`:'disabled')
-  }).join('')}</div><div class="between"><small>${policyLabel()}　${d.preferred||d.missing1?btn(d.missing1?'清除缺失备用 1':'清除备用 1',"send('clearBackup')",'link'):''}${d.secondary||d.missing2?btn(d.missing2?'清除缺失备用 2':'清除备用 2',"send('clearSecond')",'link'):''}</small><div class="row">${liveTraffic()}${btn('线路策略','strategyDialog()','link')}${btn(d.global?'分流已暂停':'服务分流','routing()','link')}</div></div></section>
-  <div class="between viewstrip"><div class="legend node-facts">延迟档（ms）${[deep,Fast,Good,Slow].map((bound,i)=>`<span class="delay rank${5-i}">≤ ${bound}</span>`).join('')}<span class="delay rank1">＞ ${Slow}</span> · 下载档（MB/s）${speedColors('downloadColors').map((v,i)=>`<span class="download level${i+2}">≥ ${esc(v)}</span>`).join('')}</div><div class="seg">${['卡片','紧凑列表'].map((t,i)=>btn(t,`send('compact',{enabled:${!!i}})`,!!d.settings.Compact===!!i?'active':'',`aria-pressed="${!!d.settings.Compact===!!i}"`)).join('')}</div></div>
-  <div class="row quick-filters" role="group" aria-label="快捷筛选">${Object.keys(quickFilters).map(label=>btn(label,'chooseQuick(this)','outline',`data-filter="${label}" aria-pressed="${area!==-1&&quickFilter===label}" title="${filtersHelp[label]||label}"`)).join('')}</div>
-  <section class="directory"><div class="regions" role="group" aria-label="地区与排除范围">${['全部地区','已排除',...d.areas].map((r,i)=>{
-   const n=i===0?included:i===1?excluded:counts.get(r)||0
-   const target=i===0?-3:i===1?-1:i-2
-   return !n&&i>1?'':btn(`<span>${esc(r)}</span><small>${n}</small>`,`choose(${target})`,target===area?'picked':'',`aria-pressed="${target===area}"`)
-  }).join('')}</div><div class="browser"><div class="findrow">${sourceMenu()}<input id="q" aria-label="搜索线路" placeholder="搜索节点、订阅备注或地区" value="${esc(search)}" oninput="search=this.value;refreshLineSearch()"><select aria-label="排序" title="稳定按抖动由低到高；无数据排在末尾" onchange="sort=this.value;list()">${options(Object.keys(lineSorts),sort)}</select></div>${speedQueueBar()}<div id="list" role="region" aria-label="线路列表" tabindex="0"></div></div></section>`
-}
-function choose(target){area=target;render();document.querySelector('.regions .picked')?.focus()}
+function lineView51(){return d.settings.LineView||(d.settings.Compact?'dense':'list')}
+function choose(target){
+ onlySelected51=false;area=target;render();document.querySelector('.area51')?.focus()}
 function options(a,selected){return a.map(t=>`<option ${t===selected?'selected':''}>${esc(t)}</option>`).join('')}
 function list(tick=false){
  const dest=$('list')
  if(!dest){lineWindow?.observer?.disconnect();lineWindow=null;speedViewportFrame();return}
- const items=visibleLines()
- const sortValue=lineSorts[sort]
- items.sort((a,b)=>sortValue(a)-sortValue(b))
- const compact=!!d.settings.Compact
+ const items=orderedLines()
+ if($('totalR'))$('totalR').textContent=items.length+' 条'
+
+ const compact=lineView51()!=='cards'
+ if($('viewsR')&&$('viewsR').dataset.view!==lineView51()){$('viewsR').innerHTML=viewR();$('viewsR').dataset.view=lineView51()}
+ dest.dataset.view=lineView51()
  if(!d.speed){
   const next=document.createElement('div')
   next.id='list';next.className=compact?'dense':''
@@ -302,7 +307,7 @@ function list(tick=false){
  if(lineWindow?.dest!==dest){
   lineWindow?.observer?.disconnect()
   const observer=typeof ResizeObserver==='function'?new ResizeObserver(speedViewportFrame):null
-  lineWindow={dest,observer}
+  lineWindow={dest,observer,key:listKey()}
   observer?.observe(dest)
   dest.addEventListener('scroll',speedViewportFrame,{passive:true})
  }
@@ -321,12 +326,15 @@ function speedWindowRange(count,columns,row,gap,top,height){
  return {start:first*columns,end:Math.min(count,end*columns),
   before:Math.max(0,first*pitch-gap),after:Math.max(0,(rows-end)*pitch-gap)}
 }
-function lineCard(x,compact){
- const content=compact?`<b>${short(x)}</b><span class="node-chips">${sourceChip(x.sourceIndex)||nodeChip(sourceLabel(x))} ${nodeTags(x)}</span>${nodeReadings(x)}${quality(x)}`:clayNodeCard(x)
- const inspect=btn(content,`details('${x.id}')`,compact?'inspect node-facts':'inspect node-card',`title="${esc(x.name)} · ${esc(sourceLabel(x))}"`)
- const favorite=btn(ico('star',16,x.favorite),`send('favorite',{id:'${x.id}'})`,'star '+(x.favorite?'fav':''),`aria-label="收藏 ${esc(x.name)}" aria-pressed="${!!x.favorite}"`)
- const select=speedPicking&&!x.excluded?`<input class="speed-select" type="checkbox" aria-label="选择 ${esc(x.name)}" onchange="pickSpeed(this)" ${speedSelection.has(x.id)?'checked':''}>`:''
- return `<article data-id="${x.id}" class="station ${x.id===d.active?'current':''}">${inspect}${favorite}${select}</article>`
+function switch51(id){
+ const x=node(id)
+ if(!x||x.excluded||d.busy||busySpeed())return
+ const generation=d.generation
+ confirmPanel('切换并固定主线',`<p>切换到 ${esc(x.name)} 后会固定此线路，故障时不自动换线。已有连接可能中断，出口 IP 可能改变。</p>`,'验证并切换',ok=>{
+  if(!ok)return
+  if(busySpeed()||generation!==d.generation||!node(id)||node(id).excluded)return toast('线路已更新，请重新选择','warning')
+  send('manual',{id})
+ })
 }
 function emptyLineList(){
  if(!d.sources.length)return `<div class="blank"><p>尚未添加线路来源。</p>${btn('添加订阅或节点','addSource()','link')}</div>`
@@ -337,7 +345,7 @@ function renderLineWindow(refresh=false,keepOrder=false){
  if(!lineWindow)return
  const {dest,items,compact}=lineWindow
  const style=getComputedStyle(dest),row=parseFloat(style.getPropertyValue('--speed-row'))
- const virtual=items.length>120&&row>0
+ const virtual=items.length>60&&row>0
  dest.classList.toggle('speed-virtual',virtual)
  const columns=compact?1:Math.max(1,style.gridTemplateColumns.trim().split(/\s+/).length)
  const {start,end,before,after}=virtual?speedWindowRange(items.length,columns,row,parseFloat(style.rowGap)||0,dest.scrollTop,dest.clientHeight):
@@ -348,6 +356,7 @@ function renderLineWindow(refresh=false,keepOrder=false){
  const spacer=(height,key)=>height?`<div data-id="${key}" class="speed-spacer" aria-hidden="true" style="height:${height}px"></div>`:''
  const next=document.createElement('div')
  next.innerHTML=spacer(before,'before')+items.slice(start,end).map(x=>lineCard(x,compact)).join('')+spacer(after,'after')||emptyLineList()
+ const previousTop=dest.scrollTop
  const current=new Map([...dest.children].map(el=>[el.dataset.id,el]))
  const focused=dest.contains(document.activeElement)?document.activeElement:null
  let cards=[...next.children]
@@ -367,6 +376,7 @@ function renderLineWindow(refresh=false,keepOrder=false){
   const element=existing||card
   if(dest.children[i]!==element)dest.insertBefore(element,dest.children[i]||null)
  }
+ if(dest.scrollTop!==previousTop)dest.scrollTop=previousTop
  if(focused&&!activeDialog&&document.activeElement!==focused)
   (focused.isConnected?focused:dest).focus({preventScroll:true})
 }
@@ -397,16 +407,23 @@ window.addEventListener('resize',speedViewportFrame)
 document.addEventListener('visibilitychange',speedViewportFrame)
 let speedPicking=false,speedMode='快速'
 const speedSelection=new Set()
-const speedModes=['快速','智能','深度']
+const speedModes=['快速','智能','深度','基准']
 const busySpeed=()=>!!(d.busy||d.dead||d.speedBusy||d.speed?.queue?.running||pendingBenchmark)
 const mibText=n=>Number.isFinite(n)?`${(n/1048576).toFixed(2)} MiB`:'—'
 const speedBudgetSummary=()=>`单次上限 ${d.speed.budgetMiB} MiB · 每日自动下载 ${mibText(d.speed.autoUsedBytes)} / ${d.speed.autoBudgetMiB==null?'—':d.speed.autoBudgetMiB+' MiB'} · 候选自动下载 ${d.speed.autoCandidates==null?'—':d.speed.autoCandidates?'开启':'关闭'}`
-const speedEstimate=mode=>mode==='快速'?'仅测代理延迟，无下载正文':`整组预计最多 ${d.speed.budgetMiB} MiB 正文，${mode==='智能'?'只下载通过延迟检测的候选线路':'每条进行延迟、完整首次响应和下载测试'}；协议开销另计`
+const baselineSource=()=>d.speed?.source&&d.speed.source!=='自动'?d.speed.source:'OVHcloud'
+const speedEstimate=mode=>mode==='快速'?'仅测代理延迟，无下载正文':`${speedSelection.size>d.speed.budgetMiB?'需确认临时上限 '+speedSelection.size:'整组最多 '+d.speed.budgetMiB} MiB 正文，${mode==='智能'?'有响应再测下载，按样本质量复测':mode==='基准'?'固定 '+baselineSource()+'，按深度流程测试':'每条进行延迟、完整首次响应和下载测试'}；协议开销另计`
 function speedProgress(){
  const q=d.speed?.queue
- if(q?.running||(!d.speedBusy&&q?.total)){
-  const state=q.cancelling?'正在取消队列':q.running?(q.smart?'智能测速队列':'深度测速队列'):q.cancelled?'队列已取消':'队列完毕'
-  return `${state} ${q.done}/${q.total} · ${q.failed} 条有失败 · 已采样 ${mibText(q.bytes)}${q.active?' · '+short(node(q.active)):''}`
+ if(q?.running){
+  const state=q.cancelling?'正在取消队列':q.smart?'智能测速队列':q.quick?'快速测速队列':'深度测速队列'
+  if(Number.isFinite(q.delayDone)){
+   const stage=q.running&&!q.cancelling?(q.active&&q.delayDone<q.total?q.stages[q.active]:q.confirmDone<q.confirmTotal?`复核延迟 ${q.confirmDone}/${q.confirmTotal}`:q.delayDone<q.total?`测延迟 · ${q.parallel} 条并发`:q.stages?.[q.active]||'收尾中'):state
+   const used=q.quick?'':` · 正文 ${mibText(q.bytes)} / ${q.budget/1048576} MiB`
+   const successes=q.done-q.failed-(q.partial||0)
+   return `${q.baseline?'基准 · '+esc(q.source)+' · ':q.retrying?'队尾重试 · ':''}${stage}${q.active?' · '+short(node(q.active)):''} · 完成 ${successes} · 部分成功 ${q.partial||0} · 失败 ${q.failed}${used}`
+  }
+  return `${state} ${q.done}/${q.total} · 部分成功 ${q.partial||0} · 失败 ${q.failed} · 已采样 ${mibText(q.bytes)}${q.active?' · '+short(node(q.active)):''}`
  }
  const x=d.speedBusy&&lines.find(x=>x.speedTest)
  if(x)return `${esc(benchmarkStatus(x))} · ${short(x)}${x.speedTest==='download'&&Number.isFinite(x.downloadBytes)?' · 已采样 '+mibText(x.downloadBytes):''}`
@@ -414,26 +431,44 @@ function speedProgress(){
 }
 function speedProgressBar(){
  const q=d.speed?.queue
+ if(q?.running&&q.total&&Number.isFinite(q.delayDone)){
+  const bar=(label,n,total)=>`<span>${label} <b>${total?n+'/'+total:'待定'}</b><progress aria-label="${label}" value="${n}" max="${total||1}"></progress></span>`
+  const downloads=q.downloadTotal?bar('下载',q.downloadDone,q.downloadTotal):q.delayDone===q.total&&!(q.confirmDone<q.confirmTotal)||!q.running?'<span>无下载任务</span>':bar('下载',0,0)
+  return `<div class="speed-phases">${bar('延迟',q.delayDone,q.total)}${q.quick?'':downloads}</div>`
+ }
  if(q?.running&&q.total>0)return `<progress aria-label="队列完成进度" value="${q.done}" max="${q.total}"></progress>`
  return d.speedBusy||pendingBenchmark?'<progress aria-label="测速进行中"></progress>':''
 }
+let onlySelected51=false,selectCount51=10
+function scopedSpeedIds(){
+ return new Set(visibleLines().filter(x=>!x.excluded).map(x=>x.id))
+}
+function scope51(){return visibleLines().some(x=>!x.excluded)&&!d.busy&&!d.dead}
 function speedQueueBar(){
  if(!d.speed)return ''
- const q=d.speed.queue
- const single=d.speedBusy&&lines.find(x=>x.speedTest)
- const disabled=busySpeed()||!speedSelection.size||(speedMode==='快速'&&speedSelection.size!==1)?'disabled':''
+ const q=d.speed.queue,working=q?.running||d.speedBusy||pendingBenchmark
+ const selected=speedSelection.size,scope=speedPicking?scopedSpeedIds():new Set()
+ const hidden=selected-[...speedSelection].filter(id=>scope.has(id)).length
+ const disabled=busySpeed()?'disabled':''
+ const one=d.speedBusy&&lines.find(x=>x.speedTest)
+ const choose=btn(speedPicking?'退出':ico('rules',15)+' 多选测速','toggleSpeedPicking()',speedPicking?'link':'solid',disabled)
+ const controls=speedPicking?`<b>已选 ${selected}</b>${btn(onlySelected51?'返回筛选':'只看已选','onlySelected51=!onlySelected51;render()','link')}
+ <span class="bulkR">${btn('全选','selectVisible(false)','link')+btn('反选','selectVisible(true)','link')+btn('清空','clearSpeedSelection()','link')}</span>
+ <input aria-label="选择数量" id="pickCount51" type="number" min="1" max="${scope.size}" value="${selectCount51}" oninput="selectCount51=this.valueAsNumber" title="输入数量后按回车，或点选前 N 条" onkeydown="if(event.key==='Enter')selectVisible(false,selectCount51)">
+ ${btn('选前 N 条','selectVisible(false,selectCount51)','link','title="按当前排序重选当前筛选范围，不清除范围外的勾选"')}
+
+ ${btn('测速 · '+selected,'reviewQueue51()','solid',selected&&!disabled?'':'disabled')}`:''
  return `<div id="speedQueueBar" class="speed-toolbar"><div class="row">
-  ${btn(speedPicking?'退出多选':'多选测速','toggleSpeedPicking()','outline',`aria-pressed="${speedPicking}"`)}
-  ${speedPicking?`<select aria-label="测速方式" onchange="speedMode=this.value;refreshSpeedSelection()">${options(speedModes,speedMode)}</select>`+
-   btn(`开始测速 · ${speedSelection.size}/${d.speed.maxSelection}`,'startSpeedQueue()','solid',disabled)+
-   btn('清空选择','clearSpeedSelection()','link',speedSelection.size?'':'disabled'):''}
-  ${btn('流量与颜色','speedBudgetPanel()','link',d.busy?'disabled':'')}
-  ${q?.running?btn('取消队列','cancelSpeedQueue()','outline',q.cancelling?'disabled':''):
-    single?btn('取消测速','cancelActiveBenchmark()','outline',pendingBenchmark?'disabled':''):''}</div>
-  ${speedPicking?`<small>${speedEstimate(speedMode)}${speedMode==='快速'?' · 请选择一条线路':''}</small>`:''}
-  ${speedProgressBar()}<small role="status">${speedProgress()}</small></div>`
+ ${working?`<small role="status">${speedProgress()}</small>${q?.running?btn('取消队列','cancelSpeedQueue()','outline',q.cancelling?'disabled':''):one?btn('取消测速','cancelActiveBenchmark()','outline',pendingBenchmark?'disabled':''):''}`:speedPicking?controls+choose+(q?.total?btn('上次结果','lastQueue51()','link'):''):btn(ico('routes',15)+' 测延迟',"planR(orderedLines().filter(x=>!x.excluded).map(x=>x.id))",'outline',d.scanning||!scope51()?'disabled':'')+choose+(q?.total?btn('上次结果','lastQueue51()','link'):'')}
+ </div>${working?speedProgressBar():speedPicking?`<small>筛选内 ${scope.size} 条 · 已选 ${selected-hidden} 条${hidden?' · 筛选外另选 '+hidden+' 条，也会测速':''}</small>`:''}</div>`
+}
+function lastQueue51(){
+ const q=d.speed.queue
+ if(!q?.total||q.running)return
+ panel('上次测速结果',`<p>${q.cancelled?'已取消':'已完成'} · ${q.done} / ${q.total} 条，部分成功 ${q.partial} 条，失败 ${q.failed} 条。正文 ${mibText(q.bytes)}</p>`+Object.entries(q.stages||{}).map(([id,v])=>node(id)?btn(short(node(id))+' · '+esc(v),`details('${id}')`,'outline block'):'').join(''))
 }
 function refreshSpeedSelection(){
+ if(onlySelected51&&!busySpeed()){if(!speedSelection.size){onlySelected51=false;return render()}list(true)}
  const toolbar=$('speedQueueBar')
  if(toolbar){
   const next=document.createElement('div')
@@ -445,9 +480,32 @@ function refreshSpeedSelection(){
   renderLineWindow(true,true)
  }
 }
-function toggleSpeedPicking(){speedPicking=!speedPicking;refreshSpeedSelection()}
-function clearSpeedSelection(){speedSelection.clear();refreshSpeedSelection()}
+function toggleSpeedPicking(){
+ speedPicking=!speedPicking
+ if(!speedPicking){speedSelection.clear();if(onlySelected51){onlySelected51=false;return render()}}
+ refreshSpeedSelection()
+}
+function clearSpeedSelection(){speedSelection.clear();if(onlySelected51){onlySelected51=false;render()}else refreshSpeedSelection()}
+function toggleCardSelection(button){
+ const input=button.closest('.station').querySelector('.speed-select')
+ if(input){input.checked=!input.checked;pickSpeed(input)}
+}
+function selectVisible(invert,n){
+ if(busySpeed())return
+ const rows=orderedLines().filter(x=>!x.excluded)
+ if(n!==undefined&&(!Number.isInteger(n)||n<1||n>rows.length))return toast('请输入 1 到 '+rows.length+' 的整数','warning')
+ const next=new Set(speedSelection)
+ rows.forEach((x,i)=>{
+  if(invert?speedSelection.has(x.id):i>=n)next.delete(x.id)
+  else next.add(x.id)
+ })
+ if(next.size>d.speed.maxSelection)return toast(`共选 ${next.size} 条，最多 ${d.speed.maxSelection} 条。请清空后重新选择。`,'warning')
+ speedSelection.clear()
+ for(const id of next)speedSelection.add(id)
+ refreshSpeedSelection()
+}
 function pickSpeed(input){
+ if(busySpeed()){input.checked=!input.checked;return}
  const id=input.closest('.station').dataset.id
  if(!input.checked)speedSelection.delete(id)
  else if(speedSelection.size<d.speed.maxSelection)speedSelection.add(id)
@@ -458,35 +516,50 @@ function pickSpeed(input){
  }
  refreshSpeedSelection()
 }
-function startSpeedQueue(mode=speedMode,ids=[...speedSelection]){
+function startSpeedQueue(mode=speedMode,ids,onceMiB=0,per=0){
+ if(!ids)ids=[...speedSelection]
  if(!d.speed||busySpeed()||!speedModes.includes(mode)||!ids.length||ids.length>d.speed.maxSelection||
    ids.some(id=>!node(id)||node(id).excluded))return
+ if(mode!=='快速'&&ids.length>d.speed.budgetMiB&&!onceMiB){
+  const generation=d.generation
+  confirmPanel('本次测速预算不足',`<p>已选 ${ids.length} 条，当前上限 ${d.speed.budgetMiB} MiB。每条下载至少需要 1 MiB 的预算。仅本次提高上限，原设置不变。握手和协议开销另计。</p>`,`本次最多 ${ids.length} MiB`,ok=>{
+   if(!ok)return
+   if(generation!==d.generation||ids.some(id=>!speedSelection.has(id)))return toast('所选线路已更新，请重新选择','warning')
+   startSpeedQueue(mode,ids,ids.length)
+  })
+  return
+ }
  const [id]=ids
- if(mode==='快速'){
-  if(ids.length!==1||!benchmarkAllowed(node(id),'standard'))return
-  send('benchmark',{id,mode:'standard'})
- }else send('speedQueue',mode==='智能'?{ids,smart:true}:{ids})
- pendingBenchmark={id,mode}
+ const request=mode==='智能'?{ids,smart:true}:mode==='快速'?{ids,quick:true}:mode==='基准'?{ids,baseline:true}:{ids}
+ if(onceMiB)request.onceMiB=onceMiB
+ if(per&&mode!=='快速')request.perMiB=per
+ send('speedQueue',request)
+ waitBenchmark51({id,mode})
  if(activeDialog==='nodeDetail')updateBenchmark(node(detailId))
  if(page==='lines')refreshSpeedSelection()
 }
 function cancelSpeedQueue(){
  if(!d.speed?.queue?.running||d.speed.queue.cancelling||pendingBenchmark?.mode==='cancel')return
  window.chrome.webview.postMessage({op:'speedCancel',generation:d.generation})
- pendingBenchmark={id:d.speed.queue.active,mode:'cancel'}
+ waitBenchmark51({id:d.speed.queue.active,mode:'cancel'})
  if(page==='lines')refreshSpeedSelection()
 }
 function cancelActiveBenchmark(){
  const x=lines.find(x=>x.speedTest)
  if(!benchmarkAllowed(x,'cancel')||d.speed?.queue?.running)return
  send('benchmark',{id:x.id,mode:'cancel'})
- pendingBenchmark={id:x.id,mode:'cancel'}
+ waitBenchmark51({id:x.id,mode:'cancel'})
  refreshSpeedSelection()
 }
 function speedBudgetPanel(){
  if(!d.speed)return
  const {budgetMiB,minMiB,maxMiB,autoBudgetMiB,autoCandidates,autoUsedBytes}=d.speed
- panel('测速流量与颜色',`<label for="speedBudgetMiB">单次或整队下载正文上限（MiB）</label>
+ panel('测速设置',`<label for="downloadSource">下载测速源</label>
+   <select id="downloadSource" onchange="$('downloadUrlBox').hidden=this.value!=='自定义'">${options(['自动','Cloudflare','OVHcloud','OVHcloud 新加坡','Hetzner','自定义'],d.speed.source||'自动')}</select>
+   <div id="downloadUrlBox" ${d.speed.source==='自定义'?'':'hidden'}><label for="downloadUrl">HTTPS 文件地址（支持 Range）</label>
+   <input id="downloadUrl" type="url" placeholder="https://example.com/test.bin" value="${esc(d.speed.downloadUrl||'')}"></div>
+   <p>自动模式按出口避开限流的测速源。指定来源后只测该源，适合横向比较。每条分到至少 2 MiB 时可同源复测。</p>
+   <label for="speedBudgetMiB">单次或整队下载正文上限（MiB）</label>
    <input id="speedBudgetMiB" type="number" min="${minMiB}" max="${maxMiB}" step="1" value="${budgetMiB}" required>
    <label for="speedAutoBudget">每日自动下载预算（MiB）</label>
    <input id="speedAutoBudget" list="speedDailyPresets" type="number" min="1" max="102400" step="1" value="${esc(autoBudgetMiB)}" required>
@@ -514,7 +587,14 @@ function saveSpeedBudget(){
   const invalid=colors[key].findIndex((value,i)=>!positive(value)||(i>0&&value<=colors[key][i-1]))
   if(invalid!==-1){fields[invalid].focus();return toast('颜色阈值需为严格递增的正数','warning')}
  }
- const args={mib:mib.valueAsNumber,autoBudgetMiB:auto.valueAsNumber,autoCandidates:$('speedAutoCandidates').checked,...colors}
+ const source=$('downloadSource').value||'自动',downloadUrl=($('downloadUrl').value||'').trim()
+ if(source==='自定义'){
+  try{
+   const url=new URL(downloadUrl)
+   if(url.protocol!=='https:'||url.username||url.password||url.hash||url.hostname==='localhost'||downloadUrl.length>2048)throw Error()
+  }catch{ $('downloadUrl').focus();return toast('请填写不含登录信息和片段的 HTTPS 文件地址','warning') }
+ }
+ const args={source,downloadUrl:source==='自定义'?downloadUrl:d.speed.downloadUrl||'',mib:mib.valueAsNumber,autoBudgetMiB:auto.valueAsNumber,autoCandidates:$('speedAutoCandidates').checked,...colors}
  hide()
  send('speedBudget',args)
 }
@@ -524,7 +604,7 @@ function panel(title,content,type='dialog',actions=''){
  else focusEl=document.activeElement
   activeDialog=type
   speedViewportFrame()
-  $('modal').innerHTML=`<div class="shade" onclick="if(event.target===this)hide()"><aside role="dialog" aria-modal="true" aria-labelledby="dialogTitle" data-dialog="${type}"><div class="between dialog-heading"><h2 id="dialogTitle">${esc(title)}</h2>${btn(ico('close',20),'hide()','smallbtn','aria-label="关闭"')}</div>${actions?`<div class="dialog-body">${content}</div><div class="dialog-actions dialog-footer">${actions}</div>`:content}</aside></div>`
+  $('modal').innerHTML=`<div class="shade" onclick="if(event.target===this)hide()"><aside class="${['nodeDetail','strategy','lineReport','strategyDialog','logs'].includes(type)||['线路策略','节点详情','线路稳定性'].includes(title)?'drawerR':''}" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" data-dialog="${type}"><div class="between dialog-heading"><h2 id="dialogTitle">${esc(title)}</h2>${btn(ico('close',20),'hide()','smallbtn','aria-label="关闭"')}</div>${actions?`<div class="dialog-body">${content}</div><div class="dialog-actions dialog-footer">${actions}</div>`:content}</aside></div>`
  for(const id of ['hdr','app','foot'])$(id).inert=true
  document.body.style.overflow='hidden'
  const initial=document.querySelector('#modal aside > button[onclick="hide()"]')||
@@ -566,9 +646,22 @@ function showSupport(){
   <p id="supportBrowser">点击「打开爱发电主页」会使用外部浏览器。</p>`,'support',
   btn('下次一定','hide()','outline')+btn('复制链接',"send('supportCopy')",'outline')+btn('打开爱发电主页',"send('supportOpen')",'solid','aria-describedby="supportBrowser"'))
 }
-function showAppUpdate({version,current,path,hash,token}){
+function releaseText(notes){
+ if(!notes)return '暂时无法读取更新说明，请打开 GitHub 发布页。'
+ const parts=notes.split(/^## +(?:简体中文|English)\s*$/mi)
+ const text=parts.length===3?parts[document.documentElement?.lang==='en'?2:1]:notes
+ return text.replace(/^#{1,4} +/gm,'').replace(/\*\*/g,'').replace(/^[-*] /gm,'• ').trim()
+}
+function openUpdateNotes(){
+ if(!d.updateVersion)return
+ panel('HiProx '+d.updateVersion,`<h3>更新说明</h3><p id="releaseStatus" role="status">${esc(d.updateStatus)}</p><div class="release-notes" id="releaseNotes">${esc(releaseText(d.releaseNotes))}</div>`,'releaseNotes',
+  btn('稍后','hide()','outline')+btn('GitHub',"send('appUpdateManual')",'outline')+
+  (d.legacyBuild?'':btn(d.updateReady?'安装并重启':'下载更新',"hide();send('appUpdatePick')",'solid','id="releaseAction"'+(d.downloading?' disabled':''))))
+}
+function showAppUpdate({version,current,path,hash,token,notes}){
  if(typeof token!=='string'||!token)return
  panel('确认软件更新',`<p class="app-update-version">当前版本：<b>${esc(current)}</b> → 新版本：<b>${esc(version)}</b></p>
+ ${notes?`<details><summary>更新说明</summary><div class="release-notes">${esc(releaseText(notes))}</div></details>`:''}
  <div class="app-update-file"><p>更新来源：<bdi dir="ltr">${esc(path)}</bdi></p>
  <details><summary tabindex="0">查看 SHA-256 哈希</summary><code dir="ltr">${esc(hash)}</code></details></div>
  <p>已校验更新包，请确认来自可信来源。</p>
@@ -579,6 +672,7 @@ function showAppUpdate({version,current,path,hash,token}){
 }
 function hide(accepted=false,restore=true){
  if(!activeDialog)return
+ if(activeDialog==='rulePreview'&&$('matchDockR')&&$('previewR'))$('matchDockR').append($('previewR'))
  if(activeDialog==='intake'||activeDialog==='exportNode')resetIntake()
  if(activeDialog==='share'){forgetSecret();shareIndex=-1}
  if(activeDialog==='lineReport'){
@@ -589,6 +683,7 @@ function hide(accepted=false,restore=true){
  dialogAnswer=undefined
  removalPrompt=undefined
   activeDialog=''
+  if(page==='lines'&&lineWindow){list(true);refreshSpeedSelection()}
   speedViewportFrame()
  $('modal').innerHTML=''
  document.body.style.overflow=''
@@ -618,6 +713,16 @@ document.addEventListener('keydown',e=>{
  }
 })
 let detailId,pendingBenchmark
+function waitBenchmark51(request){
+ pendingBenchmark=request
+ setTimeout(()=>{
+  if(pendingBenchmark!==request)return
+  pendingBenchmark=undefined
+  if(page==='lines')refreshSpeedSelection()
+  if(activeDialog==='nodeDetail'&&node(detailId))updateBenchmark(node(detailId))
+  toast('未收到测速状态，请确认队列状态后重试','warning')
+ },10000)
+}
 const benchmarkModes={tcp:'TCP 入口',standard:'标准延迟',first:'完整首次响应',download:'下载测速'}
 function benchmarkAllowed(x,mode){
  if(!x||typeof d.speedBusy!=='boolean'||pendingBenchmark)return false
@@ -646,9 +751,14 @@ function benchmarkReadings(x){
   return reading('TCP 入口',x?.tcpSupported===false?'不适用':msValue(x?.tcp),x?.tcpAge)+
    reading('手测代理延迟（中位数）',msValue(measuredMs(x)),bench?.age)+
    (Number.isFinite(attempts)?reading('代理延迟样本',`${bench.passed??'—'} / ${attempts} 成功`):'')+
+   (positive(bench?.alternateMs)?reading('备用地址延迟',msValue(bench.alternateMs),bench.age):'')+
+   (positive(bench?.referenceSpeed)?reading('主测无响应，下载仅供参考',speedText(bench.referenceSpeed),bench.lastAge):'')+
    reading('完整首次请求耗时',msValue(x?.first),x?.firstAge)+
-   reading('最近实测下载速度',positive(measuredSpeed(x))?speedText(measuredSpeed(x)):x?downloadValue(x):'未测',x?.speedAge??bench?.lastAge)+
-   (bench?.failed||bench?.lowConfidence?reading('下载样本状态',bench.failed?'最近下载失败':'低置信度'):'')+
+   reading('到测速源的下载速度',positive(measuredSpeed(x))?speedText(measuredSpeed(x)):x?downloadValue(x):'未测',x?.speedAge??bench?.lastAge)+
+   (bench?.sampleSource?reading('本次测速源',bench.sampleSource)+reading('限流范围',!bench.exitChecked?'未触发出口查询':bench.exitKnown?'当前出口与测速源':'当前线路与测速源'):'')+
+   (bench?.trend?reading('同源趋势',bench.trend):'')+
+   (bench?.sampleNote?reading('复测与对照',bench.sampleNote):'')+
+   (bench?.failed||bench?.lowConfidence?reading('下载样本状态',bench.failed?(bench.sampleNote?.includes('限流')?'测速源限流，下载未确认':'本次未确认下载速度'):'仅供参考，不参与选线'):'')+
    (x?.downloadBytes?reading('首块响应',msValue(x.downloadFirst))+reading('已接收',Math.round(x.downloadBytes/1024)+' KiB')+
     reading('正文用时',Number.isFinite(x.bodyMs)?(x.bodyMs/1000).toFixed(2)+' s':'未测')+
     reading('最长读取间隔',Number.isFinite(x.gap)?x.gap+' ms':'未测'):'')
@@ -659,7 +769,7 @@ function benchmarkPanel(x){
  const queueControl=mode=>btn(mode+'测速',`startSpeedQueue('${mode}',[detailId])`,'outline',`id="benchmark-${mode}" aria-disabled="${busySpeed()||!!x.excluded}"`)
  return `<section class="node-benchmark" aria-labelledby="benchmark-title"><h3 id="benchmark-title">主动测速</h3>
    <dl id="benchmark-readings">${benchmarkReadings(x)}</dl>
-   <div class="benchmark-actions">${control('standard','快速测速')}${d.speed?queueControl('智能')+queueControl('深度'):''}${control('cancel',d.speed?.queue?.running?'取消队列':'取消测速')}</div>
+   <div class="benchmark-actions">${d.speed?speedModes.map(queueControl).join(''):control('standard','快速测速')}${control('cancel',d.speed?.queue?.running?'取消队列':'取消测速')}</div>
     <small id="benchmark-traffic">${benchmarkTraffic()}</small>
     <details><summary>单项测速</summary><div class="benchmark-actions">${control('tcp','测 TCP 入口')}${control('first','测完整首次响应')}${control('download','单测下载')}</div></details>
    <p id="benchmark-status" role="status">${benchmarkStatus(x)}</p>
@@ -667,7 +777,7 @@ function benchmarkPanel(x){
    <p id="benchmark-error" role="alert">${esc(x.speedError)}</p></section>`
 }
 function benchmarkTraffic(){
- return `快速仅测代理延迟。智能最多选 3 条健康线路，延迟测试全部成功后下载。深度逐条测延迟、首次响应和下载。单次或整队最多 ${d.speed?.budgetMiB??8} MiB 正文，协议开销另计。`
+ return `快速仅测延迟。智能按需复测下载。深度增加首次响应并尽量复测。基准固定使用 ${baselineSource()}，按深度流程测试。下载速度仅代表到该测速源的表现，目标网站请看站点检测。单次或整队最多 ${d.speed?.budgetMiB??8} MiB 正文，协议开销另计。`
 }
 function benchmarkProgress(x){
  if(!x||(!x.speedTest&&d.speed?.queue?.active!==x.id&&pendingBenchmark?.id!==x.id))return ''
@@ -678,9 +788,9 @@ function updateBenchmark(x){
  if(readings.innerHTML!==html)readings.innerHTML=html
  for(const mode of [...Object.keys(benchmarkModes),'cancel']){
   const button=$('benchmark-'+mode),disabled=String(!benchmarkAllowed(x,mode))
-  if(button.getAttribute('aria-disabled')!==disabled)button.setAttribute('aria-disabled',disabled)
+  if(button&&button.getAttribute('aria-disabled')!==disabled)button.setAttribute('aria-disabled',disabled)
  }
- for(const mode of ['智能','深度'])$('benchmark-'+mode)?.setAttribute('aria-disabled',String(busySpeed()||!x||!!x.excluded))
+ for(const mode of speedModes)$('benchmark-'+mode)?.setAttribute('aria-disabled',String(busySpeed()||!x||!!x.excluded))
  const progress=$('benchmark-progress'),htmlProgress=benchmarkProgress(x)
  if(progress.innerHTML!==htmlProgress)progress.innerHTML=htmlProgress
  const status=$('benchmark-status'),error=$('benchmark-error'),text=benchmarkStatus(x)
@@ -696,11 +806,23 @@ function runBenchmark(mode){
  if(activeDialog!=='nodeDetail'||!benchmarkAllowed(x,mode))return
  if(mode==='cancel'&&d.speed?.queue?.running)cancelSpeedQueue()
  else send('benchmark',{id:x.id,mode})
- pendingBenchmark={id:x.id,mode}
+ waitBenchmark51({id:x.id,mode})
  updateBenchmark(x)
 }
 function detailMetrics(x){
- return x?`<div class="node-facts"><div class="node-chips">${sourceChip(x.sourceIndex)} ${nodeTags(x)}</div>${quality(x)}</div>`:''
+ if(!x)return ''
+ const metric=(name,value)=>`<div><small>${name}</small><strong>${value}</strong></div>`
+ const ms=measuredMs(x)||x.ms, speed=measuredSpeed(x)
+ const samples=(detailSpeedHistory?.history??x.bench?.history??[]).filter(v=>positive(v.speed)).slice(-60).map(v=>v.speed)
+ const max=samples.length?Math.max(...samples):1
+ const points=samples.map((v,i)=>[i*320/Math.max(1,samples.length-1),73-v*68/max].join(',')).join(' ')
+ return `<div class="factsR">
+ ${metric('延迟',failedDelay(x)?'无响应':ms>0?ms+' ms':x.fail?'无响应':'未测')}
+ ${metric('下载速度',positive(speed)?speedText(speed):x.bench?.failed?'失败':esc(downloadValue(x)))}
+ ${metric('连接成功率',percentText(x.success))}${metric('抖动',Number.isFinite(x.jitter)?x.jitter+' ms':'—')}
+ ${metric('稳定性',strengthR(x))}${metric('出口地区',esc(x.region||'未知'))}</div>
+ <div class="between"><b>近期下载趋势</b><small>${samples.length} 个样本 · MB/s</small></div>
+ ${samples.length<2?'<p class="note">至少需要两次有效下载测速。</p>':`<svg class="trendR" viewBox="0 0 320 78" preserveAspectRatio="none" role="img" aria-label="近期下载趋势，最高 ${speedText(max)}"><defs><linearGradient id="trendFill" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".25"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><polygon points="0,78 ${points} 320,78" fill="url(#trendFill)"/><polyline points="${points}" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>`}`
 }
 function recommendation(x){
  if(!x||x.excluded)return '已排除或线路不可用。'
@@ -760,7 +882,7 @@ function dailyBenchHistory(history){
  const rows=[...days].sort(([a],[b])=>String(a).localeCompare(String(b))).slice(-30)
  if(!rows.length)return '<p class="note">暂无主动测速历史。</p>'
  const mean=values=>values.length?values.reduce((a,b)=>a+b,0)/values.length:null
- const metrics=[['ms','代理延迟',n=>Math.round(n*10)/10+' ms'],['speed','下载速度',speedText],['success','成功率',n=>Math.round(n*10)/10+'%']]
+ const metrics=[['ms','代理延迟',n=>Math.round(n*10)/10+' ms'],['speed','下载速度（各源日均）',speedText],['success','成功率',n=>Math.round(n*10)/10+'%']]
  const dates=rows.map(([day])=>Date.parse(day))
  const span=dates.at(-1)-dates[0]
  const chart=([key,label,format])=>{
@@ -780,6 +902,14 @@ function dailyBenchHistory(history){
 }
 function updateNodeDetail(){
  const x=node(detailId)
+ if(x&&$('detailNameR')){
+  $('detailNameR').textContent=shortName(x)
+  const edit=$('aliasEditR')
+  if(edit&&edit.dataset.waiting!==undefined&&edit.dataset.waiting===(x.alias||'')){
+   edit.hidden=true;delete edit.dataset.waiting
+   $('editAliasR')?.focus({preventScroll:true})
+  }
+ }
  for(const [id,html] of [['detail-metrics',detailMetrics(x)],['detail-health',backgroundHealth(x)],['detail-history',dailyBenchHistory(detailSpeedHistory?.history??x?.bench?.history)],['detail-recommendation',recommendation(x)]]){
    const current=$(id),next=document.createElement('div')
    next.id=id;next.innerHTML=html
@@ -790,36 +920,60 @@ function updateNodeDetail(){
   if(load)load.disabled=!!(d.dead||d.busy||speedHistoryRead||!x)
   updateBenchmark(x)
 }
+function editNodeRemark(id){
+ const x=node(id);if(!x)return
+ if(activeDialog!=='nodeDetail'||detailId!==id)details(id)
+ const edit=$('aliasEditR')
+ edit.hidden=false
+ delete edit.dataset.waiting
+ $('nodeRemark').value=x.alias||''
+ $('nodeRemark').select()
+ edit.scrollIntoView({block:'nearest'})
+}
+function saveNodeRemark(id,generation){
+ const x=node(id)
+ if(d.busy||generation!==d.generation||!x)return toast('线路正在更新，请重新打开详情','warning')
+ const remark=$('nodeRemark').value.trim()
+ if(remark.length>40||/[\x00-\x1f\x7f-\x9f]/.test(remark))return toast('备注最多 40 个字符，不能包含控制字符','warning')
+ if(remark===(x.alias||''))return $('aliasEditR').hidden=true
+ $('aliasEditR').dataset.waiting=remark
+ send('nodeRemark',{id,remark})
+}
 function details(id){
  const x=node(id);if(!x)return
  const active=id===d.active
   detailId=id
   detailSpeedHistory=null
-  panel(shortName(x),`<div id="detail-metrics">${detailMetrics(x)}</div>
-   <section class="speed-detail"><h3>后台健康</h3><div id="detail-health">${backgroundHealth(x)}</div></section>
+  panel("线路详情",`<div class="between detailTopR"><h2>${marker(x.region)} <span id="detailNameR">${esc(shortName(x))}</span></h2>${btn(x.favorite?'★':'☆',`hide();send('favorite',{id:'${id}'})`,'starR',`aria-label="${x.favorite?'取消收藏':'加入收藏'}"`)}</div>
+ <div class="row">${chipR(x)} <small>${esc(x.type)}</small> ${active?'<b class="onR">当前线路</b>':''}</div><div id="detail-metrics">${detailMetrics(x)}</div>
+ <div class="row shortcutsR">${['测延迟','测下载','深度测速'].map((label,i)=>btn(label,`planR([detailId],'${['快速','智能','深度'][i]}')`,'outline',busySpeed()||x.excluded||d.dead?'disabled':'')).join('')}</div>
+ <div class="routeNowR">${active?'这是当前主线路。':x.excluded?'该线路已排除。':btn('切换到此线路',`switch51('${id}')`,'solid',d.busy||busySpeed()?'disabled':'')+btn('主备设置',"document.getElementById('moreDetailR').open=true;document.getElementById('routeChoicesR').scrollIntoView()",'outline')}</div>
+ <div class="row">${btn('测速历史',"document.getElementById('moreDetailR').open=true;document.getElementById('detail-history').parentElement.scrollIntoView()",'link')}${btn('编辑备注',`editNodeRemark('${id}')`,'link','id="editAliasR"')}${btn('分享',`nodeRequest('nodeShare','${id}')`,'link')}</div>
+ <div id="aliasEditR" hidden><label for="nodeRemark">线路备注 · 原名 ${esc(x.name)}</label><input id="nodeRemark" maxlength="40" placeholder="留空恢复原名" oninput="delete $('aliasEditR').dataset.waiting" onkeydown="if(event.key==='Enter'&&!event.isComposing)$('aliasSaveR').click()"><div class="between"><small>仅本机显示，最多 40 个字符</small>${btn('取消',"$('aliasEditR').hidden=true;$('editAliasR').focus()",'link')}${btn('保存',`saveNodeRemark('${id}',${d.generation})`,'solid','id="aliasSaveR"')}</div></div>
+ <details id="moreDetailR"><summary>健康、测速明细与线路设置</summary><div class="node-chips">${sourceChip(x.sourceIndex)} ${nodeTags(x)}</div>${quality(x)}
+   <details class="speed-detail"><summary>后台健康</summary><div id="detail-health">${backgroundHealth(x)}</div></details>
    ${benchmarkPanel(x)}
    <section class="speed-detail"><h3>主动测速历史</h3><div id="detail-history">${dailyBenchHistory(x.bench?.history)}</div>
    ${d.speed?btn('读取完整历史','loadDetailSpeedHistory()','link',`id="detail-history-load" ${d.dead||d.busy||speedHistoryRead?'disabled':''}`):''}
    <small id="detail-history-status" role="status"></small></section>
-   <section class="speed-detail"><h3>推荐原因</h3><small>成功率 30 分 · 下载 25 分 · 延迟 20 分 · 抖动 15 分 · 历史 10 分。缺少样本不补分。</small><div id="detail-recommendation">${recommendation(x)}</div></section>
- ${localActions(x)}
- <div class="hint">${d.global?"<b>全局模式 · 已接管的公网流量跟随主线路</b>":`<b>跟随主线路</b><br>默认流量${d.settings.Google?'':'、Google / Gemini'}${d.settings.AI?'':'、ChatGPT / Claude'}${d.settings.Google||d.settings.AI?'<br><br><b>保持独立选路</b><br>'+[d.settings.Google?'Google / Gemini':'',d.settings.AI?'ChatGPT / Claude':''].filter(Boolean).join('、'):''}`}</div>
+   <details class="speed-detail"><summary>推荐原因</summary><small>成功率 30 分 · 下载 25 分 · 延迟 20 分 · 抖动 15 分 · 历史 10 分。缺少样本不补分。</small><div id="detail-recommendation">${recommendation(x)}</div></details>
+ <div id="routeChoicesR">${localActions(x)}</div>
+ <div class="hint">${d.direct?"<b>直连模式 · 分流暂停，流量直接访问</b>":d.global?"<b>全局模式 · 已接管的公网流量跟随主线路</b>":`<b>跟随主线路</b><br>默认流量${d.settings.Google?'':'、Google / Gemini'}${d.settings.AI?'':'、ChatGPT / Claude'}${d.settings.Google||d.settings.AI?'<br><br><b>保持独立选路</b><br>'+[d.settings.Google?'Google / Gemini':'',d.settings.AI?'ChatGPT / Claude':''].filter(Boolean).join('、'):''}`}</div>
  <p>${policyLabel()}</p>
  ${active&&d.pinned===id&&d.strategy?.Mode!=='manual'?btn('解除固定，恢复自动策略',"hide();send('auto')",'outline block'):''}
  ${btn('稳定评分与出口记录  '+ico('right',14),`showLineReport('${id}')`,'outline block')}
  ${!x.excluded&&!active?'<p>手动选择会固定主线，故障时不自动切换。更换可能中断连接并改变出口 IP。</p>':''}
  ${x.excluded||active?'':btn('验证并固定到此线路',`hide();send('manual',{id:'${id}'})`,'solid block')+(d.preferred===id?btn('清除第一备用',"hide();send('clearBackup')",'outline block'):d.secondary===id?btn('清除第二备用',"hide();send('clearSecond')",'outline block'):btn('设为第一备用',`hide();send('backup',{id:'${id}'})`,'outline block')+btn('设为第二备用',`hide();send('backup2',{id:'${id}'})`,'outline block'))}
- ${btn(x.favorite?'取消收藏':'加入收藏',`hide();send('favorite',{id:'${id}'})`,'outline block')}
-  ${btn('调整排除条件',`filters('${id}')`,'outline block')}<small>收藏仅用于快速查找。探测结果不代表特定服务已登录或可用。</small>`,'nodeDetail')
+  ${btn('调整排除条件',`filters('${id}')`,'outline block')}<small>收藏仅用于快速查找。探测结果不代表特定服务已登录或可用。</small></details>`,'nodeDetail')
 }
-function shortName(x){return x.name.replace(/[\u{1f1e6}-\u{1f1ff}]/gu,'').trim()||x.name}
+function shortName(x){return x.alias||x.name.replace(/[\u{1f1e6}-\u{1f1ff}]/gu,'').trim()||x.name}
 function logs(){panel('运行记录',`<p>本次启动的最近 160 条事件</p>${d.log.map(t=>`<div class="log">${esc(t)}</div>`).join('')||'暂无记录'}`,'logs')}
  function exitPanel(){confirmPanel('退出 HiProx','<p>退出会停止后台检测和内核，恢复此前由本程序接管的系统代理。关闭窗口可继续在托盘运行。</p>','退出并恢复代理',ok=>{if(ok)send('quit')})}
 function check(id,label,value){return `<label><input type="checkbox" id="${id}" ${value?'checked':''}>${esc(label)}</label>`}
 function routing(){
  let p=d.settings
  let sel=(key,label,v,first)=>`<label for="${key}">${label}</label><select id="${key}"><option value="">${first}</option>${options(d.areas,v)}</select>`
-  panel('服务分流',`<div class="hint"><b>${d.global?'全局模式 · 服务分流已暂停':'规则模式 · 按顺序匹配'}</b><p>${d.global?'主线路地区仍然有效。自定义规则和服务分流将在切回规则模式后恢复。':'局域网直连 → 自定义规则 → .cn 直连 → 服务分流 → 国内 IP 直连 → 主线路。命中即停止。'}</p></div>${sel('region','默认线路',p.Region,'自动选择')}${sel('google','Google / Gemini',p.Google,'跟随主线路')}${sel('ai','ChatGPT / Codex / Claude',p.AI,'跟随主线路')}${check('strict','严格锁定指定地区',p.Strict)}<div class="hint">地区按节点名识别。未严格锁定时，指定地区不可用可跨区。</div>`,'routing',
+  panel('服务分流',`<div class="hint"><b>${d.direct?'直连模式 · 服务分流已暂停':d.global?'全局模式 · 服务分流已暂停':'规则模式 · 按顺序匹配'}</b><p>${d.global?'主线路地区仍然有效。自定义规则和服务分流将在切回规则模式后恢复。':'局域网直连 → 自定义规则 → .cn 直连 → 服务分流 → 国内 IP 直连 → 主线路。命中即停止。'}</p></div>${sel('region','默认线路',p.Region,'自动选择')}${sel('google','Google / Gemini',p.Google,'跟随主线路')}${sel('ai','ChatGPT / Codex / Claude',p.AI,'跟随主线路')}${check('strict','严格锁定指定地区',p.Strict)}<div class="hint">地区按节点名识别。未严格锁定时，指定地区不可用可跨区。</div>`,'routing',
    '<small>修改分流会重新验证线路，已有连接可能需要重连。</small>'+btn('取消','hide()')+btn('保存并验证','setRouting()','solid'))
 }
 function setRouting(){
@@ -925,7 +1079,7 @@ function refreshFoot(){
 }
 function render(){
  const focused=document.activeElement
- if(document.body.dataset)document.body.dataset.page=page;appearance();header();$('app').innerHTML=({connections:monitorPage,stats:statsPage,vault:vaultPage,events:eventsPage,tools:toolsPage,home,rules:rulesView,lines:linesView,settings,subs,diagnostics:()=>extraTabs()+diagnostics()})[page]();list()
+ if(document.body.dataset)document.body.dataset.page=page;appearance();header();$('app').innerHTML=({connections:monitorPage,stats:statsPage,vault:vaultPage,events:eventsPage,tools:toolsPage,home,rules:rulesView,lines:linesView,settings,subs,diagnostics:()=>diagnostics()+extraTabs()})[page]();list()
  if(page==='stats')monitorRefresh()
  if(page==='vault')vaultRefresh()
  appUpdateFocus(focused)?.focus()
@@ -938,6 +1092,7 @@ function sync(el,src){
  if(el.nodeType===3){if(el.data!==src.data)el.data=src.data;return}
  if(el.nodeType!==1)return
  if(el.isEqualNode?.(src))return
+ if(el.id==='pickCount51')el.max=src.max
  if(el.tagName==='INPUT'||el.tagName==='SELECT')return
  if(el.classList?.contains('marks')&&src.classList.contains('marks'))return
  if(el.tagName==='svg'&&el.classList.contains('scene')&&el.dataset.area===src.dataset.area)return
@@ -1039,8 +1194,11 @@ function receive(next){
  if(next.kind==='share'){shareReply(next);return}
  if(waitingUdp&&!next.busy&&d?.busy)waitingUdp=false
  let first=prevGen!==next.generation,was=d
-   d=next;pendingBenchmark=undefined;if(first){
-    rates=[];speedSelection.clear();speedPicking=false
+   if(next.releaseNotes==null&&was?.updateVersion===next.updateVersion)next.releaseNotes=was?.releaseNotes
+   d=next;pendingBenchmark=undefined;
+   if(!first&&was?.speed?.queue?.running&&d.speed?.queue&&!d.speed.queue.running)toast(d.speed.queue.cancelled?'测速已取消':'测速结束，在线路页查看上次结果')
+   if(first){
+    rates=[];speedSelection.clear();speedPicking=false;onlySelected51=false
     clearTimeout(speedHistoryRead?.timer);speedHistoryRead=null
    }
  const updateWasPending=appUpdatePending
@@ -1050,16 +1208,37 @@ function receive(next){
   }
   if(!d.on||d.dead)rates=[]
  if(JSON.stringify(was?.ui)!==JSON.stringify(d.ui))appearance()
+  if(first||!(d.speedBusy||d.speed?.queue?.running||d.scanning))frozenList=null
   lines=d.lines||[];index=Object.fromEntries(lines.map(x=>[x.id,x]))
   for(const id of speedSelection)if(!node(id)||node(id).excluded)speedSelection.delete(id)
-   if(first){prevGen=d.generation;resetStatsRead();leaveVault();exitLookup=null;if(sourcePick>=0&&(!d.sources[sourcePick]||d.sources[sourcePick].name!==was?.sources[sourcePick]?.name))sourcePick=-1;if(area>=0&&!lines.some(x=>inSource(x)&&!x.excluded&&x.region===d.areas[area]))area=-3;if(activeDialog&&!['appUpdate','runtime'].includes(activeDialog))hide()}
+   if(sourcePick>=0&&was?.sources&&was.sources[sourcePick]?.name!==d.sources[sourcePick]?.name){
+    const oldName=was.sources[sourcePick]?.name
+    const matches=d.sources.map((s,i)=>s.name===oldName?i:-1).filter(i=>i>=0)
+    sourcePick=matches.length===1?matches[0]:-1
+   }
+   if(first){prevGen=d.generation;resetStatsRead();leaveVault();exitLookup=null;if(area>=0&&!lines.some(x=>inSource(x)&&!x.excluded&&x.region===d.areas[area]))area=-3;if(activeDialog&&!['appUpdate','runtime'].includes(activeDialog))hide()}
   if(activeDialog==='lineReport'){
    if(!node(lineReport.id))hide()
    else refreshLineReportRetry()
   }
   if(exitLookup&&was?.busy&&!d.busy)finishExitLookup()
   if(vaultPending||vaultRead||(!first&&page==='vault'))vaultRefresh()
- if(was&&(updateWasPending!==appUpdatePending||was.downloading!==d.downloading||was.updateStatus!==d.updateStatus||
+ if(was&&page!=='lines'&&was.updateVersion===d.updateVersion){
+  const q=d.speed?.queue
+  if(!!was.speed?.queue?.running!==!!q?.running)header()
+  else if(q?.running&&$('queue51'))$('queue51').textContent='测速 '+q.done+'/'+q.total
+ }
+ if(was&&was.updateVersion!==d.updateVersion){
+  header()
+  if(activeDialog==='releaseNotes')hide()
+ }
+ if(activeDialog==='releaseNotes'&&was){
+  if(was.updateStatus!==d.updateStatus)$('releaseStatus').textContent=d.updateStatus||''
+  if(was.releaseNotes!==d.releaseNotes)$('releaseNotes').textContent=releaseText(d.releaseNotes)
+  const action=$('releaseAction')
+  if(action)action.disabled=!!d.downloading
+ }
+ if(was&&(was.updateVersion!==d.updateVersion||updateWasPending!==appUpdatePending||was.downloading!==d.downloading||was.updateStatus!==d.updateStatus||
   was.autoUpdates!==d.autoUpdates||was.updateReady!==d.updateReady||was.updateFailed!==d.updateFailed||was.legacyBuild!==d.legacyBuild))refreshAppUpdateEntry()
  if(page==='settings'&&was&&was.supportUrl!==d.supportUrl){
   const before=supportUrl(was),after=supportUrl(d)
@@ -1089,7 +1268,7 @@ function receive(next){
  }
  if(!first&&was&&JSON.stringify(was.ui)!==JSON.stringify(d.ui)&&!dirty&&!activeDialog&&page!=='rules'){render();return}
  if(page==='settings'&&dirty){
-  if(was?.system!==d.system||was?.tun!==d.tun||was?.global!==d.global||first){
+  if(was?.ui?.Theme!==d.ui?.Theme||was?.settings?.LineView!==d.settings.LineView||was?.system!==d.system||was?.tun!==d.tun||was?.direct!==d.direct||was?.global!==d.global||first){
    const keep=['boot','connect','auto','interval','notify','warn','parallel','timeout'].map(id=>[$(id).type==='checkbox'?'checked':'value',id])
    const values=keep.map(([prop,id])=>$(id)[prop])
    render();keep.forEach(([prop,id],i)=>$(id)[prop]=values[i]);$('savePrefs').disabled=false;$('prefNote').textContent='有未保存的更改'
@@ -1103,15 +1282,25 @@ function receive(next){
  if(first||!was||!d.busy&&page==='subs'&&(was.busy!==d.busy||JSON.stringify(was.sources)!==JSON.stringify(d.sources))){render();return}
  if(activeDialog==='site'){updateSiteDetail();return}
  if(activeDialog)return
- if(page==='settings'){if(was?.busy&&!d.busy&&!dirty||was?.system!==d.system||was?.tun!==d.tun)render();return}
- if(page==='subs'){if(subKey(was)!==subKey(d))render();return}
- if(page==='lines'){
-  list(true)
-  let tmp=document.createElement('div');tmp.innerHTML=linesView()
-   for(let cl of ['.linehead','.lockline','.regions','.viewstrip','.quick-filters','#speedQueueBar'])sync(document.querySelector(cl),tmp.querySelector(cl))
+ if(page==='settings'){if(was?.ui?.Theme!==d.ui?.Theme||was?.settings?.LineView!==d.settings.LineView||was?.busy&&!d.busy&&!dirty||was?.system!==d.system||was?.tun!==d.tun)render();return}
+ if(page==='subs'){
+  if(subKey(was)!==subKey(d)){
+   const expanded=[...document.querySelectorAll('.feedsR details')].map(el=>el.open)
+   render()
+   document.querySelectorAll('.feedsR details').forEach((el,i)=>el.open=!!expanded[i])
+  }
   return
  }
- let tmp=document.createElement('main');tmp.id='app';tmp.innerHTML=page==='home'?home():page==='diagnostics'?extraTabs()+diagnostics():linesView();sync($('app'),tmp)
+ if(page==='lines'){
+  if(was?.settings?.LineView!==d.settings.LineView||was?.settings?.Compact!==d.settings.Compact){render();return}
+  list(true)
+  let tmp=document.createElement('div');tmp.innerHTML=linesView()
+   const region=document.querySelector('.area51'),source=tmp.querySelector('.area51')
+   if(region&&source&&region!==document.activeElement&&!region.isEqualNode(source))region.replaceWith(source)
+   for(let cl of ['.linehead','#speedQueueBar'])sync(document.querySelector(cl),tmp.querySelector(cl))
+  return
+ }
+ let tmp=document.createElement('main');tmp.id='app';tmp.innerHTML=page==='home'?home():page==='diagnostics'?diagnostics()+extraTabs():linesView();sync($('app'),tmp)
 }
 window.chrome.webview.addEventListener('message',e=>receive(e.data))
 window.chrome.webview.postMessage({op:'ready'})

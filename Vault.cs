@@ -242,6 +242,7 @@ partial class Shell {
      values.All(x=>Text(x.Key)&&x.Value!=null&&x.Value.Length<=max&&x.Value.All(sig=>Text(sig,256)));
    bool RegionOk(string region)=>region!=null&&(region==""||region=="其他"||Line.Areas.ContainsKey(region));
    if(!Text(p.Keywords)||!Text(p.ManualPrimary)||!Text(p.Last)||!Text(p.Backup)||!Text(p.Backup2)||!RegionOk(p.Region)||!RegionOk(p.Google)||!RegionOk(p.AI)||
+      p.NodeRemarks==null||p.NodeRemarks.Count>12000||p.NodeRemarks.Any(pair=>!Text(pair.Key)||!Text(pair.Value,40)||pair.Value.Any(char.IsControl))||
       !ListOk(p.Exclude)||!ListOk(p.Favorites)||!ListOk(p.SiteHosts)||p.SiteHosts.Count>32||
        p.Selections==null||p.Selections.Count>32||p.Selections.Any(x=>!Text(x.Key)||!Text(x.Value))||
        !RouteListsOk(p.StandbySelections,2)||!RouteListsOk(p.FailedPrimaries,3000)||
@@ -262,6 +263,7 @@ partial class Shell {
      p.SmartDns.Validate();RemoteRules.Validate(p.RemoteRuleSets);
      p.Ui.Validate();p.Strategy=(p.Strategy??new()).Validate();
      p.SiteHosts=p.SiteHosts.Select(SiteProbe.Validate).Distinct(StringComparer.Ordinal).ToList();
+     p.ValidateDownloadSource();
      p.SpeedBudgetMiB=SpeedBudget.Normalize(p.SpeedBudgetMiB);
      if(legacy&&p.Ui is {Fast:300,Good:900,Slow:1800}){p.Ui.Fast=150;p.Ui.Good=250;p.Ui.Slow=400;}
     }catch(InvalidDataException){throw new VaultProblem("备份中的网站检测或线路策略设置无效");}
@@ -314,8 +316,9 @@ partial class Shell {
   Add(JsonSerializer.Serialize(current.SmartDns)!=JsonSerializer.Serialize(next.SmartDns),"智能 DNS",current.SmartDns.Enabled?"开启":"关闭",next.SmartDns.Enabled?"开启（含候选配置）":"关闭");
   Add(!current.Rules.SequenceEqual(next.Rules),"自定义规则",Count(current.Rules.Count),Count(next.Rules.Count)+"（内容或顺序变化）");
   Add(!current.Exclude.SequenceEqual(next.Exclude)||current.Keywords!=next.Keywords,"节点筛选");
+  Add(!current.NodeRemarks.OrderBy(x=>x.Key).SequenceEqual(next.NodeRemarks.OrderBy(x=>x.Key)),"线路备注",Count(current.NodeRemarks.Count),Count(next.NodeRemarks.Count)+"（内容变化）");
   Add(!current.Favorites.SequenceEqual(next.Favorites),"收藏",Count(current.Favorites.Count),Count(next.Favorites.Count)+"（内容变化）");
-  Add(current.Global!=next.Global,"代理模式",current.Global?"全局":"规则",next.Global?"全局":"规则");
+  Add(current.Global!=next.Global||current.DirectMode!=next.DirectMode,"代理模式",current.DirectMode?"直连":current.Global?"全局":"规则",next.DirectMode?"直连":next.Global?"全局":"规则");
   Add(current.Strict!=next.Strict,"严格地区匹配",Toggle(current.Strict),Toggle(next.Strict));
   Add(current.Region!=next.Region,"主线路地区",Region(current.Region),Region(next.Region));
   Add(current.Google!=next.Google,"Google 地区",Region(current.Google),Region(next.Google));
@@ -325,7 +328,7 @@ partial class Shell {
     !SameRouteLists(current.StandbySelections,next.StandbySelections),"已记忆线路 / 首选备用");
    Add(!SameRouteLists(current.FailedPrimaries,next.FailedPrimaries),"故障转移记录");
    Add(current.Auto!=next.Auto,"自动更新订阅",Toggle(current.Auto),Toggle(next.Auto));
-   Add(current.CheckUpdates!=next.CheckUpdates,"启动时检查应用更新",Toggle(current.CheckUpdates),Toggle(next.CheckUpdates));
+   Add(current.CheckUpdates!=next.CheckUpdates,"启动时和每小时检查应用更新",Toggle(current.CheckUpdates),Toggle(next.CheckUpdates));
   Add(current.Connect!=next.Connect,"启动时连接",Toggle(current.Connect),Toggle(next.Connect));
   Add(current.Interval!=next.Interval,"线路检测间隔",current.Interval+" 秒",next.Interval+" 秒");
   Add(current.Parallel!=next.Parallel,"检测并发",Count(current.Parallel),Count(next.Parallel));
@@ -338,6 +341,7 @@ partial class Shell {
   Add(current.NotifyExit!=next.NotifyExit,"出口通知",Toggle(current.NotifyExit),Toggle(next.NotifyExit));
   Add(current.WarnUsage!=next.WarnUsage,"流量提醒",Toggle(current.WarnUsage),Toggle(next.WarnUsage));
    Add(current.Compact!=next.Compact,"紧凑布局",Toggle(current.Compact),Toggle(next.Compact));
+   Add(current.DownloadSource!=next.DownloadSource||current.DownloadUrl!=next.DownloadUrl,"下载测速源");
    Add(current.SpeedBudgetMiB!=next.SpeedBudgetMiB,"测速流量预算",$"{current.SpeedBudgetMiB} MiB",$"{next.SpeedBudgetMiB} MiB");
   Add(JsonSerializer.Serialize(current.Ui,vaultJson)!=JsonSerializer.Serialize(next.Ui,vaultJson),"界面与桌面偏好");
   var oldStrategy=current.Strategy??new StrategySettings();

@@ -124,7 +124,7 @@ record UserRule(string Type,string Value,string Action,bool Enabled=true){
   var matches=Engine.OrderedRules(pref).Where(x=>x.Rule.Includes(target.Host,target.Ip,target.Process));
   using var entries=matches.GetEnumerator();
   if(!entries.MoveNext()){
-   string fallback=pref.Global?"全局模式 · 主线路":target.Ip==null&&target.Host==null?
+   string fallback=pref.DirectMode?"直连模式 · 直连":pref.Global?"全局模式 · 主线路":target.Ip==null&&target.Host==null?
     "还需目的地址才能检查内置分流":"未命中可离线判断的规则 · 由内核继续检查 GEOIP 和兜底规则";
    return (fallback,"");
   }

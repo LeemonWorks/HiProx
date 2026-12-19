@@ -31,12 +31,14 @@ partial class Pref { public bool CheckUpdates {get;set;}
   public StrategySettings Strategy {get;set;}=new();
  public List<Source> Sources {get;set;}=new();
   public List<string> Exclude {get;set;}=new();
+ public Dictionary<string,string> NodeRemarks {get;set;}=new();
  public List<string> Favorites {get;set;}=new();
  public string Keywords {get;set;}="";
  public string Region {get;set;}="";
  public string Google {get;set;}="";
  public string AI {get;set;}="";
  public List<UserRule> Rules {get;set;}=new();
+ public bool DirectMode {get;set;}
  public bool Global {get;set;}
  public bool Strict {get;set;}
  public bool Auto {get;set;}=true;
@@ -56,6 +58,7 @@ partial class Pref { public bool CheckUpdates {get;set;}
  public int TimeoutSeconds {get;set;}=3;
  public bool NotifyExit {get;set;}=true;
  public bool WarnUsage {get;set;}=true;
+ public string LineView {get;set;}="";
  public bool Compact {get;set;}
  public int Interval {get;set;}=15;
   public Pref Copy()=>JsonSerializer.Deserialize<Pref>(JsonSerializer.Serialize(this));

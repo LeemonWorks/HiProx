@@ -233,6 +233,9 @@
 
     // Software update entry and confirmation.
     ['软件更新', ['Software update', '軟體更新']],
+    ['更新说明', ['Release notes', '更新說明']],
+    ['下载更新', ['Download update', '下載更新']],
+    ['启动及每小时检查 ✓', ['At startup and hourly ✓', '啟動及每小時檢查 ✓']],
     ['启动时自动检查 ✓', ['Check at startup ✓', '啟動時自動檢查 ✓']],
     ['开启自动检查', ['Enable automatic checks', '開啟自動檢查']],
     ['手动下载', ['Download manually', '手動下載']],
@@ -512,7 +515,7 @@
       '#modal aside:is([data-dialog=filters],[data-dialog=routing],[data-dialog=siteSettings],[data-dialog=strategy],[data-dialog=confirmRules],[data-dialog=monitorClose],[data-dialog=monitorRule]) .dialog-heading h2',
       '#modal aside:is([data-dialog=filters],[data-dialog=routing],[data-dialog=siteSettings]) .dialog-body > :is(h3,label), #modal [data-dialog=siteSettings] .dialog-body > .between :is(h3,button)',
       '#modal aside[data-dialog="runtime"] :is(h2,dt,.runtime-copy,.dialog-actions > button)',
-      '#modal aside[data-dialog="appUpdate"] :is(h2,p,summary,.dialog-actions > button)',
+      '#modal aside:is([data-dialog="appUpdate"],[data-dialog="releaseNotes"]) :is(h2,h3,p,summary,.dialog-actions > button)',
     `${staticDialogs} > label:has(> :is(#strict,#reference,#ruleEnabled,#newSites,#webTime))`,
     `${staticDialogs} > .between > :is(label,h3)`, `${staticDialogs} > .between > .row > button`,
     '#modal :is(.warnshare,.shareactions > button,#maskAction,.asideFooter > button,#names > p,[data-monitor="confirm"],#strategy-refresh,#strategy-save,[for="strategy-Mode"],[for="strategy-TestUrl"],[for="strategy-Dns"])',

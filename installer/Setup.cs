@@ -153,7 +153,7 @@ static partial class Setup {
    registration.SetValue(location==Environment.SpecialFolder.DesktopDirectory?"DesktopLink":"MenuLink",Path.GetFileName(path));
   }
  }
- static async Task Install(string path,string existing,bool desktop,bool menu,bool auto,bool launch,IProgress<string> progress,CancellationToken token){
+ static async Task Install(string path,string existing,bool desktop,bool menu,bool auto,bool launch,IProgress<string> progress,CancellationToken token,bool silent=false){
   var error=Validate(path,existing);if(error!="")throw new IOException(error);
   path=NormalizeDirectory(path);
   var exe=AppFile(path);
@@ -171,10 +171,11 @@ static partial class Setup {
     token.ThrowIfCancellationRequested();
     if(Validate(path,existing)!="")throw new IOException("安装目录已变化，请重新选择。");
     if(upgrade){
-     await Upgrade(path,payload,progress,token);
+     await Upgrade(path,payload,progress,token,silent);
      return;
     }
-     using var guard=new Mutex(false,AppMutex,out bool available);
+     bool available=true;
+     using var guard=silent?null:new Mutex(false,AppMutex,out available);
      if(!available)throw new IOException("HiProx 正在运行。请先从托盘退出，再点击重试。");
      token.ThrowIfCancellationRequested();
     if(Legacy){
@@ -201,18 +202,46 @@ static partial class Setup {
      using var run=Registry.CurrentUser.CreateSubKey(RunKey);
      run.SetValue("HiProx","\""+exe+"\" --tray");
     }
-    guard.Dispose();
+    guard?.Dispose();
     if(!token.IsCancellationRequested&&launch){using var started=StartClient(exe,0);}
    }finally{DeleteWork(tmp);}
   }
+ const string SetupMutex="HiProx.Setup.LeemonWorks";
+ sealed class SilentProgress:IProgress<string>{
+  public void Report(string message){
+   try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"HiProxSetup.log"),$"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}{Environment.NewLine}");}
+   catch(Exception e)when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException){Debug.WriteLine(e);}
+  }
+ }
+ static int SilentInstall(string[] args){
+  var log=new SilentProgress();
+  try{
+   if(args[0]!="--silent"||args.Length!=1&&(args.Length!=3||args[1]!="--installto"||string.IsNullOrWhiteSpace(args[2])))
+    throw new ArgumentException("参数格式为 --silent [--installto <安装目录>]");
+   using var setup=new Mutex(false,SetupMutex,out bool first);
+   if(!first)throw new IOException("已有 HiProx 安装向导正在运行。");
+   // Reserve the client name before any work, including component setup and repair.
+   using var guard=new Mutex(false,AppMutex,out bool available);
+   if(!available)throw new IOException("HiProx 正在运行，静默安装已停止。");
+   var old=Registered();
+   string path=args.Length==3?args[2]:old??DefaultPath;
+   Install(path,old,false,true,false,false,log,CancellationToken.None,silent:true).GetAwaiter().GetResult();
+   log.Report("静默安装完成。");
+   return 0;
+  }catch(Exception error){
+   log.Report("静默安装失败 · "+error.Message);
+   return 1;
+  }
+ }
  [STAThread] static int Main(string[] args){
+  if(args.Contains("--silent"))return SilentInstall(args);
   var app=new Application();
 #if SETUP_CHECKS
    if(args.Contains("--verify")){app.ShutdownMode=ShutdownMode.OnExplicitShutdown;return Verify();}
    if(args.Contains("--verify-upgrade"))return VerifyUpgrade();
 #endif
    using var activate=new EventWaitHandle(false,EventResetMode.AutoReset,"HiProx.Setup.Activate.LeemonWorks");
-   using var mutex=new Mutex(true,"HiProx.Setup.LeemonWorks",out bool first);
+   using var mutex=new Mutex(true,SetupMutex,out bool first);
    if(!first){
 #if SETUP_CHECKS
     if(args.Contains("--verify-upgrade-installed"))return 3;

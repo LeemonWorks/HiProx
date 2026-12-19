@@ -31,17 +31,36 @@ ShowInstDetails nevershow
 
 ; The WPF wizard is not available during bootstrap failures.
 !macro SetupNotice title body icon
- StrCpy $8 -1
- System::Call 'comctl32::TaskDialog(p 0,p 0,w "HiProx 安装向导",w "${title}",w "${body}",i 1,p ${icon},p 0)i.r8'
- ${If} $8 != 0
-  MessageBox MB_OK "${title}$\r$\n${body}"
+ ${IfNot} ${Silent}
+  StrCpy $8 -1
+  System::Call 'comctl32::TaskDialog(p 0,p 0,w "HiProx 安装向导",w "${title}",w "${body}",i 1,p ${icon},p 0)i.r8'
+  ${If} $8 != 0
+   MessageBox MB_OK "${title}$\r$\n${body}"
+  ${EndIf}
+ ${Else}
+  SetErrorLevel 1
  ${EndIf}
 !macroend
 
 Function .onInit
+ ${If} ${Silent}
+ ${AndIf} $INSTDIR == ""
+  ; NSIS clears invalid /D paths before .onInit. Do not repair another location instead.
+  System::Call 'kernel32::GetCommandLineW() p.r2'
+  System::Call 'shlwapi::StrStrIW(p r2, w " /D=") p.r3'
+  ${If} $3 != 0
+   SetSilent silent
+   SetErrorLevel 1
+   Quit
+  ${EndIf}
+ ${EndIf}
  System::Call 'kernel32::CreateMutexW(p 0,i 0,w "HiProx.Bootstrap.LeemonWorks") p.r0 ?e'
  Pop $1
  ${If} $1 == 183
+  ${If} ${Silent}
+   SetErrorLevel 2
+   Abort
+  ${EndIf}
   StrCpy $2 0
   ${Do}
    Call ActivateWizard
@@ -55,10 +74,12 @@ Function .onInit
   !insertmacro SetupNotice "安装向导正在准备" "请返回已打开的 HiProx 安装窗口，无需重复启动。" 65533
   Abort
  ${EndIf}
- Call ActivateWizard
- ${If} $0 != 0
-  SetErrorLevel 0
-  Abort
+ ${IfNot} ${Silent}
+  Call ActivateWizard
+  ${If} $0 != 0
+   SetErrorLevel 0
+   Abort
+  ${EndIf}
  ${EndIf}
  ${IfNot} ${RunningX64}
  ${OrIfNot} ${AtLeastWin7}
@@ -88,16 +109,29 @@ Section
  File /r /x *.xml /x *.pdb "${APP}\*.*"
  SetOutPath "$PLUGINSDIR\setup"
  WriteUninstaller "$OUTDIR\Uninstall.exe"
- IfErrors failed
+ IfErrors wizard_failed
  HideWindow
  ClearErrors
- ExecWait '"$OUTDIR\HiProxWizard.exe"' $0
- IfErrors failed
- StrCmp $0 0 complete
- failed:
+ ${IfNot} ${Silent}
+  ExecWait '"$OUTDIR\HiProxWizard.exe"' $0
+ ${ElseIf} $INSTDIR == ""
+  ExecWait '"$OUTDIR\HiProxWizard.exe" --silent' $0
+ ${Else}
+  ; NSIS parses the final /D= argument. Keep trailing slashes away from the closing quote.
+  StrCpy $1 "$INSTDIR" 1 -1
+  ${If} $1 == "\"
+   StrCpy $INSTDIR "$INSTDIR."
+  ${EndIf}
+  ExecWait '"$OUTDIR\HiProxWizard.exe" --silent --installto "$INSTDIR"' $0
+ ${EndIf}
+ IfErrors wizard_failed
+ SetErrorLevel $0
+ StrCmp $0 0 install_done
+ IfSilent install_done
+ wizard_failed:
  !insertmacro SetupNotice "无法启动安装向导" "请检查磁盘空间和 Windows 更新，然后重新运行安装包。" 65534
  SetErrorLevel 1
- complete:
+ install_done:
  SetOutPath "$TEMP"
 SectionEnd
 

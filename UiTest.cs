@@ -65,12 +65,12 @@ partial class Shell {
     Width=1140;Height=840;
     foreach(var pg in new[]{"home","subs","rules","connections","diagnostics","stats","settings","vault","events","tools"}){
      await Script("go('"+pg+"')");
-     if(pg=="settings")await Script("searchPrefs('并发');if(prefTab!==2)throw Error('settings filter');searchPrefs('zzzz');if(prefEmpty.hidden)throw Error('settings empty');searchPrefs('');setPrefTab(0)");
+     if(pg=="settings")await Script("searchPrefs('并发');if(prefTab!==3)throw Error('settings filter');searchPrefs('zzzz');if(prefEmpty.hidden)throw Error('settings empty');searchPrefs('');setPrefTab(0)");
      await Screen("z"+pg.Substring(0,Math.Min(pg.Length,7)));
-     await Script("if(document.body.scrollWidth>innerWidth+1||document.body.getBoundingClientRect().bottom>document.querySelector('.dock').getBoundingClientRect().top+1)throw Error('dock or horizontal overflow')");
+     await Script("if(document.body.scrollWidth>innerWidth+1||document.querySelector('#app').getBoundingClientRect().left<document.querySelector('.dock').getBoundingClientRect().right-1)throw Error('dock or horizontal overflow')");
     }
     await Script("""
-    d.dead=false;d.settings.Compact=false;d.ui.Theme='light'
+    d.dead=false;d.settings.Compact=false;d.settings.LineView='cards';d.ui.Theme='light'
     d.sources=[{name:'示例订阅'},{name:'备用网络 · 长名称测试订阅'},{name:'工作网络'}]
     d.areas=['新加坡','日本','美国']
     lines=d.lines=[210,42,108,0,340,116,64,90,0].map((ms,i)=>({
@@ -84,7 +84,60 @@ partial class Shell {
     go('home')
     """);
     await Screen("active");
-    await Script("if(!document.querySelector('.rateTrend')||!document.body.innerText.includes(appVersion))throw Error('home metrics');if(document.querySelector('.route .node-readings').getBoundingClientRect().bottom>document.querySelector('.mainActions').getBoundingClientRect().top)throw Error('metrics overlap')");
+    if(Environment.GetCommandLineArgs().Contains("--compare")){
+     using var form=new System.Windows.Forms.Form();
+     form.ClientSize=new System.Drawing.Size(1140,840);form.Show();
+     result.WriteLine("prototype environment");
+     var env=await CoreWebView2Environment.CreateAsync(null,Store.FileOf("comparison-profile")).WaitAsync(TimeSpan.FromSeconds(15));
+     var ctl=await env.CreateCoreWebView2ControllerAsync(form.Handle).WaitAsync(TimeSpan.FromSeconds(15));
+     ctl.Bounds=new System.Drawing.Rectangle(0,0,1140,840);
+     result.WriteLine("prototype navigation");
+     var proto=ctl.CoreWebView2;
+     var done=new TaskCompletionSource<bool>();
+     proto.NavigationCompleted+=(s,e)=>done.TrySetResult(e.IsSuccess);
+     proto.Navigate(new Uri(Path.GetFullPath("prototype.html")).AbsoluteUri);
+     if(!await done.Task.WaitAsync(TimeSpan.FromSeconds(12)))throw new Exception("prototype");
+     var fixture=await proto.ExecuteScriptAsync("({nodes:L,sources,regions,feeds,webs,traffic,rules})").WaitAsync(TimeSpan.FromSeconds(5));
+     result.WriteLine("fixture "+fixture.Length);
+     await Script("const f="+fixture+";"+File.ReadAllText("fixture.js"));
+     var wh=await web.ExecuteScriptAsync("[innerWidth,innerHeight]");
+     var dim=System.Text.Json.JsonSerializer.Deserialize<int[]>(wh);
+     ctl.Bounds=new System.Drawing.Rectangle(0,0,dim[0],dim[1]);
+     result.WriteLine(wh+" vs "+await proto.ExecuteScriptAsync("[innerWidth,innerHeight]"));
+     int pair=0;
+     async Task Pair(string a,string b){
+      pair++;result.WriteLine("starting "+pair);
+      foreach(var (target,action,prefix) in new[]{(proto,a,"P"),(web,b,"R")}){
+       var state=await target.ExecuteScriptAsync("(()=>{try{"+action+";return true}catch(e){return e.message}})()").WaitAsync(TimeSpan.FromSeconds(5));
+       if(state!="true"){result.WriteLine(prefix+pair+" ERROR "+state);continue;}
+       await Task.Delay(230);
+       using var png=File.Create(Store.FileOf(prefix+pair.ToString("00")+".png"));
+       await target.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,png).WaitAsync(TimeSpan.FromSeconds(5));
+      }
+      result.WriteLine(pair+" "+a);
+     }
+     foreach(var theme in new[]{"light","dark"}){
+      await Pair("pick=false;sel.clear();chooseTheme("+(theme=="light"?0:1)+");go('home')","hide();speedPicking=false;speedSelection.clear();d.ui.Theme='"+theme+"';appearance();go('home')");
+      foreach(var (k,v) in new[]{("subs","subs"),("rules","rules"),("con","connections"),("stats","stats"),("diag","diagnostics"),("settings","settings")})await Pair("go('"+k+"')","go('"+v+"')");
+      foreach(var v in new[]{"list","dense","cards"})await Pair("go('lines');setView("+Array.IndexOf(new[]{"list","dense","cards"},v)+")","d.settings.LineView='"+v+"';go('lines');render()");
+      await Pair("setView(0);pick=true;paint();multi('all')","d.settings.LineView='list';render();toggleSpeedPicking();selectVisible(false,99)");
+      await Pair("setup([...sel],1)","planR([...speedSelection],'智能')");
+      await Pair("closeBox();pick=false;paint();detail(0)","hide();toggleSpeedPicking();details('R0')");
+      await Pair("closeBox();strategy()","hide();strategyDialog()");
+     }
+     foreach(var theme in new[]{"light","dark"}){
+      await Pair("chooseTheme("+(theme=="light"?0:1)+");go('home');palette()","hide();d.ui.Theme='"+theme+"';appearance();go('home');palette()");
+      await Pair("go('subs');editFeed(-1)","hide();go('subs');addSource()");
+      await Pair("go('subs');editFeed(0)","hide();go('subs');editRemark(0)");
+      await Pair("go('rules');editRule(-1)","hide();go('rules');editRule(-1)");
+      await Pair("go('rules');matchBox()","hide();go('rules');matchBoxR()");
+      await Pair("go('diag');logs()","hide();go('diagnostics');logs()");
+      await Pair("go('settings');dnsTest()","hide();go('settings');resolverPanel()");
+      await Pair("go('lines');help()","hide();go('lines');pageHelp51()");
+     }
+     ctl.Close();result.WriteLine("PASS");return;
+    }
+    await Script("if(!document.querySelector('.rateTrend')||!document.body.innerText.includes(appVersion))throw Error('home metrics');if(document.querySelector('.name51').getBoundingClientRect().right>document.querySelector('.power51').getBoundingClientRect().left)throw Error('metrics overlap')");
     await Script("go('lines')");
     async Task Columns(int expected){
      var value=await web.ExecuteScriptAsync("(()=>{const items=[...document.querySelectorAll('.node-card')];return [innerWidth,items.filter(x=>Math.abs(x.getBoundingClientRect().top-items[0].getBoundingClientRect().top)<2).length,items[0].clientWidth,items.some(el=>el.scrollWidth>el.clientWidth+1||el.scrollHeight>el.clientHeight+1)]})()");
@@ -92,6 +145,33 @@ partial class Shell {
      if(value.EndsWith("true]"))throw new Exception("overflow");
      await Script($"if([...document.querySelectorAll('.node-card')].filter(x=>Math.abs(x.getBoundingClientRect().top-document.querySelector('.node-card').getBoundingClientRect().top)<2).length!=={expected}) throw Error('columns')");
     }
+    await Script("""
+    window.sample51=lines;window.limit51=d.speed.maxSelection;d.speed.maxSelection=99
+    lines=d.lines=Array.from({length:99},(_,i)=>({...sample51[i%9],id:'L'+i,name:sample51[i%9].name+' · '+(i+1)}))
+    index=Object.fromEntries(lines.map(x=>[x.id,x]));d.settings.LineView='list';render()
+    """);
+    await Screen("list51");
+    await Script("toggleSpeedPicking();selectVisible(false,47);if(speedSelection.size!==47)throw Error('pick47');selectVisible(true);if(speedSelection.size!==52)throw Error('invert52');selectVisible(false);if(speedSelection.size!==99)throw Error('all99');d.settings.LineView='dense';list()");
+    await Screen("pick51");
+    await Script("""
+     document.querySelectorAll('.bulkR button')[1].click()
+     if(speedSelection.size!==0)throw Error('invert via menu')
+     $('pickCount51').value=47;$('pickCount51').dispatchEvent(new Event('input'))
+     $('pickCount51').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))
+     if(speedSelection.size!==47||document.querySelector('.station .star'))throw Error('input selection')
+     onlySelected51=true;chooseSource(1)
+     if(onlySelected51||speedSelection.size!==47||visibleLines().length!==33)throw Error('cross filter')
+     chooseSource(-1);$('list').scrollTop=$('list').scrollHeight;renderLineWindow(true)
+     if(!$('list').querySelector('[data-id="L98"]'))throw Error('virtual last')
+     speedMode='智能';reviewQueue51()
+     if(!$('modal').innerText.includes('47 MiB'))throw Error('queue budget')
+    """);
+    await Screen("budget51");
+    await Script("hide();speedMode='快速';clearSpeedSelection()");
+    result.WriteLine("99 lines, invert, custom selection, filter, scroll and budget PASS");
+    await Script("pageHelp51()");
+    await Screen("help51");
+    await Script("hide();toggleSpeedPicking();lines=d.lines=sample51;index=Object.fromEntries(lines.map(x=>[x.id,x]));d.speed.maxSelection=limit51;d.settings.LineView='cards';render()");
     await Screen("routes");
     await Script("document.querySelector('.directory').scrollIntoView({block:'start',behavior:'instant'})");
     await Screen("cards");
@@ -121,6 +201,13 @@ partial class Shell {
       if(!ok)failed++;
       using var file=File.Create(Store.FileOf(id+".png"));
       await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
+      if(modal && await web.ExecuteScriptAsync("document.body.dataset.dark")=="\"no\""){
+       await Script("d.ui.Theme='dark';appearance()");
+       await Task.Delay(160);
+       using var dark=File.Create(Store.FileOf("d"+id+".png"));
+       await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,dark);
+       await Script("d.ui.Theme='light';appearance()");
+      }
      }
      Width=1140;Height=840;await Task.Delay(300);
      await Script("""
@@ -134,6 +221,12 @@ partial class Shell {
       if(window.lastOp?.op!=='copyRuntimePort'||window.lastOp.port!==7890)throw Error('port request')
       """);
      foreach(var pg in new[]{"home","lines","subs","rules","connections","diagnostics","stats","vault","events","tools","settings"})await Check("go('"+pg+"')");
+     await Script("d.ui.Theme='dark';appearance()");
+     foreach(var pg in new[]{"home","lines","subs","rules","connections","diagnostics","stats","vault","events","tools","settings"}){
+      await Check("go('"+pg+"')");
+      await Check("pageHelp51()",true);
+     }
+     await Script("hide();d.ui.Theme='light';appearance()");
      int panes=int.Parse(await web.ExecuteScriptAsync("document.querySelectorAll('.prefpane').length"));
      for(int p=1;p<panes;p++)await Check($"setPrefTab({p})");
      foreach(var action in new[]{
@@ -154,6 +247,26 @@ partial class Shell {
      await Check("receive({...d,dead:false});go('settings');$('foot').scrollIntoView({block:'end'});if(!$('foot').innerText.includes('HiProx Core 1.2.1')||!$('foot').innerText.includes('127.0.0.1:7890'))throw Error('footer')");
      await Check("document.querySelector('.foot-count').click();if(page!=='connections')throw Error('navigation')");
      await Check("$('foot-core').click()",true);
+     await Check("go('home');directMode()",true);
+     await Check("go('lines');lineExtrasR()",true);
+     await Check("moreR()",true);
+     await Check("go('stats');setStatsView(true)");
+     await Check("setStatsView(false,1)");
+     await Check("setStatsView(false,30)");
+     await Check("go('home');palette();$('cmdQ').value='MTU';showCommands();if(!$('commands').innerText.includes('线路策略'))throw Error('palette search')",true);
+     await Check("go('rules');matchBoxR();if(!$('matchR').contains($('ruleHost')))throw Error('rule preview')",true);
+     await Check("if(!$('matchDockR').contains($('ruleHost')))throw Error('rule preview restore');go('home')");
+
+     var allSites=SiteProbe.Catalog.Select(p=>new{host=p.Key,name=p.Value,selected=true}).Concat(SiteProbe.Presets.Select(p=>new{host=p.Key,name=p.Value.Name,selected=false})).ToArray();
+     await Check("d.websites.sites="+System.Text.Json.JsonSerializer.Serialize(allSites)+";siteSettings()",true);
+     await Script("const iconsQA=[...document.querySelectorAll('.sitelist img.site-logo')];if(iconsQA.length!==d.websites.sites.length||iconsQA.some(i=>!i.complete||!i.naturalWidth))throw Error('preset icons')");
+     await Script("dragging='order0';dropSiteR({preventDefault(){}},$('order34'));if(document.querySelector('.sitelist').lastElementChild.id!=='order0')throw Error('site end');dragging='order0';dropSiteR({preventDefault(){}},$('order1'));if(document.querySelector('.sitelist').firstElementChild.id!=='order0')throw Error('site start')");
+     await Check("siteSettings();document.getElementById('order16').scrollIntoView({block:'center'})",true);
+     await Check("siteSettings();document.getElementById('order34').scrollIntoView({block:'center'})",true);
+     await Check("go('lines');editNodeRemark(d.active)",true);
+     await Script("if($('aliasSaveR').getBoundingClientRect().bottom>innerHeight)throw Error('alias editor clipped');editNodeRemark(d.active);$('nodeRemark').value='临时别名';$('aliasSaveR').click();if(activeDialog!=='nodeDetail'||lastOp.op!=='nodeRemark'||lastOp.remark!=='临时别名')throw Error('alias request')");
+     await Check("d.monitor={available:true,fresh:true,asOf:new Date().toISOString(),rows:[{id:'a',host:'example.org',line:'直连',network:'tcp',process:'Browser',up:1,down:2,start:new Date().toISOString()},{id:'b',host:'example.net',line:'东京',network:'tcp',process:'Browser',up:3,down:4,start:new Date().toISOString()}]};go('connections');document.querySelector('[data-monitor=route-direct]').click();if($('monitor-body').rows.length!==1||!$('monitor-body').innerText.includes('example.org'))throw Error('direct filter');document.querySelector('.connTargetR').click()",true);
+     await Check("document.querySelector('[data-monitor=route-proxy]').click();if($('monitor-body').rows.length!==1||!$('monitor-body').innerText.includes('example.net'))throw Error('proxy filter');document.querySelector('[data-monitor=reset]').click();if($('monitor-body').rows.length!==2)throw Error('reset')");
      await Script("if(activeDialog)hide()");
      await Script("""
       if(!d.smartDns)throw Error('DNS state missing')
@@ -167,9 +280,13 @@ partial class Shell {
       image.Render(w);var enc=new System.Windows.Media.Imaging.PngBitmapEncoder();enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
       using var file=File.Create(Store.FileOf(name+".png"));enc.Save(file);result.WriteLine("OK "+name);
      }
-     pref.Ui.Mini=true;pref.Ui.HideFull=false;
-     UpdateMini(true,"已连接");mini.Refresh(pref.Ui,true,"已连接 · 规则",new Line{Name="东京 02 · 日常"},"1.2 MB/s","32 KB/s");await Task.Delay(350);SaveVisual(mini,"mini");mini.Hide();
+     pref.Ui.Mini=true;pref.Ui.HideFull=false;pref.Ui.Theme="light";
+     UpdateMini(true,"已连接");mini.Refresh(pref.Ui,true,"已连接 · 规则",new Line{Name="新加坡 01 · 狮城"},"6.28 MB/s","438 KB/s");await Task.Delay(350);SaveVisual(mini,"mini");mini.Hide();
      UpdateMini(false,"未接管");await Task.Delay(300);SaveVisual(mini,"idle");mini.Hide();
+     pref.Ui.Theme="dark";
+     UpdateMini(true,"已连接");mini.Refresh(pref.Ui,true,"已连接 · 规则",new Line{Name="新加坡 01 · 狮城"},"6.28 MB/s","438 KB/s");await Task.Delay(300);SaveVisual(mini,"miniD");mini.Hide();
+     UpdateMini(false,"未接管");await Task.Delay(300);SaveVisual(mini,"idleD");mini.Hide();
+     pref.Ui.Theme="light";
      var menu=tray.ContextMenuStrip;
      menu.Show(new System.Drawing.Point(50,50));await Task.Delay(300);
      using(var snap=new System.Drawing.Bitmap(menu.Width,menu.Height)){menu.DrawToBitmap(snap,menu.ClientRectangle);snap.Save(Store.FileOf("tray.png"),System.Drawing.Imaging.ImageFormat.Png);}

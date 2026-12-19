@@ -1,20 +1,22 @@
 using System.Net.Sockets;
 
 record ProbeResult(string Host,string State,int Ms,string Ip="",string Region="");
-record IpEvent(DateTime Time,string Host,string Ip,string Region,string Route,string Kind,string PreviousIp="",string PreviousRoute="");
+record IpEvent(DateTime Time,string Host,string Ip,string Region,string Route,string Kind,string PreviousIp="",string PreviousRoute="",string RouteKey="");
 class ExitBook {
  public List<IpEvent> Events {get;set;}=new();
  public Dictionary<string,int> Changes {get;set;}=new();
  public DateTime Day {get;set;}
  [System.Text.Json.Serialization.JsonIgnore] public int Limit=60;
- public string Observe(ProbeResult sample,string route,DateTime now){
+ public string Observe(ProbeResult sample,string route,DateTime now,string routeKey=""){
   if(sample.Ip=="")return "";
   if(Day!=now.Date){Changes.Clear();Day=now.Date;}
   var old=Events.FirstOrDefault(x=>x.Host==sample.Host);
-  string kind=old==null?"首次观察":old.Ip!=sample.Ip?"出口变化":old.Route!=route?"线路变化":"";
+  bool changedRoute=old!=null&&(!string.IsNullOrEmpty(old.RouteKey)&&routeKey!=""?old.RouteKey!=routeKey:old.Route!=route);
+  string kind=old==null?"首次观察":changedRoute?"线路变化":
+   old.Ip==sample.Ip?"":old.Ip.Contains(':')!=sample.Ip.Contains(':')?"地址族变化":"出口变化";
   if(kind=="出口变化")Changes[sample.Host]=Changes.GetValueOrDefault(sample.Host)+1;
   if(kind!=""){
-   Events.Insert(0,new(now,sample.Host,sample.Ip,sample.Region,route,kind,old?.Ip??"",old?.Route??""));
+   Events.Insert(0,new(now,sample.Host,sample.Ip,sample.Region,route,kind,old?.Ip??"",old?.Route??"",routeKey));
    var excess=Events.Where(x=>x.Host==sample.Host).Skip(Limit).FirstOrDefault();
    if(excess!=null)Events.Remove(excess);
   }
@@ -68,6 +70,9 @@ static class Health {
 }
 partial class Shell {
  ExitBook book=new();
+ readonly Dictionary<string,int> exitAlerts=new();
+ DateTime nextExitAlert;
+ bool exitAlertSent;
  readonly Dictionary<string,ProbeResult> samples=new();
  readonly Dictionary<string,(string ip,DateTime start,int count)> streaks=new();
  DateTime due,measured,expandedAt;
@@ -79,7 +84,7 @@ partial class Shell {
  int measuredRevision;
  void CancelHealth(){
   cancelledProbe=probing;probing?.Cancel();
-  due=default;measuredCore=null;samples.Clear();streaks.Clear();expandedAt=default;measured=default;systemDns="";
+  due=default;measuredCore=null;samples.Clear();streaks.Clear();exitAlerts.Clear();exitAlertSent=false;expandedAt=default;measured=default;systemDns="";
  }
  object HealthState(){
   var current=live!=null&&live==measuredCore&&live.Revision==measuredRevision&&measuredLine==ClaudeLine(live)&&!live.Dead;
@@ -89,6 +94,7 @@ partial class Shell {
    return value.count<2?"本轮首次观测":$"连续 {value.count} 次相同 · {(int)span.TotalMinutes} 分 {span.Seconds} 秒";
   }
   return new{age=current?Math.Max(0,(int)(DateTime.Now-measured).TotalSeconds):-1,
+   unstable=current&&exitAlerts.Values.Any(count=>count>=3),
    webSamples=current?streaks.GetValueOrDefault("claude.ai").count:0,apiSamples=current?streaks.GetValueOrDefault("api.anthropic.com").count:0,
    webRoute=live?.RouteLabel(live.WebPolicy),apiRoute=live?.RouteLabel(live.ApiPolicy),webSpan=Stability("claude.ai"),apiSpan=Stability("api.anthropic.com"),reference=pref.ReferenceCheck,interval=pref.MonitorSeconds,running=probing!=null,valid=current,
    checkedAt=current?measured.ToString("HH:mm:ss"):"",fullAt=current&&expandedAt!=default?expandedAt.ToString("HH:mm:ss"):"",
@@ -126,27 +132,34 @@ partial class Shell {
    if(quitting||e!=live||e.Dead||revision!=e.Revision||line!=ClaudeLine(e)||probing!=cts||(!full&&(!connectedNow||pref.MonitorSeconds==0)))return;
    if(cancelledProbe==cts)return;
    var now=DateTime.Now;
-   if(pref.MonitorSeconds==0||!connectedNow||(now-measured).TotalSeconds>pref.MonitorSeconds+20||now<measured)streaks.Clear();
+   if(pref.MonitorSeconds==0||!connectedNow||(now-measured).TotalSeconds>pref.MonitorSeconds+20||now<measured){streaks.Clear();exitAlerts.Clear();exitAlertSent=false;}
    measuredCore=e;measuredRevision=revision;measuredLine=line;measured=now;
    if(full)expandedAt=measured;
    bool changed=false;
    foreach(var result in results){
-    if(pref.NotifyExit&&result.Host is ("claude.ai" or "api.anthropic.com")&&result.Ip==""&&samples.GetValueOrDefault(result.Host)?.Ip.Length>0&&!IsVisible&&tray.Visible)
-     tray.ShowBalloonTip(5000,"服务出口暂时未知",result.Host+" · "+result.State+"，保持当前线路。",System.Windows.Forms.ToolTipIcon.Warning);
     samples[result.Host]=result;
     if(result.Host is not ("claude.ai" or "api.anthropic.com" or "www.cloudflare.com"))continue;
+    string policy=result.Host=="api.anthropic.com"?e.ApiPolicy:e.WebPolicy;
+    var route=e.Routes.FirstOrDefault(r=>r.Key==policy)?.Active;
+    book.Limit=pref.Ui.History;
+    var kind=book.Observe(result,e.RouteLabel(policy),measured,route?.Signature??policy);
+    if(kind=="线路变化")streaks.Remove(result.Host);
     if(result.Ip=="")streaks.Remove(result.Host);
     else if(streaks.TryGetValue(result.Host,out var prior)&&prior.ip==result.Ip)
      streaks[result.Host]=(prior.ip,prior.start,prior.count+1);
     else streaks[result.Host]=(result.Ip,measured,1);
-    var routeName=e.RouteLabel(result.Host=="api.anthropic.com"?e.ApiPolicy:e.WebPolicy);
-    book.Limit=pref.Ui.History;var kind=book.Observe(result,routeName,measured);
-    if(kind=="")continue;
-    changed=true;
-    if(kind=="出口变化"){
-     Log((result.Host=="www.cloudflare.com"?"同线路参考":result.Host)+" 出口 IP 已变化，保持当前线路");
-     if(pref.NotifyExit&&!IsVisible&&tray.Visible)tray.ShowBalloonTip(5000,result.Host=="www.cloudflare.com"?"参考出口变化":"服务出口变化",result.Host+" 的出口 IP 已变化，未自动换线。",System.Windows.Forms.ToolTipIcon.Info);
-    }
+    changed|=kind!="";
+    if(kind=="出口变化")RecordEvent((result.Host=="www.cloudflare.com"?"同线路参考":result.Host)+" 出口 IP 已变化，保持当前线路");
+    if(result.Ip==""||kind=="出口变化")exitAlerts[result.Host]=exitAlerts.GetValueOrDefault(result.Host)+1;
+    else exitAlerts.Remove(result.Host);
+   }
+   if(exitAlerts.Count==0)exitAlertSent=false;
+   if(pref.NotifyExit&&!exitAlertSent&&exitAlerts.Values.Any(count=>count>=3)&&now>=nextExitAlert&&(IsVisible||tray.Visible)){
+    exitAlertSent=true;
+    nextExitAlert=now.AddMinutes(15);
+    const string warning="服务出口连续变化或检测中断，请查看诊断记录。当前线路未切换。";
+    if(IsVisible)Log(warning);
+    else if(tray.Visible)tray.ShowBalloonTip(5000,"出口连续异常",warning,System.Windows.Forms.ToolTipIcon.Warning);
    }
    if(changed)Store.Save("exits.bin",book);
   }catch(Exception ex){if(!quitting)Log("诊断异常 · "+Explain(ex));}

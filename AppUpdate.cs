@@ -38,10 +38,10 @@ static class AppUpdate {
  internal static UpdateManager Manager(bool api=false)=>new(api?(IUpdateSource)new GithubSource(Repo,null,false):new SimpleWebSource(Feed),new UpdateOptions{
   ExplicitChannel="win"
  });
- #else
+ #endif
  internal static async Task<Version> LatestVersion(bool api,CancellationToken token){
    using var http=new HttpClient{Timeout=TimeSpan.FromSeconds(20),MaxResponseContentBufferSize=2*1024*1024};
-  http.DefaultRequestHeaders.UserAgent.ParseAdd("HiProx/4");
+  http.DefaultRequestHeaders.UserAgent.ParseAdd("HiProx/"+Current);
   var url=api?"https://api.github.com/repos/LeemonWorks/HiProx/releases/latest":Feed+"releases.win.json";
   using var doc=JsonDocument.Parse(await http.GetStringAsync(url,token));
    var info=doc.RootElement;
@@ -53,6 +53,8 @@ static class AppUpdate {
    static string Text(JsonElement value,string name)=>Property(value,name,JsonValueKind.String).GetString();
    if(api){
     var tag=Text(info,"tag_name");
+    Property(info,"draft",JsonValueKind.False);
+    Property(info,"prerelease",JsonValueKind.False);
     if(tag?.StartsWith('v')==true&&Version.TryParse(tag.Substring(1),out var v)&&v.Build>=0&&v.Revision<0&&
        Property(info,"assets",JsonValueKind.Array).EnumerateArray().Any(x=>Text(x,"name")=="HiProx-Setup.exe"))return v;
    }else{
@@ -66,7 +68,20 @@ static class AppUpdate {
   }
   throw new InvalidDataException("未找到适用的安装包，请查看发布页。");
  }
- #endif
+ internal static string ReadNotes(JsonElement release,Version version){
+  if(release.ValueKind!=JsonValueKind.Object||
+     !release.TryGetProperty("tag_name",out var tag)||tag.ValueKind!=JsonValueKind.String||tag.GetString()!="v"+version||
+     !release.TryGetProperty("draft",out var draft)||draft.ValueKind!=JsonValueKind.False||
+     !release.TryGetProperty("prerelease",out var preview)||preview.ValueKind!=JsonValueKind.False||
+     !release.TryGetProperty("body",out var body)||body.ValueKind!=JsonValueKind.String)return "";
+  return body.GetString().Trim();
+ }
+ internal static async Task<string> ReleaseNotes(Version version,CancellationToken token){
+  using var http=new HttpClient{Timeout=TimeSpan.FromSeconds(8),MaxResponseContentBufferSize=2*1024*1024};
+  http.DefaultRequestHeaders.UserAgent.ParseAdd("HiProx/"+Current);
+  using var doc=JsonDocument.Parse(await http.GetStringAsync("https://api.github.com/repos/LeemonWorks/HiProx/releases/tags/v"+version,token));
+  return ReadNotes(doc.RootElement,version);
+ }
   internal static Pref ReadLegacy(string folder){
    return Shell.ReadLegacyConfig(folder);
  }
@@ -86,17 +101,43 @@ partial class Shell {
  string updateStatus="";
  bool downloading;
  bool updateFailed;
+ DateTime nextReleaseCheck;
+ Version availableVersion,notifiedVersion;
+ string releaseNotes="",sentNotes="";
+ async Task Announce(Version version,bool background){
+  if(availableVersion!=version){availableVersion=version;releaseNotes=sentNotes="";}
+  if(version==null)return;
+  if(background&&notifiedVersion!=version&&tray.Visible&&(!IsVisible||WindowState==System.Windows.WindowState.Minimized)){
+   tray.ShowBalloonTip(5000,"HiProx "+version+" 可更新","打开 HiProx 查看更新说明",System.Windows.Forms.ToolTipIcon.Info);
+  }
+  notifiedVersion=version;
+  Render();
+  if(releaseNotes!="")return;
+  try{releaseNotes=await AppUpdate.ReleaseNotes(version,updateStop.Token);}
+  catch(Exception e)when(e is HttpRequestException or OperationCanceledException or JsonException){
+   if(!quitting)Log("更新说明暂不可用 · "+AppUpdate.Failure(e));
+  }
+ }
   async Task CheckRelease(bool background){
-   if(smoke||quitting||downloading)return;
+   if(smoke||quitting||downloading||background&&(!pref.CheckUpdates||readyRelease!=null))return;
+   nextReleaseCheck=DateTime.UtcNow.AddHours(1);
    #if !NET6_0
    updateToken="";
    #endif
    downloading=true;updateFailed=false;readyRelease=null;updateStatus="正在检查更新…";
    try{
     Render();
+   if(background){
+    var latest=await AppUpdate.WithFallback(api=>AppUpdate.LatestVersion(api,updateStop.Token),updateStop.Token);
+    if(quitting||!pref.CheckUpdates){updateStatus="";return;}
+    updateStatus=latest>AppUpdate.Current?"发现新版本 "+latest:"已是最新版本 "+AppUpdate.Current;
+    await Announce(latest>AppUpdate.Current?latest:null,true);
+    return;
+   }
    #if NET6_0
    var version=await AppUpdate.WithFallback(api=>AppUpdate.LatestVersion(api,updateStop.Token),updateStop.Token);
    readyRelease=version>AppUpdate.Current?version:null;
+   await Announce(readyRelease,false);
    updateStatus=readyRelease==null?"已是最新版本 "+AppUpdate.Current:"发现新版本 "+version+"，请下载统一安装包升级。";
    #else
    async Task<UpdateInfo> Check(bool api){
@@ -106,16 +147,17 @@ partial class Shell {
     return await updater.CheckForUpdatesAsync().WaitAsync(updateStop.Token);
    }
    var update=await AppUpdate.WithFallback(Check,updateStop.Token);
-   if(update==null){updateStatus="已是最新版本 "+AppUpdate.Current;return;}
+   if(update==null){await Announce(null,false);updateStatus="已是最新版本 "+AppUpdate.Current;return;}
    var release=update.TargetFullRelease;
    var target=AppUpdate.Validate(release.PackageId,release.Version.ToString(),release.FileName,release.SHA256);
    if(target<=AppUpdate.Current)throw new InvalidDataException("未发现更高版本。修复当前版本请使用统一安装包。");
+   await Announce(target,false);
    int last=-1;
    var progress=new Progress<int>(n=>{if(!quitting&&downloading&&readyRelease==null&&n!=last){last=n;updateStatus=$"正在下载 {n}%";Render();}});
    await updater.DownloadUpdatesAsync(update,n=>((IProgress<int>)progress).Report(n),updateStop.Token);
    if(quitting)return;
    readyRelease=release;updateStatus="版本 "+release.Version+" 已下载";
-   if(background||!IsVisible){Log(updateStatus+"，请在设置中确认安装");return;}
+   if(!IsVisible){Log(updateStatus+"，请在设置中确认安装");return;}
    ShowRelease();
    #endif
   }catch(OperationCanceledException)when(quitting){}
@@ -128,7 +170,7 @@ partial class Shell {
   catch(Exception ex){
    updateFailed=true;updateStatus=AppUpdate.Failure(ex);
    if(!quitting&&!background)Log(updateStatus);
-  }finally{downloading=false;if(!quitting)Render();}
+  }finally{downloading=false;if(updateFailed)nextReleaseCheck=DateTime.UtcNow.AddMinutes(15);if(!quitting)Render();}
  }
  void ShowRelease(){
   #if NET6_0
@@ -137,7 +179,7 @@ partial class Shell {
   updateToken=Guid.NewGuid().ToString("N");
   view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new{kind="appUpdateOffer",
    current=typeof(Program).Assembly.GetName().Version.ToString(3),version=readyRelease.Version.ToString(),
-   path=AppUpdate.Repo+"/releases",hash=readyRelease.SHA256,token=updateToken}));
+   notes=releaseNotes,path=AppUpdate.Repo+"/releases",hash=readyRelease.SHA256,token=updateToken}));
   #endif
  }
  async Task UpdateCommand(string op,JsonElement msg){
@@ -153,7 +195,9 @@ partial class Shell {
   if(op=="toggleUpdates"){
    var p=pref.Copy();p.CheckUpdates=!pref.CheckUpdates;
    Store.Save("settings.bin",p);pref=p;if(live!=null)live.Pref=p;
-   Log(p.CheckUpdates?"启动时将自动检查更新":"已关闭自动检查");return;
+   Log(p.CheckUpdates?"启动时和每小时自动检查更新":"已关闭自动检查");
+   if(p.CheckUpdates)_=CheckRelease(true);
+   return;
   }
   if(op=="removeApp"){
    if(!File.Exists(InstalledApp.Updater)
