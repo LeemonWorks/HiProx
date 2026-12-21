@@ -116,4 +116,8 @@ Copyright © 2026 LeemonWorks。HiProx 自有代码采用 [GPL-3.0-only](LICENSE
 
 ## 支持作者
 
-喜欢的话，可以在[爱发电](https://afdian.com/a/LeemonWorks)给作者加个蛋（5 元）、请杯咖啡（15 元）或加份夜宵（30 元）。赞助完全自愿，不提供节点、订阅或专属功能。周期与金额以平台确认页为准。
+喜欢的话，可以在[爱发电](https://afdian.com/a/LeemonWorks)或[面包多](https://mbd.pub/o/m/HiProx)给作者加个蛋（5 元）、请杯咖啡（15 元）或加份夜宵（30 元），也可以扫下方微信 / 支付宝赞赏码。赞助完全自愿，不提供节点、订阅或专属功能。周期与金额以平台确认页为准。
+
+| 微信 | 支付宝 |
+|---|---|
+| ![微信赞赏码](docs/images/wechat-reward-qr.png) | ![支付宝收款码](docs/images/alipay-reward-qr.png) |
