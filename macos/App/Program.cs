@@ -8,18 +8,20 @@ namespace HiProx.PhaseOne;
 
 internal static class Program
 {
-    private static void Main()
+    private static void Main(string[] args)
     {
+        var verifyInitialState = Array.IndexOf(args, "--verify-initial-state") >= 0;
+        if (verifyInitialState) _ = MacDesktop.WatchInitialStateAsync();
         NSApplication.Init();
         var application = NSApplication.SharedApplication;
         application.ActivationPolicy = NSApplicationActivationPolicy.Regular;
-        using var desktop = new MacDesktop();
+        using var desktop = new MacDesktop(verifyInitialState);
         application.Delegate = desktop;
         application.Run();
     }
 }
 
-internal sealed class MacDesktop : NSApplicationDelegate
+internal sealed class MacDesktop(bool verifyInitialState) : NSApplicationDelegate
 {
     private const string Bridge = """
         (() => {
@@ -60,6 +62,13 @@ internal sealed class MacDesktop : NSApplicationDelegate
     private DesktopSession? session;
     private bool terminating;
     private bool shutdownComplete;
+
+    internal static async Task WatchInitialStateAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(40)).ConfigureAwait(false);
+        Console.Error.WriteLine("FAIL: packaged WKWebView did not render its initial state within 40 seconds.");
+        Environment.Exit(1);
+    }
 
     public override void DidFinishLaunching(NSNotification notification)
     {
@@ -140,7 +149,28 @@ internal sealed class MacDesktop : NSApplicationDelegate
     {
         BeginInvokeOnMainThread(() =>
         {
-            if (!terminating) web?.EvaluateJavaScript($"window.hiproxReceive({json})", (_, _) => { });
+            if (terminating || web is null) return;
+            var script = $"window.hiproxReceive({json});";
+            if (verifyInitialState)
+            {
+                script += """
+                    typeof d !== 'undefined' && d.generation === 1 && d.dead === true &&
+                    Array.isArray(d.lines) && d.lines.length === 0 &&
+                    !!document.querySelector("#app button[onclick*='addSource()']");
+                    """;
+                web.EvaluateJavaScript(script, (result, error) =>
+                {
+                    if (error is null && result is NSNumber { BoolValue: true })
+                    {
+                        Console.WriteLine("PASS: packaged AppKit/WKWebView ready, initial state received and empty home rendered.");
+                        Environment.Exit(0);
+                    }
+                    Console.Error.WriteLine($"FAIL: packaged initial state did not render. {error?.LocalizedDescription}");
+                    Environment.Exit(1);
+                });
+                return;
+            }
+            web.EvaluateJavaScript(script, (_, _) => { });
         });
     }
 
@@ -151,6 +181,11 @@ internal sealed class MacDesktop : NSApplicationDelegate
         {
             if (json == """{"op":"quit"}""") Quit();
             else await session.HandleAsync(json);
+        }
+        catch (Exception error) when (verifyInitialState)
+        {
+            Console.Error.WriteLine(error);
+            Environment.Exit(1);
         }
         catch (Exception error) when (error is System.Text.Json.JsonException or IOException or System.ComponentModel.Win32Exception)
         {

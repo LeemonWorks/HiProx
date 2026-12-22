@@ -9,7 +9,7 @@
     <Nullable>enable</Nullable>
     <SelfContained>true</SelfContained>
     <TrimMode>copy</TrimMode>
-    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Session/HiProx.PhaseOne.Session.csproj" />

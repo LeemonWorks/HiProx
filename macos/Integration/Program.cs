@@ -6,6 +6,26 @@ using System.Text.Json;
 using System.Threading.Channels;
 using HiProx.PhaseOne;
 
+if (args is ["--verify-startup-contract"])
+{
+    AppContext.SetSwitch("System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault", false);
+    Check(!JsonSerializer.IsReflectionEnabledByDefault, "test must run without the JSON reflection resolver");
+    await using var empty = new DesktopSession("unused-core");
+    string? startup = null;
+    empty.Message += message => startup = message;
+    await empty.HandleAsync("""{"op":"ready"}""");
+    Check(startup is not null, "the initial state must be sent");
+    using var json = JsonDocument.Parse(startup!);
+    var state = json.RootElement;
+    Check(state.GetProperty("generation").GetInt32() == 1, "initial state generation");
+    Check(state.GetProperty("dead").GetBoolean(), "initial state does not start the Core");
+    Check(state.GetProperty("lines").GetArrayLength() == 0, "initial state has no lines");
+    Check(state.GetProperty("settings").GetProperty("LineView").GetString() == "list", "preserve frontend preference field casing");
+    Check(state.GetProperty("speed").GetProperty("queue").ValueKind == JsonValueKind.Null, "empty queue state");
+    Console.WriteLine("PASS: initial state contract with the JSON reflection resolver disabled.");
+    return;
+}
+
 if (args.Length is < 1 or > 2 || (args.Length == 2 && args[1] != "--bridge"))
     throw new ArgumentException("Pass the verified HiProx Core path and optionally --bridge.");
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));

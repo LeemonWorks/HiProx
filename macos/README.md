@@ -27,7 +27,7 @@ node --test view-test.cjs rules-test.cjs udp-risk-test.cjs
 
 | 主机 | 命令 | 产物 |
 |---|---|---|
-| Apple Silicon | `bash macos/package.sh arm64` | `macos/dist/HiProx-macOS-phase1-arm64.zip` |
-| Intel | `bash macos/package.sh x64` | `macos/dist/HiProx-macOS-phase1-x64.zip` |
+| Apple Silicon | `bash macos/package.sh arm64` | `macos/dist/HiProx-macOS-phase1-build2-arm64.zip` |
+| Intel | `bash macos/package.sh x64` | `macos/dist/HiProx-macOS-phase1-build2-x64.zip` |
 
-这两条命令是第一阶段内部构建入口。Windows 已验证业务和真实 Core 联调；macOS 宿主已对照官方 .NET macOS 参考程序集通过源码类型检查。实际 macOS 构建、打包、运行及原生菜单栏走查尚未执行。CI 尚未启动。
+这两条命令是第一阶段内部构建入口。CI 会解包最终制品并运行包内应用的 `--verify-initial-state`，只有 WKWebView 收到首帧并渲染空首页才通过。首次打开、导入、测速取消、关窗重开与退出清理的人工走查需要对应架构的 Mac。

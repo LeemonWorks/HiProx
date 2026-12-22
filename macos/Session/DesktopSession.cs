@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace HiProx.PhaseOne;
 
@@ -116,8 +117,13 @@ public sealed class DesktopSession : IAsyncDisposable
                     lock (sync)
                     {
                         if (batch is { Ended: not null } last)
-                            Send(new { kind = "speedResults", generation, started = last.Started,
-                                rows = last.Results.ToDictionary(pair => pair.Key, pair => new { ms = pair.Value, at = last.Ended }) });
+                            Send(new JsonObject
+                            {
+                                ["kind"] = "speedResults",
+                                ["generation"] = generation,
+                                ["started"] = JsonValue.Create(last.Started),
+                                ["rows"] = ResultRows(last)
+                            });
                     }
                     break;
                 case "monitorView":
@@ -138,12 +144,12 @@ public sealed class DesktopSession : IAsyncDisposable
         pending = null;
         if (running is { IsCompleted: false })
         {
-            Intake(message, new { error = "请先取消或完成当前测速。" });
+            Intake(message, new JsonObject { ["error"] = "请先取消或完成当前测速。" });
             return;
         }
         if (!message.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
         {
-            Intake(message, new { error = "请选择文件或粘贴节点配置。" });
+            Intake(message, new JsonObject { ["error"] = "请选择文件或粘贴节点配置。" });
             return;
         }
         var parsed = new List<Line>();
@@ -169,12 +175,24 @@ public sealed class DesktopSession : IAsyncDisposable
         }
         if (parsed.Count > 0)
             pending = new Pending(Guid.NewGuid().ToString("N"), parsed.ToArray());
-        Intake(message, new
+        var rows = new JsonArray();
+        foreach (var line in parsed)
+            rows.Add((JsonNode?)new JsonObject
+            {
+                ["id"] = line.Id,
+                ["name"] = line.Name,
+                ["type"] = line.Type,
+                ["origin"] = "本地导入",
+                ["region"] = "其他",
+                ["duplicate"] = false,
+                ["filtered"] = false
+            });
+        Intake(message, new JsonObject
         {
-            token = pending?.Token,
-            rows = parsed.Select(line => new { id = line.Id, name = line.Name, type = line.Type, origin = "本地导入", region = "其他", duplicate = false, filtered = false }).ToArray(),
-            errors,
-            replace = lines.Length > 0 ? 1 : 0
+            ["token"] = pending?.Token,
+            ["rows"] = rows,
+            ["errors"] = JsonNodes.FromStrings(errors),
+            ["replace"] = lines.Length > 0 ? 1 : 0
         });
     }
 
@@ -183,7 +201,7 @@ public sealed class DesktopSession : IAsyncDisposable
         var stage = pending;
         if (stage is null || stage.Token != String(message, "token"))
         {
-            Intake(message, new { error = "预览已过期，请重新预览。" });
+            Intake(message, new JsonObject { ["error"] = "预览已过期，请重新预览。" });
             return;
         }
         pending = null;
@@ -191,7 +209,7 @@ public sealed class DesktopSession : IAsyncDisposable
         {
             if (speedStop is not null)
             {
-                Intake(message, new { error = "请先取消或完成当前测速。" });
+                Intake(message, new JsonObject { ["error"] = "请先取消或完成当前测速。" });
                 return;
             }
             importing = true;
@@ -209,7 +227,7 @@ public sealed class DesktopSession : IAsyncDisposable
                 batch = null;
                 delays.Clear();
                 favorites.Clear();
-                Intake(message, new { done = true });
+                Intake(message, new JsonObject { ["done"] = true });
                 generation++;
             }
             if (previous is not null) await previous.DisposeAsync().ConfigureAwait(false);
@@ -217,7 +235,7 @@ public sealed class DesktopSession : IAsyncDisposable
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (IOException)
         {
-            Intake(message, new { error = "HiProx Core 启动失败，已有线路保持不变。" });
+            Intake(message, new JsonObject { ["error"] = "HiProx Core 启动失败，已有线路保持不变。" });
         }
         finally
         {
@@ -293,41 +311,146 @@ public sealed class DesktopSession : IAsyncDisposable
         {
             var state = batch;
             var testing = speedStop is not null;
-            Send(new
+            Send(new JsonObject
             {
-                generation, lineSession = "macos-phase1-" + generation, notice, on = false, dead = core is null,
-                system = false, tun = false, busy = importing, speedBusy = false, active,
-                networkLabel = "本机代理", port = core?.ProxyPort,
-                runtime = new { os = "HiProx Mac 开发版", core = "HiProx Core 1.2.1", web = "WKWebView" },
-                ui = new { Theme = theme, Language = language, Color = "#7652da", Density = "standard" },
-                settings = new { LineView = layout, Parallel = 12, TimeoutSeconds = 3, Interval = 15, Auto = true, NotifyExit = true, WarnUsage = true },
-                strategy = new { Mode = "stable", FailoverFailures = 3 }, backups = Array.Empty<string>(), areas = new[] { "其他" },
-                sources = lines.Length == 0 ? [] : new[] { new { name = "本地导入", remote = false, hours = 0 } },
-                lines = lines.Select(line =>
+                ["generation"] = generation,
+                ["lineSession"] = "macos-phase1-" + generation,
+                ["notice"] = notice,
+                ["on"] = false,
+                ["dead"] = core is null,
+                ["system"] = false,
+                ["tun"] = false,
+                ["busy"] = importing,
+                ["speedBusy"] = false,
+                ["active"] = active,
+                ["networkLabel"] = "本机代理",
+                ["port"] = JsonNodes.Value(core?.ProxyPort),
+                ["runtime"] = new JsonObject
                 {
-                    var measured = delays.TryGetValue(line.Id, out var delay);
-                    return new { id = line.Id, key = line.Id, name = line.Name, type = line.Type, region = "其他",
-                        source = "本地导入", sourceIndex = 0, ms = delay ?? 0, ready = delay.HasValue,
-                        favorite = favorites.Contains(line.Id), age = 0, fail = measured && delay is null ? 1 : 0,
-                        bench = new { attempts = measured ? 1 : 0, passed = delay.HasValue ? 1 : 0, median = delay, age = 0,
-                            delayFailed = measured && delay is null, history = Array.Empty<int>() } };
-                }).ToArray(),
-                rules = Array.Empty<string>(), log = Array.Empty<string>(), remoteRuleSets = Array.Empty<string>(),
-                health = new { results = Array.Empty<string>(), history = Array.Empty<string>(), interval = 0 },
-                websites = new { ready = false, interval = 0, sites = Array.Empty<string>() },
-                monitor = new { available = false, rows = Array.Empty<string>(), traffic = Array.Empty<string>() },
-                vault = new { snapshots = Array.Empty<string>() },
-                speed = new { parallel = testing ? 1 : 0, budgetMiB = 8, maxSelection = int.MaxValue, maxDownloadSelection = 0, auto = new { },
-                    queue = state is null ? null : new { quick = true, running = testing, cancelled = state.Cancelled, interrupted = state.Interrupted,
-                        cancelling = speedStop?.IsCancellationRequested ?? false, started = state.Started, ended = state.Ended, total = state.Stages.Count,
-                        done = state.Results.Count, delayDone = state.Results.Count, failed = state.Results.Values.Count(result => result is null),
-                        capacity = 1, limit = 12, stages = state.Stages } }
+                    ["os"] = "HiProx Mac 开发版",
+                    ["core"] = "HiProx Core 1.2.1",
+                    ["web"] = "WKWebView"
+                },
+                ["ui"] = new JsonObject
+                {
+                    ["Theme"] = theme,
+                    ["Language"] = language,
+                    ["Color"] = "#7652da",
+                    ["Density"] = "standard"
+                },
+                ["settings"] = new JsonObject
+                {
+                    ["LineView"] = layout,
+                    ["Parallel"] = 12,
+                    ["TimeoutSeconds"] = 3,
+                    ["Interval"] = 15,
+                    ["Auto"] = true,
+                    ["NotifyExit"] = true,
+                    ["WarnUsage"] = true
+                },
+                ["strategy"] = new JsonObject { ["Mode"] = "stable", ["FailoverFailures"] = 3 },
+                ["backups"] = new JsonArray(),
+                ["areas"] = JsonNodes.FromStrings(["其他"]),
+                ["sources"] = SourceRows(),
+                ["lines"] = LineRows(),
+                ["rules"] = new JsonArray(),
+                ["log"] = new JsonArray(),
+                ["remoteRuleSets"] = new JsonArray(),
+                ["health"] = new JsonObject { ["results"] = new JsonArray(), ["history"] = new JsonArray(), ["interval"] = 0 },
+                ["websites"] = new JsonObject { ["ready"] = false, ["interval"] = 0, ["sites"] = new JsonArray() },
+                ["monitor"] = new JsonObject { ["available"] = false, ["rows"] = new JsonArray(), ["traffic"] = new JsonArray() },
+                ["vault"] = new JsonObject { ["snapshots"] = new JsonArray() },
+                ["speed"] = new JsonObject
+                {
+                    ["parallel"] = testing ? 1 : 0,
+                    ["budgetMiB"] = 8,
+                    ["maxSelection"] = int.MaxValue,
+                    ["maxDownloadSelection"] = 0,
+                    ["auto"] = new JsonObject(),
+                    ["queue"] = Queue(state, speedStop)
+                }
             });
         }
     }
 
-    private void Intake(JsonElement message, object data) => Send(new { kind = "intake", request = Int(message, "request"), data });
-    private void Send(object message) { if (!disposed) Message?.Invoke(JsonSerializer.Serialize(message)); }
+    private JsonArray SourceRows()
+    {
+        var rows = new JsonArray();
+        if (lines.Length != 0)
+            rows.Add((JsonNode?)new JsonObject { ["name"] = "本地导入", ["remote"] = false, ["hours"] = 0 });
+        return rows;
+    }
+
+    private JsonArray LineRows()
+    {
+        var rows = new JsonArray();
+        foreach (var line in lines)
+        {
+            var measured = delays.TryGetValue(line.Id, out var delay);
+            rows.Add((JsonNode?)new JsonObject
+            {
+                ["id"] = line.Id,
+                ["key"] = line.Id,
+                ["name"] = line.Name,
+                ["type"] = line.Type,
+                ["region"] = "其他",
+                ["source"] = "本地导入",
+                ["sourceIndex"] = 0,
+                ["ms"] = delay ?? 0,
+                ["ready"] = delay.HasValue,
+                ["favorite"] = favorites.Contains(line.Id),
+                ["age"] = 0,
+                ["fail"] = measured && delay is null ? 1 : 0,
+                ["bench"] = new JsonObject
+                {
+                    ["attempts"] = measured ? 1 : 0,
+                    ["passed"] = delay.HasValue ? 1 : 0,
+                    ["median"] = JsonNodes.Value(delay),
+                    ["age"] = 0,
+                    ["delayFailed"] = measured && delay is null,
+                    ["history"] = new JsonArray()
+                }
+            });
+        }
+        return rows;
+    }
+
+    private static JsonNode? Queue(Batch? state, CancellationTokenSource? stop)
+    {
+        if (state is null) return null;
+        var stages = new JsonObject();
+        foreach (var pair in state.Stages) stages[pair.Key] = pair.Value;
+        return new JsonObject
+        {
+            ["quick"] = true,
+            ["running"] = stop is not null,
+            ["cancelled"] = state.Cancelled,
+            ["interrupted"] = state.Interrupted,
+            ["cancelling"] = stop?.IsCancellationRequested ?? false,
+            ["started"] = JsonValue.Create(state.Started),
+            ["ended"] = JsonNodes.Value(state.Ended),
+            ["total"] = state.Stages.Count,
+            ["done"] = state.Results.Count,
+            ["delayDone"] = state.Results.Count,
+            ["failed"] = state.Results.Values.Count(result => result is null),
+            ["capacity"] = 1,
+            ["limit"] = 12,
+            ["stages"] = stages
+        };
+    }
+
+    private static JsonObject ResultRows(Batch last)
+    {
+        var rows = new JsonObject();
+        foreach (var pair in last.Results)
+            rows[pair.Key] = new JsonObject { ["ms"] = JsonNodes.Value(pair.Value), ["at"] = JsonValue.Create(last.Ended!.Value) };
+        return rows;
+    }
+
+    private void Intake(JsonElement message, JsonObject data) =>
+        Send(new JsonObject { ["kind"] = "intake", ["request"] = Int(message, "request"), ["data"] = data });
+
+    private void Send(JsonNode message) { if (!disposed) Message?.Invoke(message.ToJsonString()); }
 
     private static string? String(JsonElement obj, string field) =>
         obj.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

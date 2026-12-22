@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace HiProx.PhaseOne;
 
@@ -39,7 +40,15 @@ public sealed class CoreProcess : IAsyncDisposable
         var proxyPort = ((IPEndPoint)proxy.LocalEndpoint).Port;
         var controlPort = ((IPEndPoint)controller.LocalEndpoint).Port;
         var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var config = JsonSerializer.Serialize(new Dictionary<string, object>
+        var group = new JsonObject
+        {
+            ["name"] = "HiProx-Session",
+            ["type"] = "select",
+            ["proxies"] = JsonNodes.FromStrings(nodes.Select(node => (string)node["name"]))
+        };
+        var groups = new JsonArray();
+        groups.Add((JsonNode?)group);
+        var config = new JsonObject
         {
             ["mixed-port"] = proxyPort,
             ["allow-lan"] = false,
@@ -48,11 +57,11 @@ public sealed class CoreProcess : IAsyncDisposable
             ["secret"] = secret,
             ["mode"] = "rule",
             ["log-level"] = "error",
-            ["profile"] = new { },
-            ["proxies"] = nodes,
-            ["proxy-groups"] = new[] { new { name = "HiProx-Session", type = "select", proxies = nodes.Select(n => (string)n["name"]).ToArray() } },
-            ["rules"] = new[] { "MATCH,HiProx-Session" }
-        });
+            ["profile"] = new JsonObject(),
+            ["proxies"] = JsonNodes.FromMaps(nodes),
+            ["proxy-groups"] = groups,
+            ["rules"] = JsonNodes.FromStrings(["MATCH,HiProx-Session"])
+        };
 
         cancellationToken.ThrowIfCancellationRequested();
         var directory = Directory.CreateTempSubdirectory("hiprox-phase1-");
@@ -90,7 +99,7 @@ public sealed class CoreProcess : IAsyncDisposable
             // Drain both streams without logging imported addresses or credentials.
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
-            await process.StandardInput.WriteAsync(config.AsMemory(), cancellationToken).ConfigureAwait(false);
+            await process.StandardInput.WriteAsync(config.ToJsonString().AsMemory(), cancellationToken).ConfigureAwait(false);
             await process.StandardInput.DisposeAsync().ConfigureAwait(false);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(TimeSpan.FromSeconds(8));
