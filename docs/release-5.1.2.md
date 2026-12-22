@@ -12,6 +12,8 @@
 6. **首页优先展示线路质量。** 在右上角「调整首页」勾选或排列组件。实时流量按选择显示。
 7. **常用网站横排分页。** 每组 6 个，最后一组不重复。支持滚轮、拖动、箭头和分页点。可置顶、排序，刷新结果保留当前页。
 
+**源码构建**　v5.1.2 标签保留了最初的校验清单。使用下方 HiProx-5.1.2-source.zip 构建，其中已修正为 MetaCubeX 工具链生成的内核及服务哈希，程序源码与标签相同。
+
 **升级提示**　从 5.1.1 运行安装包可保留设置，升级会短暂断开连接。建议先关闭 TUN，静默安装前退出客户端。服务更新可能再次请求授权。按进程名分流需使用管理员模式。安装包未签名，请核对本页校验文件。
 
 **验证范围**　已在 Windows 11 虚拟机验证安装升级、普通账户开关 TUN 和网站交互。开发版曾对两个订阅共 98 条线路做回归，TUN 测速队列全部完成，89 条取得主测速延迟。该结果仅代表当次网络环境。线路由用户自行提供。
@@ -25,6 +27,8 @@
 5. **Switch without pinning.** Changing routes keeps the selected strategy. Pin a route explicitly in its details. Manual mode still requires manual switching.
 6. **Home layout.** Route quality is visible by default. Choose and reorder widgets, including live traffic, from the top right.
 7. **Website checks.** Browse six sites per page by wheel, drag, arrows or dots. Pin and reorder favorites. Refreshing results keeps your page.
+
+For a source build, use the attached HiProx-5.1.2-source.zip. It corrects the original tag’s input checksums for the pinned MetaCubeX toolchain. The application and core sources are unchanged.
 
 Run the installer to upgrade from 5.1.1 and keep your settings. Expect a brief interruption. Turn TUN off before upgrading and exit the app before silent installation. Service updates may request authorization again. Process-name rules require administrator mode. Verify the unsigned installer against SHA256SUMS.
 
