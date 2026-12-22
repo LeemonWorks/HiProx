@@ -20,11 +20,11 @@ trap 'rm -f "$temp/app.html" "$temp/hiprox-core"; rmdir "$temp"' EXIT
 export GOTOOLCHAIN=local GOWORK=off GOFLAGS=
 export GOOS=darwin GOARCH="$goarch" CGO_ENABLED=0
 if [[ $(go env GOVERSION) != go1.26.12 ]]; then
-    echo "HiProx Core 1.2.1 requires the verified Go 1.26.12 toolchain." >&2
+    echo "HiProx Core 1.2.2 requires the verified Go 1.26.12 toolchain." >&2
     exit 2
 fi
 
-artifact="HiProx-macOS-phase1-build2-$1.zip"
+artifact="HiProx-macOS-5.1.2-phase1-$1.zip"
 if [[ -e "$output/$artifact" || -e "$output/$artifact.sha256" ]]; then
     echo "Output already exists. Choose a new output directory." >&2
     exit 2
@@ -55,10 +55,10 @@ test "$(lipo -archs "$app/Contents/MacOS/$executable")" = "$machine"
             for(const event of log) if(event.Output) process.stdout.write(event.Output);
             const passed=log.filter(event=>event.Action==="pass" && event.Test?.startsWith("TestHiProx"));
             console.log("HiProx Core regression tests passed: "+passed.length);
-            if(passed.length<10) process.exitCode=1;
+            if(passed.length<11) process.exitCode=1;
         '
     go build -mod=readonly -trimpath -buildvcs=false -tags with_gvisor \
-        -ldflags '-X github.com/metacubex/mihomo/constant.Version=HiProx-Core-1.2.1+Mihomo-1.19.33 -X github.com/metacubex/mihomo/constant.BuildTime=2026-12-17 -w -s -buildid=' \
+        -ldflags '-X github.com/metacubex/mihomo/constant.Version=HiProx-Core-1.2.2+Mihomo-1.19.33 -X github.com/metacubex/mihomo/constant.BuildTime=2026-12-22 -w -s -buildid=' \
         -o "$temp/hiprox-core" .
 )
 test "$(lipo -archs "$temp/hiprox-core")" = "$machine"

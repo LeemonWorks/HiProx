@@ -30,6 +30,7 @@ static class InstalledApp {
   }catch(Exception e)when(e is TimeoutException or IOException or UnauthorizedAccessException){return false;}
  }
  internal static void Detach(){
+  if(TunService.Installed)TunService.Manage(true).GetAwaiter().GetResult();
   using var run=Registry.CurrentUser.OpenSubKey(Startup,true);
   if(run?.GetValue("HiProx") is string item&&item.StartsWith("\""+Environment.ProcessPath+"\"",StringComparison.OrdinalIgnoreCase))
    run.DeleteValue("HiProx",false);
@@ -39,6 +40,7 @@ static class InstalledApp {
  }
  internal static void Uninstall(bool purge){
   try{
+   if(TunService.Installed)TunService.Manage(true).GetAwaiter().GetResult();
    if(purge){
     var data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HiProx","data");
      if(!string.Equals(data,Store.Root,StringComparison.OrdinalIgnoreCase)||!File.Exists(Path.Combine(data,".hiprox-data"))||
@@ -76,7 +78,7 @@ partial class Shell {
      if(await pipe.ReadAsync(command.AsMemory(),request.Token)!=1||command[0] is not (1 or 2)||quitting)continue;
      if(busy||downloading||(!ready&&SetupReady==Guid.Empty)){pipe.WriteByte(1);continue;}
      var state=CaptureRestart();
-     if(state.Tun&&command[0]!=2){pipe.WriteByte(2);continue;}
+     if(state.Tun&&live?.ServiceTun!=true&&command[0]!=2){pipe.WriteByte(2);continue;}
      // High bit marks a state offer; the low bits carry proxy, TUN and tray.
      pipe.WriteByte((byte)(0x80|(state.Proxy?1:0)|(state.Tun?2:0)|(state.Tray?4:0)));
      if(await pipe.ReadAsync(command.AsMemory(),request.Token)!=1||command[0]!=3||quitting)continue;

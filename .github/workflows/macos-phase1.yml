@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   mac:
-    name: macOS ${{ matrix.arch }}
+    name: macOS 26 ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     strategy:
@@ -80,44 +80,98 @@ jobs:
         run: |
           set -euo pipefail
           bash macos/package.sh "$BUILD_ARCH" "$PWD/macos/dist" 2>&1 | tee verification/build.txt
-      - name: Verify packaged app startup and Core
+      - name: Verify the packaged app and run Core integration
         shell: bash
         env:
           BUILD_ARCH: ${{ matrix.arch }}
-          EXPECTED_MACHINE: ${{ matrix.machine }}
         run: |
           set -euo pipefail
-          package="HiProx-macOS-phase1-build2-$BUILD_ARCH.zip"
-          (cd macos/dist && shasum -a 256 -c "$package.sha256") | tee verification/package.txt
+          package="HiProx-macOS-5.1.2-phase1-$BUILD_ARCH.zip"
+          test -f "macos/dist/$package"
+          test -f "macos/dist/$package.sha256"
           stage=$(mktemp -d "$RUNNER_TEMP/hiprox-verify.XXXXXX")
-          ditto -x -k "macos/dist/$package" "$stage"
-          app="$stage/HiProx.Mac.app"
-          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-          test "$(lipo -archs "$app/Contents/MacOS/$executable")" = "$EXPECTED_MACHINE"
-          test "$(lipo -archs "$app/Contents/Helpers/hiprox-core")" = "$EXPECTED_MACHINE"
-          codesign --verify --deep --strict "$app"
-          test -s "$app/Contents/Resources/app.html"
-          "$app/Contents/MacOS/$executable" --verify-initial-state 2>&1 | tee verification/startup.txt
-          grep -F 'initial state received and empty home rendered' verification/startup.txt
-          dotnet run -c Release --project macos/Integration/HiProx.PhaseOne.Integration.csproj -- "$app/Contents/Helpers/hiprox-core" | tee verification/integration.txt
+          # Shared helper: SHA-256, Mach-O arch, ad-hoc signature, initial WKWebView
+          # state and the packaged-app integration contract (verification/packaged-app.txt).
+          bash macos/verify-packaged.sh "$BUILD_ARCH" "macos/dist/$package" "$stage" 2>&1 | tee verification/package.txt
+          # Separately launched Core integration stays a main-build contract.
+          dotnet run -c Release --project macos/Integration/HiProx.PhaseOne.Integration.csproj -- "$stage/HiProx.Mac.app/Contents/Helpers/hiprox-core" | tee verification/integration.txt
           {
-            printf '### macOS %s\n\n' "$BUILD_ARCH"
+            printf '### macOS 26 %s\n\n' "$BUILD_ARCH"
             printf 'Commit: %s\n\n' "$GITHUB_SHA"
-            cat verification/package.txt verification/startup.txt verification/integration.txt
+            cat verification/package.txt verification/integration.txt
           } >> "$GITHUB_STEP_SUMMARY"
+      # Staging artifacts only. Delivery is gated outside CI, after both native
+      # jobs and the macOS 15 compatibility job pass.
       - uses: actions/upload-artifact@v6
         with:
-          name: HiProx-macOS-phase1-build2-${{ matrix.arch }}
+          name: HiProx-macOS-5.1.2-phase1-${{ matrix.arch }}
           path: |
-            macos/dist/HiProx-macOS-phase1-build2-${{ matrix.arch }}.zip
-            macos/dist/HiProx-macOS-phase1-build2-${{ matrix.arch }}.zip.sha256
+            macos/dist/HiProx-macOS-5.1.2-phase1-${{ matrix.arch }}.zip
+            macos/dist/HiProx-macOS-5.1.2-phase1-${{ matrix.arch }}.zip.sha256
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: HiProx-macOS-verification-${{ matrix.arch }}
+          name: HiProx-macOS-verification-${{ matrix.arch }}-${{ matrix.runner }}
+          path: verification/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Re-tests the byte-identical x64 ZIP on macOS 15 Intel. No rebuild, no Xcode
+  # workload: checkout, .NET 8 SDK, the downloaded artifact and the shared helper.
+  macos15-intel:
+    name: macOS 15 Intel compatibility
+    needs: mac
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      PACKAGE: HiProx-macOS-5.1.2-phase1-x64.zip
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.408
+      - uses: actions/download-artifact@v7
+        with:
+          name: HiProx-macOS-5.1.2-phase1-x64
+          path: macos/dist
+      - name: Verify the same x64 package on macOS 15
+        shell: bash
+        env:
+          EXPECTED_MACHINE: x86_64
+          EXPECTED_OS_MAJOR: '15'
+        run: |
+          set -euo pipefail
+          mkdir -p verification
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = "$EXPECTED_MACHINE"
+          test "$(sw_vers -productVersion | cut -d. -f1)" = "$EXPECTED_OS_MAJOR"
+          # Runners also ship newer SDKs; pin the checkout to the single compatible 8.0.408.
+          printf '%s\n' '{"sdk":{"version":"8.0.408","rollForward":"disable"}}' > global.json
+          test "$(dotnet --version)" = 8.0.408
+          {
+            printf 'architecture: %s\n' "$(uname -m)"
+            sw_vers
+            dotnet --version
+          } | tee verification/environment.txt
+          test -f "macos/dist/$PACKAGE"
+          test -f "macos/dist/$PACKAGE.sha256"
+          stage=$(mktemp -d "$RUNNER_TEMP/hiprox-compat.XXXXXX")
+          bash macos/verify-packaged.sh x64 "macos/dist/$PACKAGE" "$stage" 2>&1 | tee verification/compatibility.txt
+          {
+            printf '### macOS 15 Intel compatibility\n\n'
+            printf 'Commit: %s\n\n' "$GITHUB_SHA"
+            cat verification/environment.txt verification/compatibility.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: HiProx-macOS-verification-x64-macos-15
           path: verification/
           if-no-files-found: ignore
           retention-days: 7

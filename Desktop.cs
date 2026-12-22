@@ -13,7 +13,8 @@ class DesktopPrefs {
  public int Quota{get;set;}=15;
  public int Days{get;set;}=7;
  public int WebTimeout{get;set;}=6;
- public string Layout{get;set;}="sites mode health";
+ public string Layout{get;set;}="route sites mode health";
+ public bool LayoutChosen{get;set;}
  public string Color{get;set;}="#7652da";
  public string Theme{get;set;}="system";
  public string Language{get;set;}="zh";

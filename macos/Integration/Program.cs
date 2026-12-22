@@ -21,18 +21,19 @@ if (args is ["--verify-startup-contract"])
     Check(state.GetProperty("dead").GetBoolean(), "initial state does not start the Core");
     Check(state.GetProperty("lines").GetArrayLength() == 0, "initial state has no lines");
     Check(state.GetProperty("settings").GetProperty("LineView").GetString() == "list", "preserve frontend preference field casing");
+    Check(state.GetProperty("ui").GetProperty("Layout").GetString() == "route sites mode health", "5.1.2 default home layout");
     Check(state.GetProperty("speed").GetProperty("queue").ValueKind == JsonValueKind.Null, "empty queue state");
     Console.WriteLine("PASS: initial state contract with the JSON reflection resolver disabled.");
     return;
 }
 
-if (args.Length is < 1 or > 2 || (args.Length == 2 && args[1] != "--bridge"))
-    throw new ArgumentException("Pass the verified HiProx Core path and optionally --bridge.");
-using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+var packagedApp = args is ["--verify-packaged-app", var executable] ? executable : null;
+if (packagedApp is null && (args.Length is < 1 or > 2 || (args.Length == 2 && args[1] != "--bridge")))
+    throw new ArgumentException("Pass a verified Core path, or use --verify-packaged-app with the bundled executable.");
+using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(packagedApp is null ? 35 : 70));
 await using var first = new LocalProxy(false, timeout.Token);
 await using var slow = new LocalProxy(true, timeout.Token);
 await using var last = new LocalProxy(false, timeout.Token);
-await using var desktop = new DesktopSession(args[0], new Uri("http://fixture.invalid/probe"));
 string fixture = $"""
     proxies:
       - name: first
@@ -48,6 +49,12 @@ string fixture = $"""
         server: 127.0.0.1
         port: {last.Port}
     """;
+if (packagedApp is not null)
+{
+    await CheckPackagedApp(packagedApp, fixture, slow, last, timeout.Token);
+    return;
+}
+await using var desktop = new DesktopSession(args[0], new Uri("http://fixture.invalid/probe"));
 if (args.Length == 2)
 {
     desktop.Message += Console.WriteLine;
@@ -94,8 +101,25 @@ var response = await WaitFor(value => Kind(value, "speedResults"));
 Check(response.GetProperty("rows").GetProperty("M1").GetProperty("ms").GetInt32() > 0, "same-run numeric result");
 Check(!response.GetProperty("rows").TryGetProperty("M2", out _), "no late sample");
 
+await Send(new { op = "desktop", generation, ui = new { Layout = "traffic route sites" } });
+await WaitFor(value => value.TryGetProperty("ui", out var ui) && ui.GetProperty("Layout").GetString() == "traffic route sites");
+
+await Send(new { op = "pin", generation, id = "M3" });
+var pinned = await WaitFor(value => RouteIs(value, "M3"));
+Check(pinned.GetProperty("pinned").GetString() == "M3", "pin reports the verified selected line");
+using (var browser = new HttpClient(new HttpClientHandler { Proxy = new WebProxy($"http://127.0.0.1:{mixedPort}") }))
+using (var request = new HttpRequestMessage(HttpMethod.Head, "http://fixture.invalid/probe"))
+using (var reply = await browser.SendAsync(request, timeout.Token))
+{
+    Check(reply.StatusCode == HttpStatusCode.NoContent && last.Requests == 2, "mixed proxy routes through the newly selected line");
+}
+await Send(new { op = "manual", generation, id = "M1" });
+var switched = await WaitFor(value => RouteIs(value, "M1"));
+Check(switched.GetProperty("pinned").ValueKind == JsonValueKind.Null, "switch clears the previous pin");
+Check(switched.GetProperty("strategy").GetProperty("Mode").GetString() == "manual", "switch preserves the Mac phase-one strategy");
+
 await DesktopLifecycleCheck();
-Console.WriteLine("PASS: 3 imported lines, real Core proxy delay, in-flight cancellation, retained batch result, process and loopback shutdown.");
+Console.WriteLine("PASS: 3 imported lines, real delay and cancellation, home layout, verified pin and switch, process and loopback shutdown.");
 
 async Task DesktopLifecycleCheck()
 {
@@ -129,6 +153,9 @@ async Task<JsonElement> WaitFor(Func<JsonElement, bool> predicate)
 static bool Kind(JsonElement value, string kind) =>
     value.TryGetProperty("kind", out var property) && property.GetString() == kind;
 
+static bool RouteIs(JsonElement value, string id) =>
+    value.TryGetProperty("active", out var active) && active.GetString() == id;
+
 static bool Queue(JsonElement value, out JsonElement queue)
 {
     queue = default;
@@ -140,12 +167,90 @@ static void Check(bool value, string description)
     if (!value) throw new InvalidOperationException(description);
 }
 
+static async Task CheckPackagedApp(string executable, string yaml, LocalProxy slow, LocalProxy last, CancellationToken token)
+{
+    if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("Packaged AppKit testing needs macOS");
+    var temp = Directory.CreateTempSubdirectory("hiprox-packaged-test-");
+    var fixture = Path.Combine(temp.FullName, "fixture.yaml");
+    using var stopMarker = CancellationTokenSource.CreateLinkedTokenSource(token);
+    var marker = MarkSlowRequestAsync(slow, fixture + ".slow", stopMarker.Token);
+    try
+    {
+        await File.WriteAllTextAsync(fixture, yaml, token);
+        var start = new ProcessStartInfo(Path.GetFullPath(executable))
+        {
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        start.ArgumentList.Add("--verify-packaged-flow");
+        start.ArgumentList.Add(fixture);
+        using var app = Process.Start(start) ?? throw new InvalidOperationException("Could not launch packaged app");
+        var stdout = app.StandardOutput.ReadToEndAsync();
+        var stderr = app.StandardError.ReadToEndAsync();
+        try
+        {
+            await app.WaitForExitAsync(token);
+        }
+        catch (OperationCanceledException)
+        {
+            if (!app.HasExited) app.Kill(entireProcessTree: true);
+            await app.WaitForExitAsync();
+            throw;
+        }
+        finally
+        {
+            Console.Write(await stdout);
+            Console.Error.Write(await stderr);
+        }
+        Check(app.ExitCode == 0, $"Packaged app exited with code {app.ExitCode}");
+        var output = await stdout;
+        foreach (var evidence in new[] { "empty home rendered", "imported three synthetic lines",
+                     "cancelled an in-flight Core probe", "status menu reopened" })
+            Check(output.Contains(evidence, StringComparison.Ordinal), "Missing packaged-app evidence: " + evidence);
+        Check(last.Requests == 0, "Unstarted line received a request after cancellation");
+        var identity = output.Split('\n').Single(line => line.StartsWith("Core evidence: ", StringComparison.Ordinal))
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var pid = int.Parse(identity[2]);
+        var port = int.Parse(identity[3]);
+        try
+        {
+            using var core = Process.GetProcessById(pid);
+            Check(core.HasExited, "Core survived the application menu's quit action");
+        }
+        catch (ArgumentException) { /* PID no longer exists. */ }
+        using var probe = new TcpClient();
+        try
+        {
+            await probe.ConnectAsync(IPAddress.Loopback, port, token);
+            throw new InvalidOperationException("Core still listens on the mixed port after application exit");
+        }
+        catch (SocketException error) when (error.SocketErrorCode == SocketError.ConnectionRefused) { }
+        Console.WriteLine("PASS: packaged app quit through its AppKit menu; Core PID and loopback listener are gone.");
+    }
+    finally
+    {
+        stopMarker.Cancel();
+        try { await marker; }
+        catch (OperationCanceledException) when (stopMarker.IsCancellationRequested) { }
+        File.Delete(fixture + ".slow");
+        File.Delete(fixture);
+        temp.Delete();
+    }
+}
+
+static async Task MarkSlowRequestAsync(LocalProxy slow, string path, CancellationToken token)
+{
+    await slow.Request.Task.WaitAsync(token);
+    await File.WriteAllTextAsync(path, "started", token);
+}
+
 sealed class LocalProxy : IAsyncDisposable
 {
     private readonly TcpListener server = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource stop;
     private readonly Task run;
+    private int requests;
     public int Port => ((IPEndPoint)server.LocalEndpoint).Port;
+    public int Requests => Volatile.Read(ref requests);
     public TaskCompletionSource Request { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public LocalProxy(bool slow, CancellationToken token)
@@ -171,6 +276,7 @@ sealed class LocalProxy : IAsyncDisposable
                 var request = await reader.ReadLineAsync(stop.Token);
                 while (!string.IsNullOrEmpty(await reader.ReadLineAsync(stop.Token))) { }
                 if (request is null || !request.StartsWith("HEAD /probe ", StringComparison.Ordinal)) continue;
+                Interlocked.Increment(ref requests);
                 Request.TrySetResult();
                 await Task.Delay(slow ? TimeSpan.FromSeconds(7) : TimeSpan.FromMilliseconds(100), stop.Token);
                 await stream.WriteAsync("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"u8.ToArray(), stop.Token);

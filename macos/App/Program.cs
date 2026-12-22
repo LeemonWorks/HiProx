@@ -10,18 +10,19 @@ internal static class Program
 {
     private static void Main(string[] args)
     {
-        var verifyInitialState = Array.IndexOf(args, "--verify-initial-state") >= 0;
+        var fixture = args is ["--verify-packaged-flow", var path] ? Path.GetFullPath(path) : null;
+        var verifyInitialState = fixture is not null || args is ["--verify-initial-state"];
         if (verifyInitialState) _ = MacDesktop.WatchInitialStateAsync();
         NSApplication.Init();
         var application = NSApplication.SharedApplication;
         application.ActivationPolicy = NSApplicationActivationPolicy.Regular;
-        using var desktop = new MacDesktop(verifyInitialState);
+        using var desktop = new MacDesktop(verifyInitialState, fixture);
         application.Delegate = desktop;
         application.Run();
     }
 }
 
-internal sealed class MacDesktop(bool verifyInitialState) : NSApplicationDelegate
+internal sealed partial class MacDesktop(bool verifyInitialState, string? verificationFixture) : NSApplicationDelegate
 {
     private const string Bridge = """
         (() => {
@@ -58,15 +59,17 @@ internal sealed class MacDesktop(bool verifyInitialState) : NSApplicationDelegat
     private ScriptMessages? messages;
     private LocalFilePicker? filePicker;
     private NSStatusItem? status;
+    private NSMenu? applicationMenu;
     private WindowClose? windowClose;
     private DesktopSession? session;
     private bool terminating;
     private bool shutdownComplete;
+    private bool startupVerified;
 
     internal static async Task WatchInitialStateAsync()
     {
-        await Task.Delay(TimeSpan.FromSeconds(40)).ConfigureAwait(false);
-        Console.Error.WriteLine("FAIL: packaged WKWebView did not render its initial state within 40 seconds.");
+        await Task.Delay(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+        Console.Error.WriteLine("FAIL: packaged application verification exceeded 60 seconds.");
         Environment.Exit(1);
     }
 
@@ -74,7 +77,8 @@ internal sealed class MacDesktop(bool verifyInitialState) : NSApplicationDelegat
     {
         var resources = NSBundle.MainBundle.ResourcePath!;
         var view = NSUrl.FromFilename(Path.Combine(resources, "app.html"));
-        session = new DesktopSession(Path.GetFullPath(Path.Combine(resources, "..", "Helpers", "hiprox-core")));
+        session = new DesktopSession(Path.GetFullPath(Path.Combine(resources, "..", "Helpers", "hiprox-core")),
+            verificationFixture is null ? null : new Uri("http://fixture.invalid/probe"));
         session.Message += Deliver;
 
         scripts = new WKUserContentController();
@@ -107,6 +111,7 @@ internal sealed class MacDesktop(bool verifyInitialState) : NSApplicationDelegat
         var main = new NSMenu();
         var entry = new NSMenuItem("HiProx");
         var appMenu = new NSMenu("HiProx");
+        applicationMenu = appMenu;
         appMenu.AddItem(new NSMenuItem("打开 HiProx", "o", (_, _) => Open()));
         appMenu.AddItem(NSMenuItem.SeparatorItem);
         appMenu.AddItem(new NSMenuItem("退出 HiProx", "q", (_, _) => Quit()));
@@ -151,7 +156,7 @@ internal sealed class MacDesktop(bool verifyInitialState) : NSApplicationDelegat
         {
             if (terminating || web is null) return;
             var script = $"window.hiproxReceive({json});";
-            if (verifyInitialState)
+            if (verifyInitialState && !startupVerified)
             {
                 script += """
                     typeof d !== 'undefined' && d.generation === 1 && d.dead === true &&
@@ -162,8 +167,11 @@ internal sealed class MacDesktop(bool verifyInitialState) : NSApplicationDelegat
                 {
                     if (error is null && result is NSNumber { BoolValue: true })
                     {
+                        startupVerified = true;
                         Console.WriteLine("PASS: packaged AppKit/WKWebView ready, initial state received and empty home rendered.");
-                        Environment.Exit(0);
+                        if (verificationFixture is null) Environment.Exit(0);
+                        else _ = VerifyPackagedFlowAsync(verificationFixture);
+                        return;
                     }
                     Console.Error.WriteLine($"FAIL: packaged initial state did not render. {error?.LocalizedDescription}");
                     Environment.Exit(1);

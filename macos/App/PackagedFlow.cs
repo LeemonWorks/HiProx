@@ -1,0 +1,109 @@
+using AppKit;
+using Foundation;
+using System.Text.Json.Nodes;
+
+namespace HiProx.PhaseOne;
+
+internal sealed partial class MacDesktop
+{
+    // This driver uses the packaged page's controls and the same AppKit menu actions as normal use.
+    private async Task VerifyPackagedFlowAsync(string fixture)
+    {
+        try
+        {
+            var yaml = JsonValue.Create(await File.ReadAllTextAsync(fixture))!.ToJsonString();
+            await ExecuteUiAsync($$"""
+                document.querySelector("#app button[onclick*='addSource()']").click();
+                document.getElementById('url').value = {{yaml}};
+                document.getElementById('url').dispatchEvent(new Event('input', {bubbles:true}));
+                document.getElementById('readNodes').click();
+                """);
+            await WaitForUiAsync("!!document.getElementById('inCommit')", "import preview");
+            await ExecuteUiAsync("document.getElementById('inCommit').click()");
+            await WaitForUiAsync("d.lines.length === 3 && !d.busy && Number.isInteger(d.port)", "imported lines and loopback port");
+            var port = await EvaluateUiAsync("String(d.port)");
+            var pid = session?.CoreProcessId ?? throw new InvalidOperationException("Core PID missing after import");
+            Console.WriteLine($"Core evidence: {pid} {port}");
+            Console.WriteLine("PASS: packaged WKWebView previewed and imported three synthetic lines.");
+
+            await ExecuteUiAsync("""
+                [...document.querySelectorAll('#hdr button')].find(b=>b.getAttribute('onclick')?.includes("go('lines')")).click();
+                [...document.querySelectorAll('#speedQueueBar button')].find(b=>b.innerText.includes('测延迟')).click();
+                """);
+            await WaitForUiAsync("!!document.querySelector('#modal button[onclick*=confirmPlanR]')", "delay test confirmation");
+            await ExecuteUiAsync("document.querySelector('#modal button[onclick*=confirmPlanR]').click()");
+            var slowMarker = fixture + ".slow";
+            await WaitUntilAsync(() => Task.FromResult(File.Exists(slowMarker)), "second live Core request");
+            await WaitForUiAsync("d.speed.queue.running && d.speed.queue.done === 1", "completed first probe with second pending");
+            await ExecuteUiAsync("[...document.querySelectorAll('#speedQueueBar button')].find(b=>b.innerText.includes('取消队列')).click()");
+            await WaitForUiAsync("""
+                !d.speed.queue.running && d.speed.queue.cancelled && d.speed.queue.done === 1 &&
+                d.speed.queue.stages.M1 === '完成' && d.speed.queue.stages.M2 === '已取消' && d.speed.queue.stages.M3 === '已取消'
+                """, "cancelled queue and preserved result");
+            await ExecuteUiAsync("[...document.querySelectorAll('#speedQueueBar button')].find(b=>b.innerText.includes('上次结果')).click()");
+            await WaitForUiAsync("!!document.querySelector('.queue-results') && document.querySelector('#modal').innerText.includes('未完成 2')",
+                "displayed saved queue results");
+            Console.WriteLine("PASS: packaged WKWebView cancelled an in-flight Core probe and displayed preserved results.");
+
+            await OnMainThreadAsync(() =>
+            {
+                if (window is not { IsVisible: true })
+                    throw new InvalidOperationException("AppKit window is not visible before close");
+                (window.StandardWindowButton(NSWindowButton.CloseButton) ?? throw new InvalidOperationException("Native close button missing")).PerformClick(this);
+                return true;
+            });
+            await WaitUntilAsync(() => OnMainThreadAsync(() => window is { IsVisible: false } && session?.CoreProcessId == pid),
+                "closed window with Core still running");
+            await OnMainThreadAsync(() =>
+            {
+                (status?.Menu ?? throw new InvalidOperationException("Status menu missing")).PerformActionForItem(0);
+                return true;
+            });
+            await WaitUntilAsync(() => OnMainThreadAsync(() => window is { IsVisible: true } && session?.CoreProcessId == pid),
+                "window reopened from status menu");
+            await WaitForUiAsync("d.lines.length === 3 && d.speed.queue.cancelled", "state preserved after reopen");
+            Console.WriteLine("PASS: AppKit close button hid the window and the status menu reopened it with the same Core and state.");
+
+            await OnMainThreadAsync(() =>
+            {
+                (applicationMenu ?? throw new InvalidOperationException("Application menu missing")).PerformActionForItem(2);
+                return true;
+            });
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine("FAIL: " + error);
+            Environment.Exit(1);
+        }
+    }
+
+    private async Task ExecuteUiAsync(string script) =>
+        _ = await EvaluateUiAsync("(()=>{\n" + script + "\nreturn true;\n})()");
+    private Task<NSObject> EvaluateUiAsync(string script) =>
+        OnMainThreadAsync(() => web!.EvaluateJavaScriptAsync(script)).Unwrap();
+
+    private Task WaitForUiAsync(string condition, string description) =>
+        WaitUntilAsync(async () => await EvaluateUiAsync("Boolean(" + condition + ")") is NSNumber { BoolValue: true }, description);
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition, string description)
+    {
+        var stop = DateTime.UtcNow.AddSeconds(12);
+        while (DateTime.UtcNow < stop)
+        {
+            if (await condition()) return;
+            await Task.Delay(50);
+        }
+        throw new TimeoutException(description);
+    }
+
+    private Task<T> OnMainThreadAsync<T>(Func<T> action)
+    {
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        BeginInvokeOnMainThread(() =>
+        {
+            try { completion.SetResult(action()); }
+            catch (Exception error) { completion.SetException(error); }
+        });
+        return completion.Task;
+    }
+}

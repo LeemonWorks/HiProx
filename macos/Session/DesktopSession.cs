@@ -5,6 +5,10 @@ namespace HiProx.PhaseOne;
 
 public sealed class DesktopSession : IAsyncDisposable
 {
+    private static readonly HashSet<string> HomeWidgets = new(StringComparer.Ordinal)
+    {
+        "route", "sites", "mode", "health", "traffic", "events", "usage", "apps"
+    };
     private sealed record Line(string Id, string Name, string Type, Dictionary<string, object> Config);
     private sealed record Pending(string Token, Line[] Lines);
     private sealed class Batch(string[] ids)
@@ -31,7 +35,9 @@ public sealed class DesktopSession : IAsyncDisposable
     private string layout = "list";
     private string theme = "system";
     private string language = "zh";
+    private string homeLayout = "route sites mode health";
     private string? active;
+    private string? pinned;
     private int generation = 1;
     private bool importing;
     private volatile bool disposed;
@@ -82,9 +88,19 @@ public sealed class DesktopSession : IAsyncDisposable
                     if (message.TryGetProperty("ui", out var ui) && ui.ValueKind == JsonValueKind.Object)
                     {
                         if (String(ui, "Theme") is "system" or "light" or "dark") theme = String(ui, "Theme")!;
-                        if (String(ui, "Language") is "zh" or "en") language = String(ui, "Language")!;
+                        if (String(ui, "Language") is "zh" or "tw" or "en") language = String(ui, "Language")!;
+                        if (String(ui, "Layout") is { Length: <= 140 } requested)
+                            homeLayout = string.Join(' ', requested.Split(' ').Where(HomeWidgets.Contains).Distinct());
                     }
                     Publish();
+                    break;
+                case "manual":
+                case "pin":
+                    await SwitchAsync(String(message, "id"), String(message, "op") == "pin").ConfigureAwait(false);
+                    break;
+                case "auto":
+                    pinned = null;
+                    Publish("已解除主线固定，当前仍为手动切换。");
                     break;
                 case "favorite":
                     lock (sync)
@@ -224,6 +240,7 @@ public sealed class DesktopSession : IAsyncDisposable
                 core = started;
                 lines = stage.Lines;
                 active = lines[0].Id;
+                pinned = null;
                 batch = null;
                 delays.Clear();
                 favorites.Clear();
@@ -244,6 +261,37 @@ public sealed class DesktopSession : IAsyncDisposable
                 importing = false;
                 Publish();
             }
+        }
+    }
+
+    private async Task SwitchAsync(string? id, bool pin)
+    {
+        if (id is null || !lines.Any(line => line.Id == id) || core is not { } current)
+        {
+            Publish("线路尚未就绪。");
+            return;
+        }
+        lock (sync)
+        {
+            if (speedStop is not null)
+            {
+                Publish("请先取消或完成当前测速。");
+                return;
+            }
+        }
+        try
+        {
+            var delay = await new CoreDelayClient(current.Control).MeasureAsync(id, target, lifetime.Token).ConfigureAwait(false);
+            await current.SelectLineAsync(id, lifetime.Token).ConfigureAwait(false);
+            active = id;
+            pinned = pin ? id : null;
+            delays[id] = delay;
+            Publish(pin ? "主线路已固定。" : "主线路已切换。");
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception error) when (error is HttpRequestException or InvalidDataException or JsonException or OperationCanceledException)
+        {
+            Publish("线路验证或切换失败，保留当前主线路。");
         }
     }
 
@@ -323,18 +371,20 @@ public sealed class DesktopSession : IAsyncDisposable
                 ["busy"] = importing,
                 ["speedBusy"] = false,
                 ["active"] = active,
+                ["pinned"] = pinned,
                 ["networkLabel"] = "本机代理",
                 ["port"] = JsonNodes.Value(core?.ProxyPort),
                 ["runtime"] = new JsonObject
                 {
                     ["os"] = "HiProx Mac 开发版",
-                    ["core"] = "HiProx Core 1.2.1",
+                    ["core"] = "HiProx Core 1.2.2",
                     ["web"] = "WKWebView"
                 },
                 ["ui"] = new JsonObject
                 {
                     ["Theme"] = theme,
                     ["Language"] = language,
+                    ["Layout"] = homeLayout,
                     ["Color"] = "#7652da",
                     ["Density"] = "standard"
                 },
@@ -348,7 +398,7 @@ public sealed class DesktopSession : IAsyncDisposable
                     ["NotifyExit"] = true,
                     ["WarnUsage"] = true
                 },
-                ["strategy"] = new JsonObject { ["Mode"] = "stable", ["FailoverFailures"] = 3 },
+                ["strategy"] = new JsonObject { ["Mode"] = "manual", ["FailoverFailures"] = 3 },
                 ["backups"] = new JsonArray(),
                 ["areas"] = JsonNodes.FromStrings(["其他"]),
                 ["sources"] = SourceRows(),

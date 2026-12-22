@@ -52,6 +52,7 @@ partial class Pref { public bool CheckUpdates {get;set;}
  public string Backup {get;set;}="";
  public bool ReferenceCheck {get;set;}
  public List<string> SiteHosts {get;set;}=SiteProbe.Catalog.Keys.ToList();
+ public List<string> SitePins {get;set;}=new();
  public int SiteSeconds {get;set;}=30;
  public int MonitorSeconds {get;set;}
  public int Parallel {get;set;}=12;

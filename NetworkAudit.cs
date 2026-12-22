@@ -97,6 +97,14 @@ partial class Shell {
     return ips.FirstOrDefault()?.ToString();
    }catch(Exception error){result.Add(name+" · 未取得结果 "+error.GetType().Name);return null;}
   }
+  if(e?.TunOn!=true&&Engine.AdapterUp())result.Add("TUN 未开启但同名网卡仍活动，请检查是否有其他 HiProx 实例");
+  if(e==null||e.Dead){
+   try{Engine.CheckLocalPort(pref.Strategy.Port,null);}
+   catch(InvalidDataException ex){result.Add(ex.Message);}
+  }else if(pref.SmartDns.Enabled&&pref.SmartDns.Picks.Length==3){
+   try{await VerifyResolver(e,2);result.Add("节点 DNS · 测试域名可解析");}
+   catch(ResolverCheckFailed){result.Add("节点 DNS · 复核未通过，建议修复连接后复测");}
+  }
   const string host="whoami.akamai.net";
   string sys=await Resolver("系统递归出口",()=>Dns.GetHostAddressesAsync(host,limit.Token));
   if(e is {Dead:false}){

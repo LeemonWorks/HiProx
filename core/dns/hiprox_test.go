@@ -37,6 +37,20 @@ func (c *delayedRefresh) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg,
 	ans.Answer = []D.RR{&D.TXT{Hdr: D.RR_Header{Name: "fixture.invalid.", Rrtype: D.TypeTXT, Class: D.ClassINET, Ttl: 60}, Txt: []string{"ok"}}}
 	return ans, nil
 }
+func TestHiProxFreshBypassesStaleResponse(t *testing.T) {
+	c := &delayedRefresh{release: make(chan struct{}), stored: make(chan struct{}, 1)}
+	close(c.release)
+	r := &Resolver{main: []dnsClient{c}, cache: c}
+	m := new(D.Msg).SetQuestion("fixture.invalid.", D.TypeTXT)
+	answer, err := r.ExchangeFresh(context.Background(), m)
+	if err != nil || len(answer.Answer) != 1 || c.calls.Load() != 1 {
+		t.Fatalf("fresh query used cached answer: %v", err)
+	}
+	if _, err := r.ExchangeFresh(context.Background(), new(D.Msg)); err == nil {
+		t.Fatal("accepted empty question")
+	}
+}
+
 func TestHiProxStaleBurst(t *testing.T) {
 	c := &delayedRefresh{release: make(chan struct{}), stored: make(chan struct{}, 1)}
 	r := &Resolver{main: []dnsClient{c}, cache: c}

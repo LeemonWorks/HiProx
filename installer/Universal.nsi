@@ -140,6 +140,16 @@ Section "Uninstall"
  StrCmp $0 "$INSTDIR" +2
  Abort "安装目录不匹配。"
  ClearErrors
+ ReadRegStr $1 HKLM "SYSTEM\CurrentControlSet\Services\HiProxTun" "ImagePath"
+ StrCmp $1 "" tun_removed
+ ClearErrors
+ ExecShellWait "runas" "$INSTDIR\current\HiProxService.exe" "remove" SW_HIDE $2
+ IfErrors tun_error
+ IntCmp $2 0 tun_removed
+ tun_error:
+ Abort "无法移除 HiProx 网络服务，请先在诊断页卸载服务。"
+ tun_removed:
+ ClearErrors
  Delete "$INSTDIR\current\HiProx.exe"
  IfErrors 0 +2
  Abort "请先退出 HiProx。"

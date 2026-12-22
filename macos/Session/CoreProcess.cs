@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -10,6 +11,7 @@ namespace HiProx.PhaseOne;
 
 public sealed class CoreProcess : IAsyncDisposable
 {
+    private const string MainGroup = "HiProx-Session";
     private readonly Process process;
     private readonly DirectoryInfo directory;
     private bool stopped;
@@ -42,7 +44,7 @@ public sealed class CoreProcess : IAsyncDisposable
         var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var group = new JsonObject
         {
-            ["name"] = "HiProx-Session",
+            ["name"] = MainGroup,
             ["type"] = "select",
             ["proxies"] = JsonNodes.FromStrings(nodes.Select(node => (string)node["name"]))
         };
@@ -60,7 +62,7 @@ public sealed class CoreProcess : IAsyncDisposable
             ["profile"] = new JsonObject(),
             ["proxies"] = JsonNodes.FromMaps(nodes),
             ["proxy-groups"] = groups,
-            ["rules"] = JsonNodes.FromStrings(["MATCH,HiProx-Session"])
+            ["rules"] = JsonNodes.FromStrings(["MATCH," + MainGroup])
         };
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -124,6 +126,13 @@ public sealed class CoreProcess : IAsyncDisposable
             }
             throw;
         }
+    }
+
+    public async Task SelectLineAsync(string id, CancellationToken token)
+    {
+        using var content = new StringContent(new JsonObject { ["name"] = id }.ToJsonString(), Encoding.UTF8, "application/json");
+        using var response = await Control.PutAsync("proxies/" + MainGroup, content, token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
     }
 
     private async Task WaitForReadyAsync(IReadOnlyList<Dictionary<string, object>> nodes, CancellationToken token)

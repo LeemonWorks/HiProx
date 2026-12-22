@@ -43,17 +43,32 @@ partial class Engine {
   using var id=WindowsIdentity.GetCurrent();
   return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
  }
-  static bool AdapterUp()=>NetworkInterface.GetAllNetworkInterfaces().Any(a=>a.Name==DeviceName&&a.OperationalStatus==OperationalStatus.Up);
+  internal static bool AdapterUp()=>NetworkInterface.GetAllNetworkInterfaces().Any(a=>a.Name==DeviceName&&a.OperationalStatus==OperationalStatus.Up);
   internal static bool Verified(JsonElement doc,bool adapter,bool enable){
    return doc.ValueKind==JsonValueKind.Object&&doc.TryGetProperty("tun",out var t)&&t.ValueKind==JsonValueKind.Object&&
     t.TryGetProperty("enable",out var state)&&state.ValueKind==(enable?JsonValueKind.True:JsonValueKind.False)&&adapter==enable&&
     (!enable||t.TryGetProperty("device",out var device)&&device.ValueKind==JsonValueKind.String&&device.GetString()==DeviceName&&
      t.TryGetProperty("auto-route",out var ar)&&ar.ValueKind==JsonValueKind.True);
  }
- public bool AdapterMissing()=>TunOn&&!AdapterUp();
+ public bool AdapterMissing()=>TunOn&&(!AdapterUp()||ServiceTun&&serviceEnd?.IsCompleted!=false);
  public async Task SetTun(bool enable){
-  if(enable&&(!PrepareTun||!Admin()))throw new InvalidDataException("请退出后以管理员身份运行，再开启 TUN。");
+  await ChangeAdapter(enable);
+  if(!enable)return;
+  try{
+   await Shell.VerifyResolver(this,2);
+   if(Routes[0].Active is not Line line||!await VerifyTunPath(line))
+    throw new InvalidDataException("TUN 主线路复测失败，已取消切换");
+   if(!await DesktopPathReady(checkStop.Token))
+    throw new InvalidDataException("内核可用，但应用经 TUN 访问测试网站失败，已取消切换");
+  }catch{
+   try{await ChangeAdapter(false);}catch{Dispose();throw;}
+   throw;
+  }
+ }
+ async Task ChangeAdapter(bool enable){
+  if(enable&&!PrepareTun)throw new InvalidDataException("当前内核未准备 TUN 配置，请重新启用");
   if(enable&&NetworkInterface.GetAllNetworkInterfaces().Any(a=>(a.Name is DeviceName or "ProxyHelmTun")&&a.OperationalStatus==OperationalStatus.Up))throw new InvalidDataException("虚拟网卡已在使用，请先关闭其他版本的 HiProx 再试。");
+   if(ServiceTun){await SetBridge(enable);return;}
    using var timeout=CancellationTokenSource.CreateLinkedTokenSource(checkStop.Token);
    timeout.CancelAfter(10000);
    using var resp=await Api.PatchAsJsonAsync("configs",new{tun=TunConfig(enable,Strategy)},timeout.Token);

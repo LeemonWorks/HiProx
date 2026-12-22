@@ -54,7 +54,22 @@ func queryDNS(w http.ResponseWriter, r *http.Request) {
 
 	msg := dns.Msg{}
 	msg.SetQuestion(dns.Fqdn(name), qType)
-	resp, err := selected.ExchangeContext(ctx, &msg)
+	var resp *dns.Msg
+	var err error
+	fresh := scope != "" && r.URL.Query().Get("fresh") == "1"
+	if fresh {
+		live, ok := selected.(interface {
+			ExchangeFresh(context.Context, *dns.Msg) (*dns.Msg, error)
+		})
+		if !ok {
+			render.Status(r, http.StatusServiceUnavailable)
+			render.JSON(w, r, newError("fresh DNS check unavailable"))
+			return
+		}
+		resp, err = live.ExchangeFresh(ctx, &msg)
+	} else {
+		resp, err = selected.ExchangeContext(ctx, &msg)
+	}
 	if err != nil {
 		render.Status(r, http.StatusInternalServerError)
 		render.JSON(w, r, newError(err.Error()))
@@ -83,6 +98,7 @@ func queryDNS(w http.ResponseWriter, r *http.Request) {
 
 	if scope != "" {
 		responseData["resolver"] = scope
+		responseData["fresh"] = fresh
 	}
 	if len(resp.Answer) > 0 {
 		responseData["Answer"] = lo.Map(resp.Answer, rr2Json)

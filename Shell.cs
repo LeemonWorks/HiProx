@@ -10,6 +10,7 @@ partial class Shell:Window{
  Pref pref;
  Engine live,starting;
  internal Restart Resume;
+ bool safeStart=Environment.GetCommandLineArgs().Contains("--safe-mode");
  bool busy,quitting,reading,smoke,ready;
  int failures,restarts;
  DateTime nextStart,refresh=DateTime.UtcNow.AddMinutes(1),lastPoll,resetAt,connected;
@@ -36,6 +37,7 @@ partial class Shell:Window{
   Directory.CreateDirectory(Store.Root);
   if(!smoke&&!File.Exists(Store.FileOf(".hiprox-data")))File.WriteAllText(Store.FileOf(".hiprox-data"),"HiProx 4");
   pref=smoke?new():File.Exists(Store.FileOf("settings.bin"))?Store.Load<Pref>("settings.bin"):new Pref{CheckUpdates=true};
+  if(pref.Ui is {LayoutChosen:false,Layout:"sites mode health" or "sites mode health route"})pref.Ui.Layout="route sites mode health";
   if(pref.Ui is {Fast:300,Good:900,Slow:1800}){pref.Ui.Fast=150;pref.Ui.Good=250;pref.Ui.Slow=400;}
   LoadJournal();
   if(!smoke)try{book=Store.Load<ExitBook>("exits.bin");}catch(Exception ex){Log("无法读取出口历史 · "+Explain(ex));}
@@ -57,7 +59,7 @@ partial class Shell:Window{
    };
   IsVisibleChanged+=(_,_)=>SyncViewPower();StateChanged+=(_,_)=>SyncViewPower();
    InitDesktop();timer.Tick+=(_,_)=>{
-    if(Resume?.Tun==true&&live==null&&pref.Sources.Count>0&&!busy&&DateTime.UtcNow>=nextStart)
+    if(!safeStart&&Resume?.Tun==true&&live==null&&pref.Sources.Count>0&&!busy&&DateTime.UtcNow>=nextStart)
      Work(()=>Apply(pref,true,tun:true),true);
     if(!smoke&&pref.CheckUpdates&&!downloading&&readyRelease==null&&DateTime.UtcNow>=nextReleaseCheck)_=CheckRelease(true);
     Pulse();
@@ -105,7 +107,8 @@ partial class Shell:Window{
         SignalSetupReady();
        if(Resume!=null)Log("更新后已重新启动 HiProx");
        if(pref.CheckUpdates)_=CheckRelease(true);
-       if(pref.Sources.Count>0)Work(()=>Apply(pref,true,tun:Resume?.Tun));
+       if(safeStart){Resume=null;Log("安全模式 · 已暂停自动连接，请在诊断页选择修复连接");}
+       else if(pref.Sources.Count>0)Work(()=>Apply(pref,true,tun:Resume?.Tun));
       }
      }else if(ready&&msg.GetProperty("op").GetString()=="vaultRefresh"){
       // Render reads the snapshot list without starting a backup or restore operation.
@@ -236,7 +239,7 @@ partial class Shell:Window{
   System.Runtime.InteropServices.COMException=>"系统组件未响应，请重启应用后重试",
   _=>"请稍后重试，若问题持续请反馈操作步骤"
  };
- static string Explain(Exception e)=>e is InvalidDataException?e.Message:e switch{
+ static string Explain(Exception e)=>e is InvalidDataException or ResolverCheckFailed?e.Message:e switch{
   FileNotFoundException=>"未找到本地配置，请手动导入。",
   CryptographicException=>"请用保存订阅的 Windows 用户打开。",
   TaskCanceledException=>"连接超时，请稍后重试。",
@@ -259,6 +262,15 @@ partial class Shell:Window{
  }
  static string Key(Line line)=>"节点/"+line.Source+"/"+line.Name;
  static readonly string osLabel="Windows "+(OperatingSystem.IsWindowsVersionAtLeast(10,0,22000)?"11":OperatingSystem.IsWindowsVersionAtLeast(10)?"10":OperatingSystem.IsWindowsVersionAtLeast(6,3)?"8.1":OperatingSystem.IsWindowsVersionAtLeast(6,2)?"8":"7")+" · "+System.Runtime.InteropServices.RuntimeInformation.OSArchitecture;
+ string serviceLabel;
+ DateTime serviceRefresh;
+ string NetworkServiceStatus(){
+  if(DateTime.UtcNow>=serviceRefresh){
+   serviceRefresh=DateTime.UtcNow.AddSeconds(5);
+   try{serviceLabel=TunService.Status();}catch(UnauthorizedAccessException){serviceLabel="无查询权限";}
+  }
+  return serviceLabel;
+ }
  void Render(){
   if(!ready||quitting||(!IsVisible||WindowState==WindowState.Minimized)&&!smoke)return;
   var now=DateTime.UtcNow;var e=live;var main=e?.Routes[0];bool on=connectedNow;
@@ -267,7 +279,7 @@ partial class Shell:Window{
   var backups=main?.Backups.Select(x=>x.Id).ToArray();
   string route(string key)=>e?.Routes.FirstOrDefault(r=>r.Key==key)?.Active?.Id;
   if(udpKey!=PathKey){udpReport=null;udpKey=PathKey;}
-  var state=new{legacyBuild=Environment.Version.Major==6,updateVersion=availableVersion?.ToString(),releaseNotes=sentNotes==releaseNotes?null:releaseNotes,updateStatus,updateFailed,downloading,updateReady=readyRelease!=null,autoUpdates=pref.CheckUpdates,supportUrl=AuthorSupport.Url,runtime=new{os=osLabel,build=Environment.OSVersion.Version.Build,cpus=Environment.ProcessorCount,core=e?.CoreVersion,web=view.CoreWebView2.Environment.BrowserVersionString},
+  var state=new{tunService=smoke?"预览":NetworkServiceStatus(),legacyBuild=Environment.Version.Major==6,updateVersion=availableVersion?.ToString(),releaseNotes=sentNotes==releaseNotes?null:releaseNotes,updateStatus,updateFailed,downloading,updateReady=readyRelease!=null,autoUpdates=pref.CheckUpdates,supportUrl=AuthorSupport.Url,runtime=new{os=osLabel,build=Environment.OSVersion.Version.Build,cpus=Environment.ProcessorCount,core=e?.CoreVersion,web=view.CoreWebView2.Environment.BrowserVersionString},
    remoteRuleSets=RemoteRuleState(),speed=SpeedState(pref.SpeedBudgetMiB),smartDns=DnsState(),diagnosis=diagnosis,speedBusy=e?.SpeedBusy==true,mainExit=MainExitState(),monitor=MonitorState(),vault=VaultState(),strategy=pref.Strategy,ui=pref.Ui,networkLabel,sceneMode=Scene,toolsResult,lineSession=e?.LineSession,generation,busy,notice,log,boot,on,system=owned,tun=e?.TunOn==true&&!e.Dead,elevated,global=pref.Global,direct=pref.DirectMode,pathKey=PathKey,udp=udpReport,health=HealthState(),websites=SiteState(),checking=e?.Checking??false,dead=e?.Dead??true,testing=e?.Pending??0,scanning=e?.Scanning??false,remaining=e?.Remaining??0,
    rateDown,rateUp,seconds=on?(int)(now-connected).TotalSeconds:0,port=e?.Port,count=e?.Count,up=uRate,down=dRate,
    active=main?.Active?.Id,backups,pinned=main?.Pinned?.Id,preferred=main?.PreferredBackup?.Id,secondary=main?.Secondary?.Id,missing1=main?.MissingFirst?.Length>0,missing2=main?.MissingSecond?.Length>0,paused=main?.Paused==true,changing=main?.Changing,
@@ -307,7 +319,7 @@ partial class Shell:Window{
  }
   async Task Handle(JsonElement m){
    string op=m.GetProperty("op").GetString();
-   if(smoke&&op is not ("notice" or "backup2" or "clearSecond" or "stability" or "favorite" or "nodeRemark" or "remark" or "rescan" or "manual" or "backup" or "auto" or "clearBackup" or "filters" or "routing"))return;
+   if(smoke&&op is not ("notice" or "backup2" or "clearSecond" or "stability" or "favorite" or "nodeRemark" or "remark" or "rescan" or "pin" or "manual" or "backup" or "auto" or "clearBackup" or "filters" or "routing"))return;
    if(op is "subscriptionRequest" or "saveSubscriptionRequest" or "previewImport" or "vergePreview" or "commitImport" or "nodeShare" or "nodeCopy" or "nodeEdit" or "nodeDelete"){await ImportAction(m);return;}
    if(m.GetProperty("generation").GetInt32()!=generation)throw new InvalidDataException("配置已变化，请重新选择");
   if(op=="aboutLink"){OpenAboutLink(m.GetProperty("key").GetString());return;}
@@ -337,17 +349,40 @@ partial class Shell:Window{
     p.DirectMode=!p.Global&&m.TryGetProperty("direct",out var directMode)&&directMode.ValueKind==JsonValueKind.True;
     if(p.Global==pref.Global&&p.DirectMode==pref.DirectMode)return;
     if(p.Sources.Count>0){await Apply(p);return;}break;
+   case "tunServiceInstall":case "tunServiceRemove":
+    if(live?.TunOn==true)throw new InvalidDataException("请先关闭 TUN");
+    await TunService.Manage(op=="tunServiceRemove");
+    serviceRefresh=default;
+    Log(op=="tunServiceRemove"?"网络服务已卸载":"网络服务已就绪");
+    return;
+   case "repairNetwork":
+    if(p.Sources.Count==0)throw new InvalidDataException("请先添加订阅");
+    if(live?.SpeedBusy==true)throw new InvalidDataException("请先停止测速再修复");
+    p.SmartDns.Enabled=false;
+    p.Strategy=p.Strategy with{Dns="",NodeDns=""};
+    try{Engine.CheckLocalPort(p.Strategy.Port,live);}
+    catch(InvalidDataException){p.Strategy=p.Strategy with{Port=0};Log("固定端口不可用，本次修复将自动分配端口");}
+    await Apply(p,tun:false,repair:true);
+    dnsStatus="已恢复默认解析";
+    Log("已重新加载网络配置，请复测线路");
+    return;
    case "tun":
     bool enable=B("enable");
     if(live==null||live.Dead)throw new InvalidDataException("请先准备可用线路");
     if(enable==live.TunOn)return;
     if(enable)await Apply(p,tun:true);
     else{
-     try{await live.SetTun(false);CancelHealth();Log("TUN 已关闭");}
+     try{await live.SetTun(false);CancelHealth();}
      catch(Exception err){
       live.Dispose();CancelHealth();
       if(!smoke)ProxyState.Restore();
       throw new InvalidDataException("无法确认 TUN 已关闭，已停止内核 · "+Explain(err));
+     }
+     try{await Apply(p,tun:false);Log("TUN 已关闭，已重新加载普通模式 DNS");}
+     catch(Exception err){
+      live.Dispose();CancelHealth();
+      if(!smoke)ProxyState.Restore();
+      throw new InvalidDataException("TUN 已关闭，普通模式重载失败，已停止旧内核 · "+Explain(err));
      }
     }
     return;
@@ -372,6 +407,9 @@ partial class Shell:Window{
     var selection=m.GetProperty("hosts").Deserialize<string[]>()??Array.Empty<string>();
     p.SiteHosts=selection.Select(SiteProbe.Validate).Distinct().ToList();
     if(p.SiteHosts.Count>32)throw new InvalidDataException("最多 32 个网站");
+    var pinnedSites=m.TryGetProperty("pins",out var pins)?pins.Deserialize<string[]>():pref.SitePins?.ToArray();
+    p.SitePins=p.SiteHosts.Intersect(pinnedSites??Array.Empty<string>()).ToList();
+    p.SiteHosts=p.SiteHosts.OrderByDescending(p.SitePins.Contains).ToList();
     p.Ui.WebTimeout=Math.Clamp(m.GetProperty("timeout").GetInt32(),2,30);
     p.SiteSeconds=intervalSeconds;CaptureSnapshot(pref,"siteSettings");
     live?.Remember(p);Store.Save("settings.bin",p);pref=p;if(live!=null)live.Pref=p;
@@ -392,10 +430,10 @@ partial class Shell:Window{
      int total=live.Rescan(ids);
      Log($"已安排 {total} 条线路检测，保持当前线路");
     }return;
-   case "manual":case "backup":case "backup2":
-    var target=Node();await live.Manual(target,op!="manual",op=="backup2");
+   case "manual":case "pin":case "backup":case "backup2":
+    var target=Node();await live.Manual(target,op is "backup" or "backup2",op=="backup2",pin:op=="pin");
     live.Remember(pref);Store.Save("settings.bin",pref);
-    Log((op=="backup2"?"第二备用已保存 · ":op=="backup"?"首选备用已保存，地区规则优先 · ":"主线路已验证 · ")+target.Name);return;
+    Log((op=="backup2"?"第二备用已保存 · ":op=="backup"?"首选备用已保存，地区规则优先 · ":op=="pin"?"主线路已固定 · ":"主线路已切换，沿用当前策略 · ")+target.Name);return;
     case "auto":live.ResumeAuto();live.Remember(pref);Store.Save("settings.bin",pref);Log("已解除主线路指定，备用设置保持不变");return;
     case "clearBackup":case "clearSecond":
      if(live==null||live.Routes[0].Changing)throw new InvalidDataException("请等待线路就绪");

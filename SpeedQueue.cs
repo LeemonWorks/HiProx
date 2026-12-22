@@ -18,13 +18,15 @@ partial class Engine {
  int insufficient,queueLimit,queuePer,quicActive,delayCapacity;
  DateTime queueStarted,queueEnded;
  readonly Dictionary<string,object> queueResults=new();
- internal object LastResults(int generation)=>new{kind="speedResults",generation,started=queueStarted,rows=queueResults};
+ internal object LastResults(int generation){
+  lock(queueResults)return new{kind="speedResults",generation,started=queueStarted,rows=new Dictionary<string,object>(queueResults)};
+ }
  bool queueCancelled,queueSmart,queueQuick,queueBaseline,retrying;
  int retryOrigin=-1;
  string queueSource,queueCustom;
  internal static bool ConsistentDelays(List<int> samples)=>samples.Count==2&&
   Math.Abs(samples[0]-samples[1])<=Math.Max(20,Math.Min(samples[0],samples[1])/5);
- readonly Dictionary<string,string> queueStages=new();
+ readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> queueStages=new();
  internal void CancelSpeedQueue(){userCancelled=true;queueStop?.Cancel();}
 
  internal object SpeedState()=>new{
@@ -63,20 +65,24 @@ partial class Engine {
   queueCancelled=false;queueSmart=smart;queueQuick=quick;
   quicActive=0;delayCapacity=queueLimit=ParallelLimit;queuePer=perMiB;
   queueInterrupted=userCancelled=false;insufficient=0;
-  queueStarted=Now;queueEnded=default;queueResults.Clear();
+  lock(queueResults){queueStarted=Now;queueEnded=default;queueResults.Clear();}
   queueStages.Clear();
   foreach(var line in targets)queueStages[line.Id]="排队中";
   void Finish(Line line,string error,bool downloaded=false){
-   line.Bench.Error=error;
-   var r=line.Bench;
+   lock(queueResults){
+    line.Bench.Error=error;
+    var r=line.Bench;
    bool partial=error!=""&&(r.Passed>0||r.AlternateMs>0||downloaded);
    queueStages[line.Id]=partial?"部分成功":error!=""?"失败":downloaded&&r.LowConfidence?"样本不足":"完成";
    if(queueStages[line.Id]=="样本不足")insufficient++;
    queueResults[line.Id]=new{ms=r.Median,speed=downloaded?r.LastSpeed:null,low=downloaded&&r.LowConfidence,
     source=downloaded?r.SampleSource:"",error,at=Now};
+   if(r.Passed>0||r.AlternateMs>0||downloaded)ObserveProbe(line,1);
+   else if(r.DelayFailed)ObserveProbe(line,0);
    queueDone++;
    if(partial)queuePartial++;
    else if(error!="")queueFailed++;
+   }
   }
   async Task Probe(Line line,string mode,int bytes){
    if(Dead||!CheckOnline())stop.Cancel();
@@ -127,19 +133,30 @@ partial class Engine {
    var window=new ProbeBudget(limit);
    var running=new List<(Task Task,int Cost)>();
    var deferred=new Queue<Line>();
-   int quic=0;
+   int quic=0,missed=0,checkedCount=0;
+   async Task VerifyBatchNetwork(){
+    if(!TunOn&&!Pref.SmartDns.Enabled)return;
+    stop.Token.ThrowIfCancellationRequested();
+    try{await Shell.VerifyResolver(this,2).WaitAsync(stop.Token);}
+    catch(ResolverCheckFailed){
+     throw new InvalidDataException("多条线路同时失败，节点 DNS 实时复核异常。已暂停测速，可修复连接后继续未完成项");
+    }
+    if(TunOn&&!await DesktopPathReady(stop.Token))
+     throw new InvalidDataException("应用经 TUN 访问测试网站失败。已暂停测速，请检查连接后继续");
+   }
    async Task Dispatch(Line line){
     bool hy2=line.Type=="hysteria2";
-    if(hy2)quicActive++;
+    if(hy2)Interlocked.Increment(ref quicActive);
     try{await Delay(line);}
-    finally{manualParallel--;if(hy2)quicActive--;}
+    finally{Interlocked.Decrement(ref manualParallel);if(hy2)Interlocked.Decrement(ref quicActive);}
    }
    async Task Delay(Line line){
     await Probe(line,"standard",0);
     var r=line.Bench;
-    delayDone++;
-    window.Observe(r.Passed>=2&&r.Passed==r.Attempts&&r.Median<1500,limit);
-    if(r.Passed==0)queueStages[line.Id]="等待复核";
+    Interlocked.Increment(ref delayDone);
+    lock(window)window.Observe(r.Passed>=2&&r.Passed==r.Attempts&&r.Median<1500,limit);
+    if(r.Attempts==0&&r.Error!="")Finish(line,r.Error);
+    else if(r.Passed==0){Interlocked.Increment(ref missed);queueStages[line.Id]="等待复核";}
     else if(quick)Finish(line,r.Error);
     else queueStages[line.Id]="等待下载";
    }
@@ -169,7 +186,7 @@ partial class Engine {
       if(!pool.TryDequeue(out var next))break;
       int cost=next.Type=="hysteria2"?1:0;
       quic+=cost;
-      manualParallel++;
+      Interlocked.Increment(ref manualParallel);
       running.Add((Dispatch(next),cost));
      }
      stop.Token.ThrowIfCancellationRequested();
@@ -178,13 +195,23 @@ partial class Engine {
      quic-=running[index].Cost;
      running.RemoveAt(index);
      await completed;
+     if(delayDone>=12&&delayDone>=checkedCount+12&&missed*3>=delayDone*2){
+      checkedCount=delayDone;
+      await VerifyBatchNetwork();
+     }
     }
    }finally{
-    if(running.Count>0){stop.Cancel();await Task.WhenAll(running.Select(x=>x.Task));}
+    if(running.Count>0){
+     stop.Cancel();
+     // Draining probes must not replace the original DNS or TUN failure.
+     try{await Task.WhenAll(running.Select(x=>x.Task));}
+     catch(OperationCanceledException)when(stop.IsCancellationRequested){}
+    }
    }
    // Recheck complete misses after competing requests have drained.
    var misses=targets.Where(l=>queueStages[l.Id]=="等待复核").OrderBy(l=>l.Type=="hysteria2").ToArray();
    confirmTotal=misses.Length;
+   if(confirmTotal>=8&&checkedCount!=delayDone)await VerifyBatchNetwork();
    async Task Confirm(Line line){
     stop.Token.ThrowIfCancellationRequested();
     if(Dead||!CheckOnline())stop.Cancel();
@@ -200,8 +227,15 @@ partial class Engine {
     int ms=0,checks=0;
     // Screening saves requests on steady lines, never on a complete miss.
     do{
-     ms=await MeasureDelay(line,url,Math.Clamp(Pref.TimeoutSeconds,2,8),stop.Token,verifyStatus:true)??0;
+     var measured=await MeasureDelay(line,url,Math.Clamp(Pref.TimeoutSeconds,2,8),stop.Token,verifyStatus:true);
      stop.Token.ThrowIfCancellationRequested();
+     if(measured==null){
+      Interlocked.Increment(ref confirmDone);
+      r.DelayFailed=false;
+      Finish(line,"内核测速接口未返回有效结果，请检查内核运行状态");
+      return;
+     }
+     ms=measured.Value;
      checks++;r.Attempts++;
     }while(ms<=0&&r.Attempts<4);
     r.StandardAt=Now;r.DelayFailed=ms<=0;
@@ -220,15 +254,15 @@ partial class Engine {
       r.Error=alternate>0?"主测试地址无响应，备用地址可达":"主、备用测试地址均未确认响应";
      }
     }
-    confirmDone++;
+    Interlocked.Increment(ref confirmDone);
     if(quick||smart&&r.DelayFailed&&r.AlternateMs==0)Finish(line,r.Error);
     else queueStages[line.Id]="等待下载";
    }
    // Keep the next confirmation moving even when one VLESS route uses the full timeout.
-   var review=new Queue<Line>(misses);
+   var review=new System.Collections.Concurrent.ConcurrentQueue<Line>(misses);
    async Task Review(){
     try{while(review.TryDequeue(out var line))await Confirm(line);}
-    finally{manualParallel--;}
+    finally{Interlocked.Decrement(ref manualParallel);}
    }
    int workers=manualParallel=Math.Min(misses.Length,2);
    await Task.WhenAll(Enumerable.Range(0,workers).Select(_=>Review()));

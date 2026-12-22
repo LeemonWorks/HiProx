@@ -1,4 +1,4 @@
-sealed class ResolverCheckFailed(int group):Exception {
+sealed class ResolverCheckFailed(int group):Exception(DnsProbe.Groups[group]+" DNS 复核失败，请检查解析设置或在诊断页修复连接") {
  internal int Group=>group;
 }
 partial class Pref {
@@ -19,6 +19,18 @@ sealed class ResolverPlan {
   foreach(var raw in Candidates)DnsProbe.Servers(raw);
   if(Picks.Length==3)for(int i=0;i<3;i++)if(!DnsProbe.Servers(Candidates[i]).Contains(Picks[i]))throw new InvalidDataException("所选 DNS 不在候选中");
   if(!Suffixes().Any())throw new InvalidDataException("至少填写一个国内域名后缀");
+ }
+ internal async Task<bool> RecoverNode(string key,CancellationToken token,Func<string,Task<DnsReading>> test){
+  if(!Enabled||Picks.Length!=3)return false;
+  var alternatives=DnsProbe.Servers(Candidates[2]).Where(x=>x!=Picks[2]).ToArray();
+  var results=await Task.WhenAll(alternatives.Select(test));
+  token.ThrowIfCancellationRequested();
+  var best=results.Where(r=>r.Error=="").OrderBy(r=>r.Connect+r.Ms).FirstOrDefault();
+  if(best==null)return false;
+  Picks=(string[])Picks.Clone();
+  Picks[2]=best.Server;
+  if(!string.IsNullOrEmpty(key)&&(Networks.Count<32||Networks.ContainsKey(key)))Networks[key]=Picks;
+  return true;
  }
  internal void Configure(Map cfg,bool tun,bool v6){
   if(!Enabled||Picks.Length!=3)return;
@@ -71,12 +83,12 @@ partial class Shell {
   }
  }
  int networkGeneration;
- object DnsState()=>new{applied=pref.SmartDns.Enabled&&pref.SmartDns.Picks.Length==3&&live is {Dead:false},verified=dnsVerified&&live is {Dead:false},plan=new{pref.SmartDns.Enabled,pref.SmartDns.Minutes,pref.SmartDns.Candidates,pref.SmartDns.Picks,pref.SmartDns.Domestic},rows=dnsRows,status=dnsStatus,time=dnsTime,running=dnsRunning};
+ object DnsState()=>new{effective=live is {TunOn:true,Dead:false}&&pref.SmartDns.Enabled?pref.SmartDns.Picks.Select(Engine.TunResolver).ToArray():null,applied=pref.SmartDns.Enabled&&pref.SmartDns.Picks.Length==3&&live is {Dead:false},verified=dnsVerified&&live is {Dead:false},plan=new{pref.SmartDns.Enabled,pref.SmartDns.Minutes,pref.SmartDns.Candidates,pref.SmartDns.Picks,pref.SmartDns.Domestic},rows=dnsRows,status=dnsStatus,time=dnsTime,running=dnsRunning};
  void DnsNetworkChanged(){
   networkGeneration++;Array.Clear(coreFailures);dnsVerified=false;dnsTime="";if(pref.SmartDns.Enabled)dnsStatus="网络变化 · 等待复核";dnsStats.Clear();dnsRows=Array.Empty<DnsReading>();nextDns=DateTime.UtcNow.AddSeconds(8);
  }
  void DnsTick(){
-  if(!smoke&&!quitting&&!readingProfile&&!netChanged&&pref.SmartDns.Enabled&&!dnsRunning&&!busy&&live is {Dead:false}&&DateTime.UtcNow>=nextDns)
+  if(!smoke&&!quitting&&!readingProfile&&live?.SpeedBusy!=true&&!netChanged&&pref.SmartDns.Enabled&&!dnsRunning&&!busy&&live is {Dead:false}&&DateTime.UtcNow>=nextDns)
    _=RankDns(pref.Copy());
  }
  async Task ConfigureDns(JsonElement m){
@@ -192,21 +204,51 @@ partial class Shell {
   }catch(Exception)when(quitting){}
   finally{dnsRunning=false;if(!quitting)Render();}
  }
+ async Task CheckCommonFailure(Engine engine){
+  if(!engine.StrategyOnline){Log("本机网络不可用，请先检查网络连接");return;}
+  if(!pref.SmartDns.Enabled||pref.SmartDns.Picks.Length!=3){
+   Log("请检查节点 DNS、测速地址和本机网络，暂不能判定为节点故障");return;
+  }
+  int epoch=networkGeneration;
+  try{await VerifyResolver(engine,2);}
+  catch(ResolverCheckFailed){
+   if(quitting||epoch!=networkGeneration||engine!=live||engine.Dead)return;
+   dnsVerified=false;
+   dnsStatus="节点 DNS 复核失败，正在验证备用";
+   var p=pref.Copy();
+   var ct=dnsShutdown.Token;
+   if(!await p.SmartDns.RecoverNode(networkId,ct,s=>DnsProbe.Measure(2,s,ct))){
+    dnsStatus="节点 DNS 和备用均未通过，请尝试修复连接";Log(dnsStatus);return;
+   }
+   if(quitting||epoch!=networkGeneration||engine!=live||engine.Dead)return;
+   try{await Apply(p,verifyDns:true);dnsStatus="已切换备用 DNS 并复核线路";Log(dnsStatus);}
+   catch{dnsStatus="备用 DNS 或线路复核失败，保留原配置";throw;}
+   return;
+  }
+  Log("节点 DNS 测试域名解析正常，请检查测速地址和线路连接");
+ }
  internal static Task VerifyResolvers(Engine e)=>Task.WhenAll(Enumerable.Range(0,ResolverPlan.Scopes.Length).Select(i=>VerifyResolver(e,i)));
  internal static async Task VerifyResolver(Engine e,int group){
-  for(int attempt=0;attempt<2;attempt++){
-   try{if((await QueryCore(e,DnsProbe.Hosts[group],ResolverPlan.Scopes[group])).Any(DnsProbe.Public))return;}
-   catch(Exception ex)when(ex is HttpRequestException or OperationCanceledException or JsonException or FormatException){}
+  async Task<bool> Fresh(string host){
+   try{return (await QueryCore(e,host,ResolverPlan.Scopes[group])).Any(DnsProbe.Public);}
+   catch(Exception ex)when(ex is HttpRequestException or OperationCanceledException or JsonException or FormatException or ObjectDisposedException){return false;}
+  }
+  // One cached hostname must not mask a broken upstream after TUN changes routing.
+  var hosts=group==2?DnsProbe.Hosts:new[]{DnsProbe.Hosts[group]};
+  for(int attempt=0;attempt<2&&!e.Closed;attempt++){
+   var checks=await Task.WhenAll(hosts.Select(Fresh));
+   if(checks.Count(ok=>ok)>hosts.Length/2)return;
    if(attempt==0)await Task.Delay(350);
   }
   throw new ResolverCheckFailed(group);
  }
  static async Task<IPAddress[]> QueryCore(Engine e,string host,string scope=null){
-  using var limit=new CancellationTokenSource(6500);
+  using var limit=new CancellationTokenSource(scope=="node"?2500:6500);
   var path="dns/query?name="+Uri.EscapeDataString(host)+"&type=A";
-  if(scope!=null)path+="&hiprox-resolver="+scope;
+  if(scope!=null)path+="&hiprox-resolver="+scope+"&fresh=1";
   using var body=JsonDocument.Parse(await e.Api.GetStringAsync(path,limit.Token));
-  if(scope!=null&&(!body.RootElement.TryGetProperty("resolver",out var selected)||selected.GetString()!=scope))return Array.Empty<IPAddress>();
+  if(scope!=null&&(!body.RootElement.TryGetProperty("resolver",out var selected)||selected.GetString()!=scope||
+   !body.RootElement.TryGetProperty("fresh",out var fresh)||fresh.ValueKind!=JsonValueKind.True))return Array.Empty<IPAddress>();
   if(!body.RootElement.TryGetProperty("Answer",out var answers))return Array.Empty<IPAddress>();
   return answers.EnumerateArray().Where(x=>x.GetProperty("type").GetInt32()==1)
    .Select(x=>IPAddress.Parse(x.GetProperty("data").GetString())).ToArray();

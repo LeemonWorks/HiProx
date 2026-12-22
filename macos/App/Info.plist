@@ -5,8 +5,8 @@
   <key>CFBundleName</key><string>HiProx Mac Phase 1</string>
   <key>CFBundleDisplayName</key><string>HiProx Mac 开发版</string>
   <key>CFBundleIdentifier</key><string>com.leemonworks.hiprox.macos.phase1</string>
-  <key>CFBundleShortVersionString</key><string>5.1.1</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleShortVersionString</key><string>5.1.2</string>
+  <key>CFBundleVersion</key><string>3</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>

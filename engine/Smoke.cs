@@ -136,7 +136,7 @@ class Smoke {
    var route=sticky.Routes[0];
    var a=sticky.Lines[0];var b=sticky.Lines[1];var c=sticky.Lines[2];
    mock.Delay[a.Id]=50;mock.Delay[b.Id]=20;mock.Delay[c.Id]=200;
-   await sticky.Manual(a,false);await sticky.Probe(b);await sticky.Probe(c);
+   await sticky.Manual(a,false,pin:true);await sticky.Probe(b);await sticky.Probe(c);
    Check(route.Backups.SequenceEqual(new[]{b,c}),"initial backup order");
     for(int i=0;i<21;i++){b.Q.Add(800,DateTime.UtcNow);c.Q.Add(10,DateTime.UtcNow);}
     Check(c.Q.Score>b.Q.Score&&route.Backups.SequenceEqual(new[]{b,c}),"backup order churned on latency");
@@ -201,7 +201,7 @@ class Smoke {
     using(var test=FixtureEngine(fallbackPref,log,fallbackApi,()=>optimizationClock)){
    var route=test.Routes[0];var a=test.Lines[0];var b=test.Lines[1];
    fallbackApi.Delay[a.Id]=800;fallbackApi.Delay[b.Id]=40;
-   await test.Manual(a,false);test.ResumeAuto();
+   await test.Manual(a,false,pin:true);test.ResumeAuto();
    Check(fallbackApi.Probes[a.Id]==2&&a.Q.Failures==0,"alternate target failed");
    await test.Manual(b,true);
    for(int i=0;i<6;i++){await test.Probe(a);await test.Probe(b);await test.Decide(route);}
@@ -231,7 +231,7 @@ class Smoke {
 
   await e.Probe(fast);await e.Probe(outside);await e.Decide(split);
   api.Blocked=main.Id;
-  var manual=e.Manual(main,false);
+  var manual=e.Manual(main,false,pin:true);
   try{
    Check(r.Changing&&main.Testing&&!manual.IsCompleted,"manual probe did not reserve main route");
    await e.Decide(r);
@@ -242,8 +242,11 @@ class Smoke {
   await manual;
   api.Blocked=null;
   Check(r.Active==main&&r.Pinned==null,"resume during manual probe restored pin");
-
+  await e.Manual(fast,false,pin:true);
   await e.Manual(main,false);
+  Check(r.Active==main&&r.Pinned==null,"switching must release the old pin without locking the new line");
+
+  await e.Manual(main,false,pin:true);
   await e.Manual(preferred,true);
   await Reject(e.Manual(e.Lines[4],true),"同签名");
   await Reject(e.Manual(e.Lines[5],false),"过滤");
@@ -269,12 +272,12 @@ class Smoke {
     Check(r.Pinned==null,"resume did not release the pin");
    api.Delay[main.Id]=3000;
   }
-  await e.Manual(main,false);
+  await e.Manual(main,false,pin:true);
   int probes=api.Probes[preferred.Id];
   await FailMain();
   Check(r.Active==preferred&&r.PreferredBackup==main&&api.Probes[preferred.Id]==probes+1,"first backup was not retested and promoted");
 
-  await e.Manual(main,false);
+  await e.Manual(main,false,pin:true);
   await e.Manual(preferred,true);
   api.Delay[preferred.Id]=0;
   probes=api.Probes[preferred.Id];
@@ -284,13 +287,13 @@ class Smoke {
   await FailMain();
   Check(r.Active==fast&&api.Probes[preferred.Id]==probes+4,"failed backup retest did not fall back to another line");
 
-  await e.Manual(main,false);
+  await e.Manual(main,false,pin:true);
   await e.Manual(outside,true);
   probes=api.Probes[outside.Id];
   await FailMain();
   Check(r.Active==fast&&r.PreferredBackup==outside&&api.Probes[outside.Id]==probes,"first backup bypassed the regional preference");
 
-  await e.Manual(main,false);
+  await e.Manual(main,false,pin:true);
   fast.Q.Add(0,DateTime.UtcNow);
   await FailMain();
   Check(r.Active==outside&&api.Probes[outside.Id]==probes+1,"non-strict route did not fall back outside the region");
@@ -322,7 +325,7 @@ class Smoke {
     var route=e.Routes[0];var a=e.Lines[0];var b=e.Lines[1];
     api.Delay[a.Id]=3000;api.Delay[b.Id]=20;
     Check(e.QualityRank(a)==null,"unmeasured rank");
-    await e.Manual(a,false);e.ResumeAuto();
+    await e.Manual(a,false,pin:true);e.ResumeAuto();
     Check(e.QualityRank(a) is >0 and <20,"one sample earned excessive points");
     await e.Manual(b,true);
     for(int i=0;i<4;i++){
@@ -441,7 +444,7 @@ class Smoke {
    using(var e=FixtureEngine(new Pref{Global=true,Sources=p.Sources},log,api,()=>clock)){
     var route=e.Routes[0];var a=e.Lines[0];var b=e.Lines[1];
     foreach(var l in e.Lines)api.Delay[l.Id]=20;
-    await e.Manual(a,false);e.ResumeAuto();
+    await e.Manual(a,false,pin:true);e.ResumeAuto();
     await e.Manual(b,true);
     api.Delay[a.Id]=0;
     e.Alternate="https://FIRST.invalid./another-path";
@@ -475,7 +478,7 @@ class Smoke {
     Check(route.Active==b&&api.Switches==2,"confirmed fault did not promote the freshly verified backup");
     api.Delay[a.Id]=20;
     api.LoseReadback=true;
-    await Reject(e.Manual(a,false),"内核未能完成线路切换");
+    await Reject(e.Manual(a,false,pin:true),"内核未能完成线路切换");
     Check(route.Active==b&&api.Selected["MAIN"]==a.Id,"failed readback committed an unconfirmed selector");
     clock=clock.AddSeconds(5);
     await e.Decide(route);
@@ -793,7 +796,18 @@ class Smoke {
    var resolverConfig=new Map();resolverFixture.Configure(resolverConfig,false,false);
    var resolverPolicy=(Map)resolverConfig["dns"];
    Check(((string[])resolverPolicy["proxy-server-nameserver"]).Single()==resolverFixture.Picks[2],"node resolver binding");
-   file.WriteLine("DNS ranking, profile identity and resolver bindings PASS");
+   var savedPicks=resolverFixture.Picks;
+   Check(!await resolverFixture.RecoverNode("fixture",CancellationToken.None,
+    s=>Task.FromResult(new DnsReading("节点",s,0,0,"timeout")))&&resolverFixture.Picks==savedPicks,"keep DNS on total failure");
+   Check(await resolverFixture.RecoverNode("fixture",CancellationToken.None,
+    s=>Task.FromResult(new DnsReading("节点",s,5,10,s=="223.5.5.5"?"":"timeout"))),"DNS backup not selected");
+   Check(resolverFixture.Picks[2]=="223.5.5.5"&&savedPicks[2]=="119.29.29.29"&&
+    resolverFixture.Networks["fixture"].SequenceEqual(resolverFixture.Picks),"DNS recovery mutated old profile");
+   resolverFixture.Configure(resolverConfig,true,false);
+   Check((string)((Map)resolverConfig["dns"])["enhanced-mode"]=="fake-ip","TUN DNS mode");
+   resolverFixture.Configure(resolverConfig,false,false);
+   Check((string)((Map)resolverConfig["dns"])["enhanced-mode"]=="redir-host","ordinary DNS mode");
+   file.WriteLine("DNS recovery, TUN modes, ranking, profile identity and resolver bindings PASS");
    var sampleQuality=new Quality();var now=DateTime.UtcNow;
    foreach(var ms in new[]{72,83,700})sampleQuality.Add(ms,now);
    Check(sampleQuality.DisplayMs==83&&sampleQuality.LastMs==700,"median");
@@ -846,7 +860,18 @@ class Smoke {
     var nodes51=Enumerable.Range(1,99).Select(i=>" - {name: Test"+i+", type: http, server: 127.0.0.1, port: "+port51+", username: qa"+i+", password: fixture}");
     var sample51=new Pref{Global=true,Sources={new("queue","","proxies:\n"+string.Join("\n",nodes51),DateTime.UtcNow)}};
     using(var batch=new Engine(sample51,file.WriteLine){NetworkAvailable=()=>true,TestUrl="http://192.0.2.1/generate_204",Alternate="http://192.0.2.2/generate_204"}){
-     await batch.Start();
+     var distinct=batch.Lines.DistinctBy(line=>line.Signature).Take(3).ToArray();
+    Check(distinct.Length==3,"independent test routes missing");
+    {
+     for(int j=0;j<4;j++)batch.ObserveProbe(distinct[0],0);
+     Check(!batch.CommonProbeFailure,"one failing route caused common failure");
+     foreach(var line in distinct)batch.ObserveProbe(line,0);
+     Check(batch.CommonProbeFailure,"common failure missed");
+     batch.ObserveProbe(distinct[0],12);
+     Check(!batch.CommonProbeFailure,"successful probe must clear common failure");
+     file.WriteLine("common failure detection PASS");
+    }
+    await batch.Start();
      var ids=batch.Lines.Where(l=>!l.Excluded).Select(l=>l.Id).ToArray();
      Check(ids.Length==99,"99 local routes");
      var active=batch.Routes[0].Active;
@@ -855,6 +880,16 @@ class Smoke {
      file.WriteLine("99 local routes done "+state.GetProperty("done")+" failed "+state.GetProperty("failed"));
      Check(!batch.SpeedBusy&&state.GetProperty("done").GetInt32()==99&&state.GetProperty("failed").GetInt32()==0&&batch.Routes[0].Active==active,"99 quick queue");
      file.WriteLine("99 local routes queue PASS");
+     // The fixture serves HTTP 200 instead of 204 and has no configured DNS worker.
+     // This forces a shared failure without sending probes to public resolvers.
+     batch.TestUrl="http://192.0.2.1/check-ip";
+     batch.Pref.SmartDns=new(){Enabled=true,Picks=new[]{"223.5.5.5","tls://9.9.9.9","119.29.29.29"}};
+     await Reject(batch.RunSpeedQueue(ids,()=>{},quick:true),"节点 DNS 实时复核异常");
+     var stopped=JsonSerializer.SerializeToElement(batch.SpeedState());
+     Check(!batch.SpeedBusy&&stopped.GetProperty("interrupted").GetBoolean()&&
+      stopped.GetProperty("delayDone").GetInt32()<ids.Length&&stopped.GetProperty("failed").GetInt32()==0,
+      "shared outage must not mark every route dead");
+     file.WriteLine("common outage early stop PASS");
     }
    p.AI="日本";p.Exclude.Add("出口重复");
    p.Rules=new(){
@@ -869,7 +904,16 @@ class Smoke {
    global.SmartDns=new(){Enabled=true,Picks=new[]{"223.5.5.5","tls://9.9.9.9","119.29.29.29"}};
    using(var all=new Engine(global,file.WriteLine){NetworkAvailable=()=>true,TestUrl="http://192.0.2.1/generate_204",Alternate="http://192.0.2.1/generate_204"}){
     Check(all.Routes.Count==1&&Engine.BuildRules(global).Last()=="MATCH,MAIN","global selection");
+    var tunFixture=new Map();
+    global.SmartDns.Configure(tunFixture,true,true);
+    var tunDns=(Map)tunFixture["dns"];
+    all.ConfigureTunResolvers(tunDns);
+    Check(((string[])tunDns["proxy-server-nameserver"]).Single()=="https://doh.pub/dns-query"&&
+     ((string[])tunDns["direct-nameserver"]).Single()=="https://223.5.5.5/dns-query"&&
+     global.SmartDns.Picks[2]=="119.29.29.29","TUN should isolate encrypted DNS from saved picks");
+    Check(!await all.DesktopPathReady(CancellationToken.None),"ordinary mode cannot pass TUN path validation");
     await all.Start();await all.Warm();
+    Check(await all.VerifyTunPath(all.Routes[0].Active),"post-switch route probe");
     Check(all.SiteReady&&await all.BindSite(Engine.SiteCompareGroup,all.Lines.First(),CancellationToken.None)!=null,"site group unavailable");
     file.WriteLine("smart DNS core + web group PASS");
     if(Environment.GetEnvironmentVariable("HIPROX_DNS_PUBLIC_QA")=="1"){
@@ -959,7 +1003,14 @@ class Smoke {
     await all.RunSpeedQueue(ids51,()=>{},quick:true);
     var done51=JsonSerializer.SerializeToElement(all.SpeedState());
     Check(!done51.GetProperty("cancelled").GetBoolean()&&!done51.GetProperty("running").GetBoolean()&&done51.GetProperty("done").GetInt32()==2&&!all.SpeedBusy&&group.Active==active51,"queue rerun");
-    var snapshot=JsonSerializer.Serialize(all.LastResults(1));
+    var independent=all.LastResults(1);
+    var snapshot=JsonSerializer.Serialize(independent);
+    for(int repeat=0;repeat<5;repeat++){
+     await all.RunSpeedQueue(ids51,()=>{},quick:true);
+     Check(JsonSerializer.SerializeToElement(all.LastResults(1)).GetProperty("rows").EnumerateObject().Count()==2,"queue lost a result");
+     Check(snapshot==JsonSerializer.Serialize(independent),"prior queue snapshot mutated");
+    }
+    snapshot=JsonSerializer.Serialize(all.LastResults(1));
     await all.Benchmark(other,"standard");
     Check(snapshot==JsonSerializer.Serialize(all.LastResults(1))&&JsonSerializer.SerializeToElement(all.LastResults(1)).GetProperty("rows").EnumerateObject().Count()==2,"independent queue snapshot");
     file.WriteLine("queue cancellation, interruption, repeat, snapshot, idle and active route PASS");

@@ -1,6 +1,10 @@
-# HiProx Core 1.2.1
+# HiProx Core 1.2.2
 
 HiProx 的 Windows x64 内核基于 [MetaCubeX/Mihomo v1.19.33](https://github.com/MetaCubeX/mihomo/tree/3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8)。保留上游著作权及 GPL v3 许可。此目录中的上游 README、Makefile 和工作流仅作上游参考。HiProx 发行构建使用 build-hiprox.ps1。
+
+## 2026-12-22 的修改
+
+显式解析器验证请求在 /dns/query 中同时设置 hiprox-resolver 和 fresh=1，可跳过本地应答缓存。正常解析继续使用缓存。构建脚本同时生成只接收本地转发参数的 HiProxService.exe，服务校验配套内核的 SHA-256。两个文件必须一起构建和更新。
 
 ## 2026-12-17 的修改
 
@@ -16,7 +20,7 @@ LeemonWorks 修改了 component/dialer/dialer.go 的竞争拨号取消和双栈�
 
 ## 构建
 
-在此目录执行 PowerShell 7 命令 ./build-hiprox.ps1 -Test。输出 dist/mihomo.exe，保留文件名以兼容原安装路径。运行 mihomo.exe -v 应包含 HiProx-Core-1.2.1+Mihomo-1.19.33。
+在此目录执行 PowerShell 7 命令 ./build-hiprox.ps1 -Test。输出 dist/mihomo.exe 和 dist/HiProxService.exe。运行 mihomo.exe -v 应包含 HiProx-Core-1.2.2+Mihomo-1.19.33。
 
 工具链使用 [MetaCubeX Go](https://github.com/MetaCubeX/go/releases/tag/build) 的 go1.26.windows-amd64.zip，版本 go1.26.12，SHA-256 为 B35D43E1DF1B351B404821565A699F2A37DF2534C224956B947FE1FC2DBD1D77。上游可能替换同名资产。可用 -ToolchainZip 指定本地相同归档。构建脚本核验工具链和模块，依赖版本见 go.mod 和 go.sum。
 
