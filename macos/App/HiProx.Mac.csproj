@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-macos</TargetFramework>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>HiProx.Mac</AssemblyName>
+    <ApplicationTitle>HiProx Mac 开发版</ApplicationTitle>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Session/HiProx.PhaseOne.Session.csproj" />
+    <BundleResource Include="$(HiProxView)" LogicalName="app.html" />
+    <BundleResource Include="../../LICENSE" LogicalName="LICENSE" />
+    <BundleResource Include="../../THIRD_PARTY_NOTICES.md" LogicalName="THIRD_PARTY_NOTICES.md" />
+    <BundleResource Include="../../licenses/*.txt" LogicalName="licenses/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <Target Name="CheckMacInputs" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(RuntimeIdentifier)' != 'osx-arm64' and '$(RuntimeIdentifier)' != 'osx-x64'" Text="Select osx-arm64 or osx-x64." />
+    <Error Condition="!Exists('$(HiProxView)')" Text="Use macos/package.sh to prepare the Windows 5.1.1 view and HiProx Core." />
+  </Target>
+</Project>

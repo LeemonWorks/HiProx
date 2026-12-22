@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup>
+<TargetFramework>net8.0</TargetFramework>
+<LangVersion>12.0</LangVersion>
+<Nullable>disable</Nullable>
+<ImplicitUsings>disable</ImplicitUsings>
+<AssemblyName>HiProx.PhaseOne</AssemblyName>
+<RootNamespace>HiProx.PhaseOne</RootNamespace>
+</PropertyGroup>
+<ItemGroup>
+<Compile Include="../../ImportCodec.cs" Link="ImportCodec.cs" />
+<PackageReference Include="YamlDotNet" Version="16.3.0" />
+</ItemGroup>
+</Project>

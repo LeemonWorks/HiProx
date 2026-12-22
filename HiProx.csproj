@@ -20,6 +20,7 @@
 </PropertyGroup>
 <ItemGroup>
 <Compile Remove="installer/**/*.cs" />
+<Compile Remove="macos/**/*.cs" />
 <Compile Condition="'$(EnableChecks)'!='true'" Remove="engine/Smoke.cs;engine/SiteChecks.cs;engine/RuleChecks.cs;UiTest.cs;PreviewChecks.cs;ImportCases.cs" />
 <PackageReference Condition="'$(Legacy)'=='true'" Include="System.Text.Json" Version="8.0.6" />
 <EmbeddedResource Remove="installer/**/*" />
