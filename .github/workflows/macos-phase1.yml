@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 20
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-      PACKAGE: HiProx-macOS-5.1.2-phase1-x64.zip
+      PACKAGE: HiProx-macOS-5.1.2-build4-x64.zip
     steps:
       - uses: actions/checkout@v6
         with:
@@ -53,7 +53,7 @@ jobs:
           dotnet-version: 8.0.408
       - uses: actions/download-artifact@v7
         with:
-          name: HiProx-macOS-5.1.2-phase1-x64
+          name: HiProx-macOS-5.1.2-build4-x64
           path: macos/dist
       - name: Verify the same x64 package on macOS 15
         shell: bash

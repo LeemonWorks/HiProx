@@ -24,7 +24,7 @@ if [[ $(go env GOVERSION) != go1.26.12 ]]; then
     exit 2
 fi
 
-artifact="HiProx-macOS-5.1.2-phase1-$1.zip"
+artifact="HiProx-macOS-5.1.2-build4-$1.zip"
 if [[ -e "$output/$artifact" || -e "$output/$artifact.sha256" ]]; then
     echo "Output already exists. Choose a new output directory." >&2
     exit 2

@@ -4,13 +4,14 @@
 
 ## 当前可用范围
 
-- 同一份 5.1.2 Web UI。粘贴节点链接或配置、选本地文件、预览和确认导入。Mac 使用同一份 `ImportCodec.cs`。导入结果和首页组件设置保留在本次会话，重新导入会替换线路。
+- 同一份 5.1.2 Web UI。HTTPS 订阅与本地配置可以预览和确认导入。HTTPS 下载复用现有下载器，支持直接连接、经本地代理和自动方式，并可管理请求头。手动更新失败时保留旧缓存，线路明显减少或主线丢失需确认。
+- 订阅缓存、界面偏好、主线路、收藏、测速预算和最近 30 天的测速历史写入本机配置。密钥存放于 macOS 钥匙串，配置文件加密后原子替换，重启使用已缓存线路。
 - 导入后启动同一份 Core 的对应平台二进制。系统代理、TUN、网卡 DNS 与路由保持原状。内核绑定回环端口，控制接口每次启动生成凭据，通过标准输入接收配置。
-- 「线路」内的延迟测试和取消使用真实 Core 请求。保留已完成结果，取消后停止剩余派发。阶段一用串行延迟队列，Windows 完整动态并发和下载测速仍待迁移。
+- 「线路」支持快速、智能、深度、基准，以及单项 TCP、首次响应和下载。下载走独立的 Core 测速选择组，遵循正文预算，取消保留已完成读数。上次结果可继续未完成或重测异常。
 - 验证线路后可固定或手动切换。手动切换解除上一次固定，阶段一使用手动策略。
 - 关闭窗口时保留 Core，菜单栏或 Dock 重开窗口。退出时取消队列并清理子进程。Mac 的红色窗口按钮、⌘W、⌘Q、WKWebView 与退出行为需要在 Mac 原生验证。
 
-远程 HTTPS 订阅下载、数据持久化、下载测速、自动选线及系统代理/TUN 授权属于后续阶段。最低部署系统在开发包内暂设 macOS 15，仍待正式支持范围确认。
+自动下载测速、后台订阅刷新、订阅二维码分享、自动选线和系统代理/TUN 授权仍待接入。最低部署系统在开发包内暂设 macOS 15。
 
 ## Windows 本地验证
 
@@ -28,7 +29,7 @@ node --test view-test.cjs rules-test.cjs udp-risk-test.cjs
 
 | 主机 | 命令 | 产物 |
 |---|---|---|
-| Apple Silicon | `bash macos/package.sh arm64` | `macos/dist/HiProx-macOS-5.1.2-phase1-arm64.zip` |
-| Intel | `bash macos/package.sh x64` | `macos/dist/HiProx-macOS-5.1.2-phase1-x64.zip` |
+| Apple Silicon | `bash macos/package.sh arm64` | `macos/dist/HiProx-macOS-5.1.2-build4-arm64.zip` |
+| Intel | `bash macos/package.sh x64` | `macos/dist/HiProx-macOS-5.1.2-build4-x64.zip` |
 
-这两条命令是第一阶段内部构建入口。CI 解包最终制品，先检查 WKWebView 首帧，再用合成回环配置驱动包内界面完成导入、实际测速取消、AppKit 关窗与菜单栏重开，并检查应用菜单退出后 Core PID 和监听端口消失。Intel 同一 ZIP 还会在 macOS 15 原生运行器执行这些检查。
+这两条命令是内部构建入口。CI 解包最终制品，驱动 WKWebView 完成导入、测速取消与智能下载，检查关窗、菜单栏重开和退出清理，并重启包内 App 验证加密配置恢复。自动化使用临时密钥测试配置加密与恢复，真实钥匙串提示还需对应 Mac 上验收。Intel 同一 ZIP 也在 macOS 15 原生运行器执行这套检查。

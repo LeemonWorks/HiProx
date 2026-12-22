@@ -9,6 +9,9 @@
 </PropertyGroup>
 <ItemGroup>
 <Compile Include="../../ImportCodec.cs" Link="ImportCodec.cs" />
-<PackageReference Include="YamlDotNet" Version="16.3.0" />
+<Compile Include="../../SubscriptionDownload.cs" Link="SubscriptionDownload.cs" />
+<Compile Include="../../SubscriptionNames.cs" Link="SubscriptionNames.cs" />
+<Compile Include="../../engine/SubscriptionUsage.cs" Link="SubscriptionUsage.cs" />
+<PackageReference Include="YamlDotNet" Version="18.1.2" />
 </ItemGroup>
 </Project>

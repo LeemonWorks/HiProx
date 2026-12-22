@@ -78,6 +78,7 @@ jobs:
           set -euo pipefail
           node --test view-test.cjs rules-test.cjs udp-risk-test.cjs | tee verification/frontend.txt
           dotnet run -c Release --project macos/Smoke/HiProx.PhaseOne.Smoke.csproj | tee verification/shared.txt
+          dotnet run -c Release --project macos/SpeedSmoke/HiProx.PhaseOne.SpeedSmoke.csproj | tee verification/speed.txt
           dotnet run -c Release --project macos/Integration/HiProx.PhaseOne.Integration.csproj -- --verify-startup-contract | tee verification/startup-contract.txt
       - name: Build and package native binaries
         shell: bash
@@ -92,7 +93,7 @@ jobs:
           BUILD_ARCH: ${{ inputs.arch }}
         run: |
           set -euo pipefail
-          package="HiProx-macOS-5.1.2-phase1-$BUILD_ARCH.zip"
+          package="HiProx-macOS-5.1.2-build4-$BUILD_ARCH.zip"
           test -f "macos/dist/$package"
           test -f "macos/dist/$package.sha256"
           stage=$(mktemp -d "$RUNNER_TEMP/hiprox-verify.XXXXXX")
@@ -110,10 +111,10 @@ jobs:
       # jobs and the macOS 15 compatibility job pass.
       - uses: actions/upload-artifact@v6
         with:
-          name: HiProx-macOS-5.1.2-phase1-${{ inputs.arch }}
+          name: HiProx-macOS-5.1.2-build4-${{ inputs.arch }}
           path: |
-            macos/dist/HiProx-macOS-5.1.2-phase1-${{ inputs.arch }}.zip
-            macos/dist/HiProx-macOS-5.1.2-phase1-${{ inputs.arch }}.zip.sha256
+            macos/dist/HiProx-macOS-5.1.2-build4-${{ inputs.arch }}.zip
+            macos/dist/HiProx-macOS-5.1.2-build4-${{ inputs.arch }}.zip.sha256
           if-no-files-found: error
           retention-days: 7
           compression-level: 0

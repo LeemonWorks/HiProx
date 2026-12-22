@@ -1,14 +1,16 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using System.Threading.Channels;
 using HiProx.PhaseOne;
 
+AppContext.SetSwitch("System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault", false);
 if (args is ["--verify-startup-contract"])
 {
-    AppContext.SetSwitch("System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault", false);
     Check(!JsonSerializer.IsReflectionEnabledByDefault, "test must run without the JSON reflection resolver");
     await using var empty = new DesktopSession("unused-core");
     string? startup = null;
@@ -30,7 +32,7 @@ if (args is ["--verify-startup-contract"])
 var packagedApp = args is ["--verify-packaged-app", var executable] ? executable : null;
 if (packagedApp is null && (args.Length is < 1 or > 2 || (args.Length == 2 && args[1] != "--bridge")))
     throw new ArgumentException("Pass a verified Core path, or use --verify-packaged-app with the bundled executable.");
-using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(packagedApp is null ? 35 : 70));
+using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(packagedApp is null ? 45 : 110));
 await using var first = new LocalProxy(false, timeout.Token);
 await using var slow = new LocalProxy(true, timeout.Token);
 await using var last = new LocalProxy(false, timeout.Token);
@@ -58,14 +60,14 @@ await using var desktop = new DesktopSession(args[0], new Uri("http://fixture.in
 if (args.Length == 2)
 {
     desktop.Message += Console.WriteLine;
-    Console.WriteLine(JsonSerializer.Serialize(new { fixture }));
+    Console.WriteLine(TestWire.Encode(new { fixture }));
     while (await Console.In.ReadLineAsync(timeout.Token) is { } input)
         await desktop.HandleAsync(input);
     return;
 }
 
 var replies = Channel.CreateUnbounded<JsonElement>();
-desktop.Message += payload => replies.Writer.TryWrite(JsonSerializer.Deserialize<JsonElement>(payload));
+desktop.Message += payload => replies.Writer.TryWrite(TestWire.Parse(payload));
 await Send(new { op = "ready" });
 var blank = await WaitFor(value => value.TryGetProperty("generation", out _));
 var generation = blank.GetProperty("generation").GetInt32();
@@ -120,6 +122,8 @@ Check(switched.GetProperty("strategy").GetProperty("Mode").GetString() == "manua
 
 await DesktopLifecycleCheck();
 Console.WriteLine("PASS: 3 imported lines, real delay and cancellation, home layout, verified pin and switch, process and loopback shutdown.");
+await CheckSubscriptionsAndSpeedAsync(args[0], fixture, first, last, timeout.Token);
+await CheckSubscriptionRedirectsAsync(fixture, timeout.Token);
 
 async Task DesktopLifecycleCheck()
 {
@@ -137,7 +141,7 @@ async Task DesktopLifecycleCheck()
     catch (SocketException) { }
 }
 
-Task Send(object command) => desktop.HandleAsync(JsonSerializer.Serialize(command));
+Task Send(object command) => desktop.HandleAsync(TestWire.Encode(command));
 
 async Task<JsonElement> WaitFor(Func<JsonElement, bool> predicate)
 {
@@ -177,53 +181,16 @@ static async Task CheckPackagedApp(string executable, string yaml, LocalProxy sl
     try
     {
         await File.WriteAllTextAsync(fixture, yaml, token);
-        var start = new ProcessStartInfo(Path.GetFullPath(executable))
-        {
-            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
-        };
-        start.ArgumentList.Add("--verify-packaged-flow");
-        start.ArgumentList.Add(fixture);
-        using var app = Process.Start(start) ?? throw new InvalidOperationException("Could not launch packaged app");
-        var stdout = app.StandardOutput.ReadToEndAsync();
-        var stderr = app.StandardError.ReadToEndAsync();
-        try
-        {
-            await app.WaitForExitAsync(token);
-        }
-        catch (OperationCanceledException)
-        {
-            if (!app.HasExited) app.Kill(entireProcessTree: true);
-            await app.WaitForExitAsync();
-            throw;
-        }
-        finally
-        {
-            Console.Write(await stdout);
-            Console.Error.Write(await stderr);
-        }
-        Check(app.ExitCode == 0, $"Packaged app exited with code {app.ExitCode}");
-        var output = await stdout;
+        await File.WriteAllBytesAsync(fixture + ".key", RandomNumberGenerator.GetBytes(32), token);
+        var output = await RunPackagedProcessAsync(executable, "--verify-packaged-flow", fixture, token);
         foreach (var evidence in new[] { "empty home rendered", "imported three synthetic lines",
-                     "cancelled an in-flight Core probe", "status menu reopened" })
+                     "cancelled an in-flight Core probe", "ran Smart download", "status menu reopened" })
             Check(output.Contains(evidence, StringComparison.Ordinal), "Missing packaged-app evidence: " + evidence);
         Check(last.Requests == 0, "Unstarted line received a request after cancellation");
-        var identity = output.Split('\n').Single(line => line.StartsWith("Core evidence: ", StringComparison.Ordinal))
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var pid = int.Parse(identity[2]);
-        var port = int.Parse(identity[3]);
-        try
-        {
-            using var core = Process.GetProcessById(pid);
-            Check(core.HasExited, "Core survived the application menu's quit action");
-        }
-        catch (ArgumentException) { /* PID no longer exists. */ }
-        using var probe = new TcpClient();
-        try
-        {
-            await probe.ConnectAsync(IPAddress.Loopback, port, token);
-            throw new InvalidOperationException("Core still listens on the mixed port after application exit");
-        }
-        catch (SocketException error) when (error.SocketErrorCode == SocketError.ConnectionRefused) { }
+        await CheckPackagedShutdownAsync(output, token);
+        var restored = await RunPackagedProcessAsync(executable, "--verify-packaged-restore", fixture, token);
+        Check(restored.Contains("restarted with three persisted lines and the saved favorite", StringComparison.Ordinal), "Missing packaged restart evidence");
+        await CheckPackagedShutdownAsync(restored, token);
         Console.WriteLine("PASS: packaged app quit through its AppKit menu; Core PID and loopback listener are gone.");
     }
     finally
@@ -232,9 +199,59 @@ static async Task CheckPackagedApp(string executable, string yaml, LocalProxy sl
         try { await marker; }
         catch (OperationCanceledException) when (stopMarker.IsCancellationRequested) { }
         File.Delete(fixture + ".slow");
+        File.Delete(fixture + ".profile");
+        File.Delete(fixture + ".key");
         File.Delete(fixture);
         temp.Delete();
     }
+}
+
+static async Task<string> RunPackagedProcessAsync(string executable, string mode, string fixture, CancellationToken token)
+{
+    var start = new ProcessStartInfo(Path.GetFullPath(executable))
+    {
+        UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
+    };
+    start.ArgumentList.Add(mode);
+    start.ArgumentList.Add(fixture);
+    using var app = Process.Start(start) ?? throw new InvalidOperationException("Could not launch packaged app");
+    var stdout = app.StandardOutput.ReadToEndAsync();
+    var stderr = app.StandardError.ReadToEndAsync();
+    try { await app.WaitForExitAsync(token); }
+    catch (OperationCanceledException)
+    {
+        if (!app.HasExited) app.Kill(entireProcessTree: true);
+        await app.WaitForExitAsync();
+        throw;
+    }
+    finally
+    {
+        Console.Write(await stdout);
+        Console.Error.Write(await stderr);
+    }
+    Check(app.ExitCode == 0, $"Packaged app exited with code {app.ExitCode} in {mode}");
+    return await stdout;
+}
+
+static async Task CheckPackagedShutdownAsync(string output, CancellationToken token)
+{
+    var identity = output.Split('\n').Single(line => line.StartsWith("Core evidence: ", StringComparison.Ordinal))
+        .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    var pid = int.Parse(identity[2]);
+    var port = int.Parse(identity[3]);
+    try
+    {
+        using var core = Process.GetProcessById(pid);
+        Check(core.HasExited, "Core survived the application menu's quit action");
+    }
+    catch (ArgumentException) { /* PID no longer exists. */ }
+    using var probe = new TcpClient();
+    try
+    {
+        await probe.ConnectAsync(IPAddress.Loopback, port, token);
+        throw new InvalidOperationException("Core still listens on the mixed port after application exit");
+    }
+    catch (SocketException error) when (error.SocketErrorCode == SocketError.ConnectionRefused) { }
 }
 
 static async Task MarkSlowRequestAsync(LocalProxy slow, string path, CancellationToken token)
@@ -243,14 +260,172 @@ static async Task MarkSlowRequestAsync(LocalProxy slow, string path, Cancellatio
     await File.WriteAllTextAsync(path, "started", token);
 }
 
+static async Task CheckSubscriptionsAndSpeedAsync(string core, string fixture, LocalProxy first, LocalProxy last, CancellationToken token)
+{
+    var temp = Directory.CreateTempSubdirectory("hiprox-profile-test-");
+    var profilePath = Path.Combine(temp.FullName, "profile.bin");
+    var key = RandomNumberGenerator.GetBytes(32);
+    var store = new EncryptedProfileStore(profilePath, _ => key.ToArray());
+    var subscription = "https://subscriber.example.invalid/feed";
+    var phase = 0;
+    int requests = 0;
+    HttpMessageHandler Transport(int port) => new FixtureTransport(request =>
+    {
+        Check(port == 0 && request.RequestUri?.Scheme == "https", "HTTPS subscription must use explicitly selected direct route");
+        Check(request.Headers.UserAgent.ToString() == "HiProx-Fixture/1", "configured User-Agent carried into subscription request");
+        Check(request.Headers.TryGetValues("X-Fixture", out var header) && header.Single() == "test-only", "header carried");
+        requests++;
+        var body = phase == 0 ? fixture : "proxies:\n  - {name: retained, type: http, server: 127.0.0.1, port: " + first.Port + "}\n";
+        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+        response.Headers.TryAddWithoutValidation("subscription-name", "Test Source");
+        return response;
+    });
+    try
+    {
+        var target = new Uri("http://fixture.invalid/probe");
+        var download = new Uri("http://fixture.invalid/download");
+        string? pin;
+        int pinnedGeneration;
+        await using (var loaded = new DesktopSession(core, target, store, Transport, download))
+        {
+            var messages = Channel.CreateUnbounded<JsonElement>();
+            loaded.Message += json => messages.Writer.TryWrite(TestWire.Parse(json));
+            Task Command(object value) => loaded.HandleAsync(TestWire.Encode(value));
+            async Task<JsonElement> Until(Func<JsonElement, bool> predicate)
+            {
+                while (true)
+                {
+                    var state = await messages.Reader.ReadAsync(token);
+                    if (predicate(state)) return state;
+                }
+            }
+            await Command(new { op = "ready" });
+            await Until(state => state.TryGetProperty("generation", out _));
+            await Command(new { op = "previewImport", generation = 1, request = 1,
+                items = new[] { new { remote = true, text = subscription } },
+                download = new { Mode = "direct", UserAgent = "HiProx-Fixture/1", Headers = new Dictionary<string, string> { ["X-Fixture"] = "test-only" } } });
+            var preview = (await Until(state => Kind(state, "intake"))).GetProperty("data");
+            Check(preview.GetProperty("rows").GetArrayLength() == 3, "HTTPS preview parsed three lines");
+            Check(!File.Exists(profilePath), "Preview never writes the profile");
+            await Command(new { op = "commitImport", generation = 1, request = 2, token = preview.GetProperty("token").GetString() });
+            var state = await Until(value => value.TryGetProperty("generation", out var valueGeneration) && valueGeneration.GetInt32() == 2);
+            Check(state.GetProperty("sources")[0].GetProperty("name").GetString() == "Test Source", "source metadata published");
+            Check(!state.GetRawText().Contains(subscription), "source URL is not in normal UI state");
+            Check(File.ReadAllBytes(profilePath).AsSpan().IndexOf(Encoding.UTF8.GetBytes(subscription)) < 0, "encrypted settings");
+            await Command(new { op = "pin", generation = 2, id = "M1" });
+            var pinned = await Until(value => value.TryGetProperty("pinned", out var selected) && selected.GetString() == "M1");
+            pin = pinned.GetProperty("pinned").GetString();
+            pinnedGeneration = pinned.GetProperty("generation").GetInt32();
+            await Command(new { op = "favorite", generation = pinnedGeneration, id = "M3" });
+            await Command(new { op = "speedBudget", generation = pinnedGeneration, source = "Cloudflare", mib = 2, autoBudgetMiB = 100 });
+            var originalDownloads = last.DownloadRequests;
+            foreach (var kind in new[] { "smart", "deep", "baseline" })
+            {
+                await Command(new { op = "speedQueue", generation = pinnedGeneration, ids = new[] { "M3" },
+                    smart = kind == "smart", baseline = kind == "baseline", perMiB = 1 });
+                await Until(value => Queue(value, out var queue) && queue.GetProperty("running").GetBoolean());
+                var finished = await Until(value => Queue(value, out var queue) && !queue.GetProperty("running").GetBoolean() &&
+                    queue.GetProperty("done").GetInt32() == 1);
+                var queue = finished.GetProperty("speed").GetProperty("queue");
+                Check(queue.GetProperty("bytes").GetInt32() == 1024 * 1024, kind + " routed download stays within byte budget");
+                Check(finished.GetProperty("active").GetString() == "M1" && finished.GetProperty("pinned").GetString() == "M1",
+                    kind + " never changes the main line");
+                if (kind != "smart")
+                    Check(finished.GetProperty("lines")[2].GetProperty("first").ValueKind == JsonValueKind.Number, kind + " measures first response");
+            }
+            Check(last.DownloadRequests == originalDownloads + 3 && first.DownloadRequests == 0, "downloads followed each benchmark line");
+            phase = 1;
+            await Command(new { op = "updateOne", generation = pinnedGeneration, index = 0 });
+            var update = (await Until(state => Kind(state, "intake") && state.GetProperty("data").TryGetProperty("subscriptionPreview", out _)))
+                .GetProperty("data");
+            Check(update.GetProperty("protectedDrop").GetBoolean(), "large subscription drop requires confirmation");
+            await Command(new { op = "commitImport", generation = pinnedGeneration, request = 3, token = update.GetProperty("token").GetString() });
+            Check((await Until(state => Kind(state, "intake") && state.GetProperty("request").GetInt32() == 3))
+                .GetProperty("data").TryGetProperty("error", out _), "unconfirmed drop preserves old cache");
+        }
+        await using (var reopened = new DesktopSession(core, target, store, Transport, download))
+        {
+            JsonElement restored = default;
+            reopened.Message += json => restored = TestWire.Parse(json);
+            await reopened.HandleAsync("""{"op":"ready"}""");
+            Check(restored.GetProperty("lines").GetArrayLength() == 3 && !restored.GetProperty("dead").GetBoolean(), "session restored after restart");
+            Check(restored.GetProperty("pinned").GetString() == pin && restored.GetProperty("lines")[2].GetProperty("favorite").GetBoolean(),
+                "pin and favorites restored");
+            Check(restored.GetProperty("speed").GetProperty("budgetMiB").GetInt32() == 2 &&
+                restored.GetProperty("lines")[2].GetProperty("bench").GetProperty("history").GetArrayLength() == 3, "budget and history restored");
+        }
+        Check(requests == 2, "reopening uses cached sources without redownloading");
+        Console.WriteLine("PASS: HTTPS preview/confirm/refresh protection; encrypted profile restart, four speed modes, routed budget and history.");
+    }
+    finally
+    {
+        CryptographicOperations.ZeroMemory(key);
+        File.Delete(profilePath);
+        temp.Delete();
+    }
+}
+
+static async Task CheckSubscriptionRedirectsAsync(string fixture, CancellationToken token)
+{
+    var redirected = 0;
+    HttpMessageHandler Transport(int _) => new FixtureTransport(request =>
+    {
+        if (request.RequestUri?.Host == "original.example.invalid")
+        {
+            Check(request.Headers.Contains("X-Fixture"), "custom header reaches the original host");
+            return new HttpResponseMessage(HttpStatusCode.Redirect)
+            {
+                Headers = { Location = new Uri("https://secondary.example.invalid/new") }
+            };
+        }
+        redirected++;
+        Check(!request.Headers.Contains("X-Fixture"), "cross-origin subscription never shares custom headers");
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(fixture) };
+    });
+    var options = new RemoteSubscriptionOptions(Headers: new Dictionary<string, string> { ["X-Fixture"] = "test-only" });
+    const string url = "https://original.example.invalid/feed";
+    try
+    {
+        await RemoteSubscriptions.FetchAsync(url, options, 0, "", token, Transport);
+        throw new InvalidOperationException("cross-origin redirect accepted without consent");
+    }
+    catch (InvalidDataException) { }
+    Check(redirected == 0, "disallowed redirect is not requested");
+    await RemoteSubscriptions.FetchAsync(url, options with { CrossOrigin = true }, 0, "", token, Transport);
+    Check(redirected == 1, "allowed redirect completes once");
+    Console.WriteLine("PASS: HTTPS cross-origin subscription redirects and credential isolation.");
+}
+
+static class TestWire
+{
+    private static readonly JsonSerializerOptions Options = new() { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
+    public static string Encode(object value) => JsonSerializer.Serialize(value, Options);
+    public static JsonElement Parse(string value)
+    {
+        using var document = JsonDocument.Parse(value);
+        return document.RootElement.Clone();
+    }
+}
+
+sealed class FixtureTransport(Func<HttpRequestMessage, HttpResponseMessage> response) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(response(request));
+    }
+}
+
 sealed class LocalProxy : IAsyncDisposable
 {
     private readonly TcpListener server = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource stop;
     private readonly Task run;
     private int requests;
+    private int downloadRequests;
     public int Port => ((IPEndPoint)server.LocalEndpoint).Port;
     public int Requests => Volatile.Read(ref requests);
+    public int DownloadRequests => Volatile.Read(ref downloadRequests);
     public TaskCompletionSource Request { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public LocalProxy(bool slow, CancellationToken token)
@@ -275,6 +450,18 @@ sealed class LocalProxy : IAsyncDisposable
                 await stream.WriteAsync("HTTP/1.1 200 Connection established\r\n\r\n"u8.ToArray(), stop.Token);
                 var request = await reader.ReadLineAsync(stop.Token);
                 while (!string.IsNullOrEmpty(await reader.ReadLineAsync(stop.Token))) { }
+                if (request?.StartsWith("GET /download ", StringComparison.Ordinal) == true)
+                {
+                    Interlocked.Increment(ref downloadRequests);
+                    await stream.WriteAsync("HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes 0-1048575/2097152\r\nContent-Length: 1048576\r\nConnection: close\r\n\r\n"u8.ToArray(), stop.Token);
+                    var block = new byte[32768];
+                    for (var i = 0; i < 32; i++)
+                    {
+                        await Task.Delay(8, stop.Token);
+                        await stream.WriteAsync(block, stop.Token);
+                    }
+                    continue;
+                }
                 if (request is null || !request.StartsWith("HEAD /probe ", StringComparison.Ordinal)) continue;
                 Interlocked.Increment(ref requests);
                 Request.TrySetResult();

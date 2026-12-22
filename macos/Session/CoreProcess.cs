@@ -12,19 +12,22 @@ namespace HiProx.PhaseOne;
 public sealed class CoreProcess : IAsyncDisposable
 {
     private const string MainGroup = "HiProx-Session";
+    private const string BenchmarkGroup = "HiProx-Benchmark";
     private readonly Process process;
     private readonly DirectoryInfo directory;
     private bool stopped;
     public HttpClient Control { get; }
     public int ProxyPort { get; }
+    private int BenchmarkPort { get; }
     public int ProcessId => process.Id;
 
-    private CoreProcess(Process process, DirectoryInfo directory, HttpClient control, int proxyPort)
+    private CoreProcess(Process process, DirectoryInfo directory, HttpClient control, int proxyPort, int benchmarkPort)
     {
         this.process = process;
         this.directory = directory;
         Control = control;
         ProxyPort = proxyPort;
+        BenchmarkPort = benchmarkPort;
     }
 
     public static async Task<CoreProcess> StartAsync(
@@ -37,19 +40,29 @@ public sealed class CoreProcess : IAsyncDisposable
         // Reserve both loopback ports together. The Core is the listener after handoff.
         using var proxy = new TcpListener(IPAddress.Loopback, 0);
         using var controller = new TcpListener(IPAddress.Loopback, 0);
+        using var benchmark = new TcpListener(IPAddress.Loopback, 0);
         proxy.Start();
         controller.Start();
+        benchmark.Start();
         var proxyPort = ((IPEndPoint)proxy.LocalEndpoint).Port;
         var controlPort = ((IPEndPoint)controller.LocalEndpoint).Port;
+        var benchmarkPort = ((IPEndPoint)benchmark.LocalEndpoint).Port;
         var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var group = new JsonObject
+        JsonObject Group(string name) => new()
         {
-            ["name"] = MainGroup,
+            ["name"] = name,
             ["type"] = "select",
             ["proxies"] = JsonNodes.FromStrings(nodes.Select(node => (string)node["name"]))
         };
         var groups = new JsonArray();
-        groups.Add((JsonNode?)group);
+        groups.Add((JsonNode?)Group(MainGroup));
+        groups.Add((JsonNode?)Group(BenchmarkGroup));
+        var listeners = new JsonArray();
+        listeners.Add((JsonNode?)new JsonObject
+        {
+            ["name"] = "hiprox-benchmark", ["type"] = "http", ["listen"] = "127.0.0.1",
+            ["port"] = benchmarkPort.ToString(System.Globalization.CultureInfo.InvariantCulture), ["proxy"] = BenchmarkGroup
+        });
         var config = new JsonObject
         {
             ["mixed-port"] = proxyPort,
@@ -62,6 +75,7 @@ public sealed class CoreProcess : IAsyncDisposable
             ["profile"] = new JsonObject(),
             ["proxies"] = JsonNodes.FromMaps(nodes),
             ["proxy-groups"] = groups,
+            ["listeners"] = listeners,
             ["rules"] = JsonNodes.FromStrings(["MATCH," + MainGroup])
         };
 
@@ -89,12 +103,13 @@ public sealed class CoreProcess : IAsyncDisposable
             Timeout = TimeSpan.FromSeconds(6)
         };
         control.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
-        var core = new CoreProcess(process, directory, control, proxyPort);
+        var core = new CoreProcess(process, directory, control, proxyPort, benchmarkPort);
         var started = false;
         try
         {
             proxy.Stop();
             controller.Stop();
+            benchmark.Stop();
             started = process.Start();
             if (!started) throw new IOException("无法启动 HiProx Core");
 
@@ -128,10 +143,22 @@ public sealed class CoreProcess : IAsyncDisposable
         }
     }
 
-    public async Task SelectLineAsync(string id, CancellationToken token)
+    public Task SelectLineAsync(string id, CancellationToken token) => SelectAsync(MainGroup, id, token);
+
+    public async Task<HttpClient> OpenBenchmarkAsync(string id, CancellationToken token)
+    {
+        await SelectAsync(BenchmarkGroup, id, token).ConfigureAwait(false);
+        return new HttpClient(new SocketsHttpHandler
+        {
+            Proxy = new WebProxy($"http://127.0.0.1:{BenchmarkPort}"),
+            UseProxy = true, UseCookies = false, AllowAutoRedirect = false, MaxResponseDrainSize = 0
+        }) { Timeout = Timeout.InfiniteTimeSpan };
+    }
+
+    private async Task SelectAsync(string group, string id, CancellationToken token)
     {
         using var content = new StringContent(new JsonObject { ["name"] = id }.ToJsonString(), Encoding.UTF8, "application/json");
-        using var response = await Control.PutAsync("proxies/" + MainGroup, content, token).ConfigureAwait(false);
+        using var response = await Control.PutAsync("proxies/" + group, content, token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
     }
 
@@ -152,6 +179,8 @@ public sealed class CoreProcess : IAsyncDisposable
                     {
                         using var listener = new TcpClient();
                         await listener.ConnectAsync(IPAddress.Loopback, ProxyPort, token).ConfigureAwait(false);
+                        using var test = new TcpClient();
+                        await test.ConnectAsync(IPAddress.Loopback, BenchmarkPort, token).ConfigureAwait(false);
                         return;
                     }
                 }

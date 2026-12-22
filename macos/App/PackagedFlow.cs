@@ -45,6 +45,17 @@ internal sealed partial class MacDesktop
                 "displayed saved queue results");
             Console.WriteLine("PASS: packaged WKWebView cancelled an in-flight Core probe and displayed preserved results.");
 
+            await ExecuteUiAsync("""
+                hide();
+                planR(['M1'], '智能', 1);
+                document.querySelector('#modal button[onclick*=confirmPlanR]').click();
+                """);
+            await WaitForUiAsync("d.speed.queue.smart && !d.speed.queue.running && d.speed.queue.bytes === 1048576",
+                "routed Smart download and body cap");
+            Console.WriteLine("PASS: packaged WKWebView ran Smart download against the routed loopback fixture.");
+            await ExecuteUiAsync("send('favorite', {id:'M1'})");
+            await WaitForUiAsync("node('M1').favorite", "saved favorite");
+
             await OnMainThreadAsync(() =>
             {
                 if (window is not { IsVisible: true })
@@ -61,7 +72,7 @@ internal sealed partial class MacDesktop
             });
             await WaitUntilAsync(() => OnMainThreadAsync(() => window is { IsVisible: true } && session?.CoreProcessId == pid),
                 "window reopened from status menu");
-            await WaitForUiAsync("d.lines.length === 3 && d.speed.queue.cancelled", "state preserved after reopen");
+            await WaitForUiAsync("d.lines.length === 3 && d.speed.queue.smart && d.speed.queue.bytes === 1048576", "state preserved after reopen");
             Console.WriteLine("PASS: AppKit close button hid the window and the status menu reopened it with the same Core and state.");
 
             await OnMainThreadAsync(() =>
@@ -73,6 +84,26 @@ internal sealed partial class MacDesktop
         catch (Exception error)
         {
             Console.Error.WriteLine("FAIL: " + error);
+            Environment.Exit(1);
+        }
+    }
+
+    private async Task VerifyRestoredCoreAsync()
+    {
+        try
+        {
+            var port = await EvaluateUiAsync("String(d.port)");
+            var pid = session?.CoreProcessId ?? throw new InvalidOperationException("Restored Core PID missing");
+            Console.WriteLine($"Core evidence: {pid} {port}");
+            await OnMainThreadAsync(() =>
+            {
+                (applicationMenu ?? throw new InvalidOperationException("Application menu missing")).PerformActionForItem(2);
+                return true;
+            });
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine("FAIL restored app: " + error.Message);
             Environment.Exit(1);
         }
     }

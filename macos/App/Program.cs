@@ -10,19 +10,20 @@ internal static class Program
 {
     private static void Main(string[] args)
     {
-        var fixture = args is ["--verify-packaged-flow", var path] ? Path.GetFullPath(path) : null;
+        var restore = args is ["--verify-packaged-restore", _];
+        var fixture = args is ["--verify-packaged-flow" or "--verify-packaged-restore", var path] ? Path.GetFullPath(path) : null;
         var verifyInitialState = fixture is not null || args is ["--verify-initial-state"];
         if (verifyInitialState) _ = MacDesktop.WatchInitialStateAsync();
         NSApplication.Init();
         var application = NSApplication.SharedApplication;
         application.ActivationPolicy = NSApplicationActivationPolicy.Regular;
-        using var desktop = new MacDesktop(verifyInitialState, fixture);
+        using var desktop = new MacDesktop(verifyInitialState, fixture, restore);
         application.Delegate = desktop;
         application.Run();
     }
 }
 
-internal sealed partial class MacDesktop(bool verifyInitialState, string? verificationFixture) : NSApplicationDelegate
+internal sealed partial class MacDesktop(bool verifyInitialState, string? verificationFixture, bool verifyRestore) : NSApplicationDelegate
 {
     private const string Bridge = """
         (() => {
@@ -39,7 +40,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
     private const string MacControls = """
         (() => {
           const badge = document.createElement('p');
-          badge.textContent = 'Mac 开发版 · 本地导入、延迟测速、本机代理';
+          badge.textContent = 'Mac 开发版 · 订阅、测速、本机代理';
           badge.setAttribute('role','status');
           badge.style.cssText = 'padding:6px 10px;margin:0;font-size:12px;color:inherit';
           document.querySelector('main').before(badge);
@@ -50,6 +51,16 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
           };
           window.exitPanel = () => window.webkit.messageHandlers.hiprox.postMessage('{"op":"quit"}');
           window.runIce = () => toast('Mac 开发版尚未接入 UDP 对照检测');
+          const originalSubs = window.subs;
+          window.subs = () => originalSubs().replace('由当前 Windows 账户加密保存', '使用此 Mac 的钥匙串密钥加密保存');
+          const originalSpeedBudgetPanel = window.speedBudgetPanel;
+          window.speedBudgetPanel = () => {
+            originalSpeedBudgetPanel();
+            document.querySelectorAll('#speedAutoBudget,#speedAutoCandidates').forEach(input => input.disabled = true);
+            const details = [...document.querySelectorAll('#modal p')].find(p=>p.textContent.includes('自动模式按出口'));
+            if (details) details.textContent = '手动测速可选下载源和正文预算。自动选源使用 Cloudflare，基准默认固定 OVHcloud。';
+          };
+          window.benchmarkTraffic = () => `快速仅测延迟，智能加测下载，深度和基准增加首次响应。单次或整队最多 ${d.speed?.budgetMiB??8} MiB 正文，协议开销另计。`;
         })();
         """;
     private NSWindow? window;
@@ -77,9 +88,15 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
     {
         var resources = NSBundle.MainBundle.ResourcePath!;
         var view = NSUrl.FromFilename(Path.Combine(resources, "app.html"));
+        IProfileStore? storage = verificationFixture is { } fixture
+            ? new EncryptedProfileStore(fixture + ".profile", _ => File.ReadAllBytes(fixture + ".key"))
+            : verifyInitialState ? null : MacProfile.Open();
         session = new DesktopSession(Path.GetFullPath(Path.Combine(resources, "..", "Helpers", "hiprox-core")),
-            verificationFixture is null ? null : new Uri("http://fixture.invalid/probe"));
+            verificationFixture is null ? null : new Uri("http://fixture.invalid/probe"),
+            profileStore: storage,
+            downloadFixture: verificationFixture is null ? null : new Uri("http://fixture.invalid/download"));
         session.Message += Deliver;
+        session.CopyRequested += CopyToPasteboard;
 
         scripts = new WKUserContentController();
         navigation = new Navigation(view.AbsoluteString);
@@ -150,6 +167,18 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
 
     private void Quit() => NSApplication.SharedApplication.Terminate(this);
 
+    private void CopyToPasteboard(string value)
+    {
+        BeginInvokeOnMainThread(() =>
+        {
+            if (terminating) return;
+            var board = NSPasteboard.GeneralPasteboard;
+            board.ClearContents();
+            var copied = board.SetStringForType(value, NSPasteboardType.String.GetConstant()!.ToString());
+            web?.EvaluateJavaScript(copied ? "toast('已复制订阅链接')" : "toast('复制失败','warning')", (_, _) => { });
+        });
+    }
+
     private void Deliver(string json)
     {
         BeginInvokeOnMainThread(() =>
@@ -158,7 +187,10 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             var script = $"window.hiproxReceive({json});";
             if (verifyInitialState && !startupVerified)
             {
-                script += """
+                script += verifyRestore ? """
+                    typeof d !== 'undefined' && !d.dead && Number.isInteger(d.port) && d.lines.length === 3 &&
+                    d.sources.length === 1 && d.lines[0].favorite === true && !!document.getElementById('app')?.firstChild;
+                    """ : """
                     typeof d !== 'undefined' && d.generation === 1 && d.dead === true &&
                     Array.isArray(d.lines) && d.lines.length === 0 &&
                     !!document.querySelector("#app button[onclick*='addSource()']");
@@ -168,6 +200,12 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
                     if (error is null && result is NSNumber { BoolValue: true })
                     {
                         startupVerified = true;
+                        if (verifyRestore)
+                        {
+                            Console.WriteLine("PASS: packaged app restarted with three persisted lines and the saved favorite.");
+                            _ = VerifyRestoredCoreAsync();
+                            return;
+                        }
                         Console.WriteLine("PASS: packaged AppKit/WKWebView ready, initial state received and empty home rendered.");
                         if (verificationFixture is null) Environment.Exit(0);
                         else _ = VerifyPackagedFlowAsync(verificationFixture);
@@ -229,6 +267,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             {
                 scripts?.RemoveScriptMessageHandler("hiprox");
                 desktop.Message -= Deliver;
+                desktop.CopyRequested -= CopyToPasteboard;
                 shutdownComplete = true;
                 application.ReplyToApplicationShouldTerminate(true);
             });

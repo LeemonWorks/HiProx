@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup>
+<OutputType>Exe</OutputType>
+<TargetFramework>net8.0</TargetFramework>
+<LangVersion>12.0</LangVersion>
+<Nullable>enable</Nullable>
+<ImplicitUsings>disable</ImplicitUsings>
+<AssemblyName>HiProx.PhaseOne.SpeedSmoke</AssemblyName>
+</PropertyGroup>
+<ItemGroup>
+<ProjectReference Include="../Shared/HiProx.PhaseOne.csproj" />
+<!-- Compile the measurement source directly so this smoke test stays independent of the host wiring. -->
+<Compile Include="../Session/SpeedMeasurement.cs" Link="SpeedMeasurement.cs" />
+</ItemGroup>
+</Project>
