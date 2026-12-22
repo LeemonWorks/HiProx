@@ -4,7 +4,7 @@
     <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
     <OutputType>Exe</OutputType>
     <AssemblyName>HiProx.Mac</AssemblyName>
-    <ApplicationTitle>HiProx Mac 开发版</ApplicationTitle>
+    <ApplicationTitle>HiProx.Mac</ApplicationTitle>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <SelfContained>true</SelfContained>

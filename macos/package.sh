@@ -24,9 +24,29 @@ if [[ $(go env GOVERSION) != go1.26.12 ]]; then
     exit 2
 fi
 
+artifact="HiProx-macOS-phase1-$1.zip"
+if [[ -e "$output/$artifact" || -e "$output/$artifact.sha256" ]]; then
+    echo "Output already exists. Choose a new output directory." >&2
+    exit 2
+fi
+
 (
     cd "$root"
     node -e 'require("node:fs").writeFileSync(process.argv[1], require("./bundle.cjs")())' "$temp/app.html"
+)
+app="$root/macos/App/bin/Release/net10.0-macos/$rid/HiProx.Mac.app"
+dotnet build "$root/macos/App/HiProx.Mac.csproj" -c Release -r "$rid" -p:HiProxView="$temp/app.html"
+if [[ ! -d "$app" ]]; then
+    echo "MSBuild did not produce $app" >&2
+    find "$root/macos/App/bin/Release" -type d -name '*.app' -prune -print
+    exit 1
+fi
+executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+echo "Checking host $executable in $app"
+test "$(lipo -archs "$app/Contents/MacOS/$executable")" = "$machine"
+
+(
+    cd "$root"
     cd core
     go test -json -mod=readonly -tags with_gvisor -run '^TestHiProx' ./component/dialer ./tunnel ./tunnel/statistic ./dns ./transport/anytls/session ./adapter/outbound |
         node -e '
@@ -44,27 +64,11 @@ fi
 test "$(lipo -archs "$temp/hiprox-core")" = "$machine"
 "$temp/hiprox-core" -v
 
-app="$root/macos/App/bin/Release/net10.0-macos/$rid/HiProx.Mac.app"
-dotnet build "$root/macos/App/HiProx.Mac.csproj" -c Release -r "$rid" \
-    -p:HiProxView="$temp/app.html" -p:AppBundleDir="$app"
-if [[ ! -d "$app" ]]; then
-    echo "MSBuild did not produce $app" >&2
-    find "$root/macos/App/bin/Release" -type d -name '*.app' -prune -print
-    exit 1
-fi
-executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-echo "Checking host $executable in $app"
-test "$(lipo -archs "$app/Contents/MacOS/$executable")" = "$machine"
 mkdir -p "$app/Contents/Helpers"
 install -m 755 "$temp/hiprox-core" "$app/Contents/Helpers/hiprox-core"
 codesign --force --sign - "$app/Contents/Helpers/hiprox-core"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 
-artifact="HiProx-macOS-phase1-$1.zip"
-if [[ -e "$output/$artifact" || -e "$output/$artifact.sha256" ]]; then
-    echo "Output already exists. Choose a new output directory." >&2
-    exit 2
-fi
 ditto -c -k --keepParent "$app" "$output/$artifact"
 (cd "$output" && shasum -a 256 "$artifact" > "$artifact.sha256")
