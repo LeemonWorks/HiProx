@@ -1,60 +1,79 @@
-![HiProx 5.1](docs/images/hiprox51-en.svg)
+**HiProx is a free, open-source proxy client for Windows x64.** Compare routes before you connect. Once you’re in a call or working over SSH, the default policy won’t switch routes just because latency spikes.
+
+Bring your own subscription or proxy. No HiProx account required.
+
+**[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Website and documentation](https://leemonworks.github.io/HiProx/) · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
+
+[Simulate a route failure](https://leemonworks.github.io/HiProx/#stable) · [Try 99 sample routes](https://leemonworks.github.io/HiProx/#features) · [What’s new in 5.1.2](docs/release-5.1.2.md)
 
 [![Latest release](https://img.shields.io/github/v/release/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/releases/latest)
 [![Installer downloads (all releases, HiProx-Setup.exe only)](https://img.shields.io/github/downloads/LeemonWorks/HiProx/HiProx-Setup.exe?label=installer%20downloads)](https://github.com/LeemonWorks/HiProx/releases)
 [![GitHub Stars](https://img.shields.io/github/stars/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/stargazers)
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
-**[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Website and documentation](https://leemonworks.github.io/HiProx/) · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
-
-**[5.1.2 · Seven highlights](docs/release-5.1.2.md)** · **HiProx Core 1.2.2** can recheck DNS without a cached answer. When you turn TUN on, HiProx also verifies that an application can reach the web through the virtual adapter. If that check fails, it rolls back.
-
-- **Standard-user TUN.** Approve the network service on first use. Process-name rules still require administrator mode.
-- **Route control and testing.** Switch without pinning. Pause a batch on a confirmed shared failure and retry unfinished routes after repair.
-- **Customizable Home.** See route quality first. Pin and reorder websites, six per page, and navigate by wheel, drag, arrows or dots.
-
-If HiProx makes your day easier, please **⭐ star the project** or share the [repository](https://github.com/LeemonWorks/HiProx) with a friend. [Screenshots and sample posts](docs/promotion.md)
-
 [简体中文](README.md) · [Installation and updates](docs/installation.md) · [Configuration](docs/configuration.md) · [FAQ](docs/faq.md) · [Changelog](CHANGELOG.md) · [Discussions](https://github.com/LeemonWorks/HiProx/discussions)
 
-HiProx is an open-source proxy manager for Windows x64. **The default stability-first mode stays on your route through latency spikes.** After three consecutive confirmed failures, HiProx retests the current route and verifies a backup if it still fails. After failover, it doesn’t switch back just because the old route recovers. Bring your own subscription or proxy configuration.
+## When will HiProx switch routes?
 
-## Compare routes before switching
+| What you want | What to choose |
+| --- | --- |
+| Keep a working route during a latency spike | **Stability first** is the default. After three consecutive confirmed failures, HiProx retests the current route. If it still fails, HiProx verifies a backup before switching. It won’t switch back just because the original route recovers. |
+| Try another route and keep your policy | Choose **Switch**. Moving to a different route releases the previous pin. |
+| Decide every switch yourself | Pin the route in its details or use manual mode. If it fails, you’ll need to switch yourself. |
 
-For a call, look at latency. For large downloads, compare throughput. Sort by either column without changing your active route. Download tests use traffic on the route being tested, so start with a shortlist.
+A provider can rotate your exit IP on the same route. Switching routes can interrupt active connections.
+
+## HiProx Core 1.2.2 · A successful probe, but the app is offline?
+
+A cached DNS answer can make a broken resolver look healthy. HiProx Core builds on [Mihomo 1.19.33](https://github.com/MetaCubeX/mihomo/tree/v1.19.33) and adds an explicit check that bypasses the local cache. Everyday lookups still use it.
+
+1. **DNS.** The client asks the proxy-hostname resolver about three public domains. At least two must pass.
+2. **Route.** The client probes the active route through the core.
+3. **Application.** When enabling TUN, HiProx sends an HTTPS request without an explicit proxy and checks that it goes through the virtual adapter. A failed check rolls back activation.
+
+This tests the path to the check sites. Individual services can still restrict access. Standard users can toggle TUN after an administrator installs the service. Process-name rules require administrator mode.
+
+[Resolver code](core/dns/resolver.go) · [TUN checks](engine/Modes.cs) · [Application request](TunService.cs)
+
+**Other changes in the core**
+
+- **Hysteria2** · Retries opening a QUIC stream once after an idle timeout, stateless reset or stream limit error. It never replays a write.
+- **AnyTLS** · Adjusts the acknowledgement timeout based on recent response times. If a reused session fails to open a stream and the request is still active, it tries one fresh session.
+- **Dual-stack networks** · Tunes IPv4 and IPv6 fallback timing and cancels redundant connection attempts once one succeeds.
+
+[Core source](core/) · [Changes and build instructions](core/HIPROX.md)
+
+## Which route should I use?
+
+A low latency reading doesn’t guarantee a fast download. Select candidates across subscriptions, check their download budget, then compare the results with their last 30 days of local history. Sorting won’t switch your route.
+
+Latency is the median of successful samples. Downloads use each selected route and consume its data. Weak networks and rate limits at the test server can affect results.
 
 ![HiProx routes with example data](docs/images/routes51.png)
 
-| Goal | Try this in 5.1 |
+| Goal | How to do it |
 | --- | --- |
 | Fit more routes on screen | Use compact rows, or switch to cards to compare protocols and measurements. |
 | Compare subscriptions | Select the first N matches, change filters and add more. Check hidden selections and the traffic budget before starting. |
 | Find a familiar route | Search by alias or original name and open details for up to 30 days of local test history. |
 | Investigate a slow result | Check the confidence label. Try again later if the connection or test source is congested. |
 
-## What you can do
+[Test details and limitations](docs/release-5.1.2.md) · [Latency, transfer budgets and routing](docs/configuration.md)
+
+## Everyday controls
+
+- **Home.** Put route quality first, show or hide traffic, and pin websites. Browse six sites at a time by wheel, drag, arrows or dots.
+- **Subscriptions.** Preview additions and removals. A suspicious automatic update can keep the previous cache. When a route is renamed, HiProx moves notes, favorites and exclusions only if the connection matches uniquely.
+- **Troubleshooting.** Check the selected rule and route under Connections. Diagnostics offers connection repair. Start with `--safe-mode` to pause automatic connections.
+- **Local storage.** Windows DPAPI protects core settings and active test history under the current account. [See what is stored and which services receive requests](PRIVACY.md).
 
 | Task | How HiProx helps |
 | --- | --- |
-| Stay on a route | Choose automatic failover or switch manually. The provider may still rotate your exit IP. |
 | Compare routes | Scan latency in parallel, or queue standard latency, full first response, and download tests for individual routes. Scheduled download tests are off by default; manual and automatic tests have separate download body budgets. |
 | Update subscriptions | Detect subscription names and adapt the User-Agent automatically, set custom headers, or choose a direct or proxied fetch. Suspicious updates can be held for manual review while the cached subscription stays in use. |
 | Manage DNS | Optional Smart DNS selects separate resolvers for domestic domains, the default group (such as foreign domains), and proxy hostnames. It is off by default and leaves Windows network adapter DNS settings alone. |
 | Route traffic | Choose system proxy or TUN, then apply custom rules or use global mode. |
 | Configure an app | Copy the local HTTP or SOCKS5 address. Both share one port, assigned automatically or fixed after a conflict check. |
-| Diagnose a connection | Inspect the route each connection took, check your exit IP and run UDP diagnostics. |
-
-## ⚡ HiProx Core 1.2.2
-
-HiProx Core builds on [Mihomo](https://github.com/MetaCubeX/mihomo). We focus on opening new connections when network conditions fluctuate while keeping existing streams running.
-
-- **1.2.2** · Explicit resolver checks can request fresh DNS answers. The client checks three public domains to help detect failures that a cached answer could hide.
-- **1.2.1** · Verifies the direct, default, and proxy-hostname resolvers separately and fixes a race between closing an AnyTLS stream and reusing its session.
-- **Hysteria2** · Retries opening a QUIC stream once after an idle timeout, stateless reset or stream limit error. It never replays a write.
-- **AnyTLS** · Adjusts the acknowledgement timeout based on recent response times. If a reused session fails to open a stream and the request is still active, it tries one fresh session.
-- **Dual-stack networks** · Tunes IPv4 and IPv6 fallback timing and cancels redundant connection attempts once one succeeds.
-
-[Core source](core/) · [Changes and build instructions](core/HIPROX.md)
 
 ## Getting started
 
@@ -80,6 +99,8 @@ Windows 11 VM screenshots with simulated routes and readings. Select an image to
 | --- | --- |
 | ![Dashboard](docs/images/home51.png) | ![Dark](docs/images/dark51.png) |
 | ![Cards](docs/images/cards51.png) | ![Multi-select](docs/images/select51.png) |
+
+If HiProx makes your day easier, please **⭐ star the project** or share the [repository](https://github.com/LeemonWorks/HiProx) with a friend. [Screenshots and sample posts](docs/promotion.md)
 
 ## 🚀 What's next
 

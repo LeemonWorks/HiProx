@@ -1,60 +1,79 @@
-![HiProx 5.1](docs/images/hiprox51.svg)
+**HiProx 是免费的开源 Windows x64 代理客户端。** 选线路时，可以把几份订阅放在一起测。开会或远程写代码时，默认的「稳定优先」不会因为延迟短暂升高就换线。
+
+自备订阅或线路即可使用，无需注册 HiProx 账号。
+
+**[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [官网与使用文档](https://leemonworks.github.io/HiProx/) · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
+
+[模拟一次线路故障](https://leemonworks.github.io/HiProx/#stable) · [试选 99 条模拟线路](https://leemonworks.github.io/HiProx/#features) · [5.1.2 七项更新](docs/release-5.1.2.md)
 
 [![最新版本](https://img.shields.io/github/v/release/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/releases/latest)
 [![安装包下载量（所有版本，仅 HiProx-Setup.exe）](https://img.shields.io/github/downloads/LeemonWorks/HiProx/HiProx-Setup.exe?label=installer%20downloads)](https://github.com/LeemonWorks/HiProx/releases)
 [![GitHub Stars](https://img.shields.io/github/stars/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/stargazers)
 [![许可证：GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
-**[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [官网与使用文档](https://leemonworks.github.io/HiProx/) · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
-
-**[5.1.2 · 七项重点更新](docs/release-5.1.2.md)** · **HiProx Core 1.2.2** 支持绕过缓存复核 DNS。开启 TUN 时，HiProx 还会验证应用能否经虚拟网卡访问网站，验证失败自动回滚。
-
-- **普通权限开关 TUN。** 首次授权安装服务后，可直接在首页开关。按进程名分流仍需管理员模式。
-- **切线和测速。** 切换线路不再自动固定。大批线路同时失败时检查公共网络问题，修复后可继续未完成项。
-- **首页和常用网站。** 默认展示线路质量。网站每组横排 6 个，可置顶、排序，用滚轮、拖动、箭头或分页点切换。
-
-如果 HiProx 让你少折腾了一点，欢迎点颗 **⭐ Star**，也请帮忙把[项目主页](https://github.com/LeemonWorks/HiProx)分享给需要的朋友。[取用截图和中英文介绍](docs/promotion.md)
-
 [English](README_EN.md) · [安装与更新](docs/installation.md) · [配置](docs/configuration.md) · [常见问题](docs/faq.md) · [更新日志](CHANGELOG.md) · [社区讨论](https://github.com/LeemonWorks/HiProx/discussions)
 
-HiProx 是一款开源的 Windows x64 代理管理工具。**默认稳定优先：延迟偶尔升高不会换线。** 连续三轮确认失败后先复测原线路，仍失败才验证备用线路；切换成功后，原线路恢复也不会自动切回。使用前请自备订阅或线路。
+## 什么时候会换线？
 
-## 先选线路，再决定要不要切换
+| 你想怎么用 | 在 HiProx 里怎么选 |
+| --- | --- |
+| 正在开会，延迟突然升高 | 默认用**稳定优先**。连续确认失败达到阈值（默认 3 轮）后，先复测当前线路。仍然失败，再验证备用线路，通过才切换。原线路恢复后不会自动切回。 |
+| 想试试另一条线路 | 点**切换**。换到另一条线路会解除原固定，继续沿用当前策略。 |
+| 只想自己决定何时换线 | 在详情里**固定主线**，或选择手动模式。线路故障时，也需要你自己切换。 |
 
-**视频会议看延迟，下载大文件看吞吐量。** 在「线路」按延迟排一次，再按下载排一次。点击列名只改变顺序，当前线路保持不变。下载测速会消耗被测线路的流量，建议先筛出几条候选再测。
+同一条线路的出口 IP 仍可能被服务商更换。实际换线时，已有连接可能中断。
+
+## HiProx Core 1.2.2 · 节点测得通，应用为什么还上不了网？
+
+举个例子，DNS 缓存里还有旧答案，即使解析器已经失效，查询也可能显示成功。HiProx Core 基于 [Mihomo 1.19.33](https://github.com/MetaCubeX/mihomo/tree/v1.19.33) 开发，新增了绕过本地缓存的复核接口。平时访问网站仍然使用缓存。
+
+1. **查解析。** 客户端用三个公开域名复核节点解析器，至少两个通过才认可。
+2. **测主线。** 通过内核探测当前主线路是否可用。
+3. **验应用。** 开启 TUN 时，HiProx 还会发送不指定代理的 HTTPS 请求，确认它实际经过虚拟网卡。验证失败就撤销本次切换。
+
+检查通过只说明测试路径可用，具体网站仍可能限制访问。首次安装网络服务需要授权，之后普通账户可开关 TUN。按进程名分流仍需管理员模式。
+
+[解析源码](core/dns/resolver.go) · [TUN 检查](engine/Modes.cs) · [应用请求](TunService.cs)
+
+**内核还做了哪些改进**
+
+- **Hysteria2** · 新建 QUIC 流遇到空闲超时、无状态重置或流数达到上限时，最多重试一次，不重发已写入的数据。
+- **AnyTLS** · 根据近期响应动态调整确认等待时间。复用会话开流失败时，若请求仍有效，尝试新建一次会话。
+- **双栈网络** · 调整 IPv4 和 IPv6 的回退时机，连接成功后及时取消多余的拨号。
+
+[内核源码](core/) · [改动记录与构建方法](core/HIPROX.md)
+
+## 延迟更低，下载就更快吗？
+
+远程操作看响应，拉取大型依赖还要看下载速度。先跨订阅勾选候选线路，看看预计用量，再决定测哪几条。拿不准时，打开线路详情，对照最近 30 天的延迟、下载速度和成功率。排序不会切换当前线路。
+
+延迟取成功样本的中位数。下载测速通过被测线路传输数据，会消耗流量。网络波动和测速源限流都可能影响读数。
 
 ![HiProx 5.1 线路列表，模拟数据](docs/images/routes51.png)
 
-| 你想做什么 | 在 5.1 里这样用 |
+| 你想做什么 | 具体操作 |
 | --- | --- |
 | 一屏看更多线路 | 选紧凑列表。想比较协议和测速数据，换成卡片。 |
 | 比较不同订阅 | 筛选后选前 N 条，再换一个订阅继续选。开始前查看已选与隐藏数量、下载预算。 |
 | 找回常用线路 | 添加备注，用原名或备注搜索。打开详情查看最近 30 天的本地测速历史。 |
 | 速度不稳定 | 先看结果是否标为参考值。弱网、测速源限流都可能影响结果，建议换时段复测。 |
 
-## 日常怎么用
+[查看测试范围与限制](docs/release-5.1.2.md) · [测速口径、流量预算与分流设置](docs/configuration.md)
+
+## 平时少点几下，出问题时有处查
+
+- **想把常用信息放在眼前？** 点首页右上角「调整首页」，排列线路质量、实时流量等组件。常用网站横排每组 6 个，可置顶、拖动排序，用滚轮、拖动、箭头或分页点切换。
+- **订阅更新后，原来的备注还在吗？** 手动更新先看增减，自动更新遇到节点骤减等异常时保留原缓存。节点改名后，连接配置能唯一匹配才迁移备注、收藏和排除标记。
+- **应用到底走了哪条线？** 在「连接」查规则和实际去向，在「诊断」查出口与 UDP，必要时使用「修复连接」。启动异常可用 `--safe-mode` 暂停自动连接。
+- **数据保存在哪里？** 核心配置和主动测速历史由当前 Windows 账户的 DPAPI 保护。[查看本地存储及网络请求说明](PRIVACY.md)。
 
 | 想做什么 | 在 HiProx 里怎么做 |
 | --- | --- |
-| 保持当前线路 | 可选稳定优先或完全手动切换。同一线路的上游仍可能更换出口 IP。 |
 | 比较多条线路 | 并发扫延迟，或用深度测速队列逐条测标准延迟、完整首次响应和下载速度。定时下载默认关闭，手动与自动下载各有正文预算。 |
 | 更新订阅 | 自动识别订阅名称和适配 UA，可自定义请求头并选择直连或代理。更新异常时可保留旧缓存，手动预览差异。 |
 | 管理 DNS | 可选智能 DNS，为国内域名、默认组（如国外域名）和节点域名分别优选解析器。默认关闭，不修改系统网卡 DNS。 |
 | 按应用或网站分流 | 用系统代理或 TUN 接入流量，再选择自定义规则或全局模式。 |
 | 给开发工具固定端口 | HTTP 和 SOCKS5 共用本机端口，可自动分配，也可检查冲突后手动固定并复制地址。 |
-| 排查连接问题 | 查看连接实际走了哪条线路，检查出口 IP 和 UDP 检测结果。 |
-
-## ⚡ HiProx Core 1.2.2
-
-HiProx Core 基于开源 [Mihomo](https://github.com/MetaCubeX/mihomo) 持续改进，重点是网络波动时能建好新连接，也尽量不打断已有连接。
-
-- **1.2.2** · 内核新增实时 DNS 查询接口。客户端通过三个公开域名复核节点解析，避免旧缓存掩盖故障。日常解析仍使用缓存。
-- **1.2.1** · 支持分别复核直连、默认和节点解析器，修复 AnyTLS 关闭与会话复用的竞态。
-- **Hysteria2** · 新建 QUIC 流遇到空闲超时、无状态重置或流数达到上限时，最多重试一次，不重发已写入的数据。
-- **AnyTLS** · 根据近期响应动态调整确认等待时间。复用会话开流失败时，若请求仍有效，尝试新建一次会话。
-- **双栈网络** · 调整 IPv4 和 IPv6 的回退时机，连接成功后及时取消多余的拨号。
-
-[内核源码](core/) · [改动记录与构建方法](core/HIPROX.md)
 
 ## 第一次使用
 
@@ -80,6 +99,8 @@ Windows 11 虚拟机截图，线路与读数为示例。点击图片放大。
 | --- | --- |
 | ![Dashboard](docs/images/home51.png) | ![Dark](docs/images/dark51.png) |
 | ![Cards](docs/images/cards51.png) | ![Multi-select](docs/images/select51.png) |
+
+如果 HiProx 让你少折腾了一点，欢迎点颗 **⭐ Star**，也请帮忙把[项目主页](https://github.com/LeemonWorks/HiProx)分享给需要的朋友。[取用截图和中英文介绍](docs/promotion.md)
 
 ## 🚀 未来计划
 
