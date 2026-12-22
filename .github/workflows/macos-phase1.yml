@@ -17,13 +17,15 @@ jobs:
     uses: ./.github/workflows/macos-phase1-build.yml
     with:
       arch: arm64
-      runner: macos-15
+      runner: xcode-27
       machine: arm64
-      developer-dir: /Applications/Xcode_26.0.1.app/Contents/Developer
-      sdk: 10.0.100
+      developer-dir: /Applications/Xcode_27.3.app/Contents/Developer
+      sdk: 10.0.405
+      workload: 10.0.405.2
 
   mac-intel:
     name: Intel native
+    if: ${{ !contains(github.event.head_commit.message, '[arm64-only]') }}
     uses: ./.github/workflows/macos-phase1-build.yml
     with:
       arch: x64

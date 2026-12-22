@@ -18,6 +18,9 @@ on:
       sdk:
         required: true
         type: string
+      workload:
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -30,6 +33,7 @@ jobs:
     env:
       DEVELOPER_DIR: ${{ inputs.developer-dir }}
       NET_SDK: ${{ inputs.sdk }}
+      NET_WORKLOAD: ${{ inputs.workload || inputs.sdk }}
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
     steps:
       - uses: actions/checkout@v6
@@ -66,7 +70,7 @@ jobs:
           } | tee verification/environment.txt
           # Select the workload matching this image even if newer SDKs are installed.
           printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "$NET_SDK" > global.json
-          dotnet workload install macos --version "$NET_SDK"
+          dotnet workload install macos --version "$NET_WORKLOAD"
           dotnet workload list | tee -a verification/environment.txt
       - name: Run frontend and shared logic
         shell: bash
