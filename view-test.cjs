@@ -66,6 +66,33 @@ header()
 assert.match($('hdr').innerHTML,/诊断/)
 assert.match(home(),/主线路出口 IP/);assert.doesNotMatch(home(),/Claude 出口/)
 assert.match(home(),/自定义规则/)
+assert.match(home(),/线路质量/)
+switch51('L1')
+assert.match($('modal').innerHTML,/继续使用当前策略/)
+hide(true)
+assert.equal(sent.at(-1).op,'manual')
+pin51('L1')
+assert.match($('modal').innerHTML,/不会自动换线/)
+hide(true)
+assert.equal(sent.at(-1).op,'pin')
+assert.match(actionsR(),/调整首页/)
+homeWidgets()
+assert.match($('modal').innerHTML,/保存首页/)
+assert.match($('layoutList').innerHTML,/widgetroute/)
+hide()
+const originalLayout=d.ui
+d.ui={...d.ui,Layout:'sites mode health',LayoutChosen:true}
+assert.doesNotMatch(home(),/线路质量/)
+d.ui=originalLayout
+d.tun=false;d.elevated=false;d.tunService='未安装'
+tunDialog()
+assert.match($('modal').innerHTML,/授权安装并开启/)
+assert.doesNotMatch($('modal').innerHTML,/右键 EXE/)
+hide()
+d.tunService='运行中'
+tunDialog()
+assert.match($('modal').innerHTML,/确认开启/)
+hide()
 page='rules';d.rules=[];editingRules=[{Type:'DOMAIN',Value:'abc.example.com',Action:'MAIN',Enabled:true},{Type:'DOMAIN-SUFFIX',Value:'example.com',Action:'REJECT',Enabled:true}]
 rulesChanged();assert.match(rulesView(),/abc.example.com/);moveRule(1,-1);assert.equal(editingRules[0].Action,'REJECT')
 ruleHost='abc.example.com';requestRules('check');receive({kind:'rulePreview',id:ruleId,warnings:['覆盖'],current:'未匹配',result:'命中第 1 条'})
@@ -212,12 +239,12 @@ for(const action of ["addSource()"]){
 }
 assert.match($('hdr').innerHTML,/aria-label="订阅" aria-current="page"/)
 addSource();assert.match($('modal').innerHTML,/HTTPS 订阅地址/);hide()
- assert.match(settings(),/HiProx 5\\.1\\.1 · Windows/)
+ assert.match(settings(),/HiProx 5\\.1\\.2 · Windows/)
 
 const settingsApp=$('app')
 go('settings')
 const settingsHtml=settingsApp.innerHTML
- assert.match(settingsHtml,/当前版本：HiProx 5\\.1\\.1/)
+ assert.match(settingsHtml,/当前版本：HiProx 5\\.1\\.2/)
 assert.ok(settingsHtml.indexOf('设置</h1>')<settingsHtml.indexOf('软件更新'))
 assert.ok(settingsHtml.indexOf('软件更新')<settingsHtml.indexOf('备份与恢复'))
 assert.match(settingsHtml,/GitHub Releases/)
@@ -694,7 +721,16 @@ assert.equal(savedOptions.length,0)
     assert.match(card,/aria-pressed="true"/)
     assert.match(lineCard(untested,compact),/评分依据不完整/)
    }
+   const savedUi=d.ui
+   d.ui={...savedUi,Layout:'route sites mode health'}
+   assert.doesNotMatch(home(),/全局实时流量/)
+   assert.ok(home().indexOf('线路质量')<home().indexOf('网站连通性'))
+   assert.doesNotMatch(home(),/class="dashboard51/)
+   assert.ok(home().includes('slideSites(1)'))
+   d.ui.Layout+=' traffic'
    assert.match(home(),/全局实时流量[^]*12/)
+   assert.doesNotMatch(home(),/class="dashboard51/)
+   d.ui=savedUi
    lineExtrasR();assert.match($('modal').innerHTML,/全局实时流量[^]*12 KB\\/s/)
    assert.match(subs(),/近期可用率[^]*实测延迟[^]*最低 75 ms/)
    assert.match(diagnostics(),/主线路分项测速[^]*入口[^]*40 ms[^]*代理[^]*75 ms[^]*下载[^]*首块 130 ms/)
@@ -771,6 +807,16 @@ assert.equal(savedOptions.length,0)
    for(const [Mode,label] of [['stable','稳定'],['manual','固定'],['performance','综合'],['speed','速度'],['latency','延迟']]){
     d.strategy={Mode};assert.ok(policyLabel().includes(label))
    }
+`,ctx)
+vm.runInContext(`
+ d.busy=false
+ repairConfirm()
+ assert.match($('modal').innerHTML,/关闭 TUN 和智能 DNS/)
+ hide(false)
+ assert.equal(sent.filter(x=>x.op==='repairNetwork').length,0)
+ repairConfirm()
+ hide(true)
+ assert.equal(sent.filter(x=>x.op==='repairNetwork').length,1)
 `,ctx)
 assert.deepEqual(Array.from(sent.find(x=>x.op==='siteSettings').hosts),['claude.ai'])
 assert.equal(sent.filter(x=>x.op==='share').at(-1).action,'copy')

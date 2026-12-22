@@ -28,8 +28,8 @@ function changeMode(enable){
  panel(enable?'切换到全局模式？':'切回规则模式？',`<p>${enable?'已接管的公网流量将统一使用主线路。独立服务分流暂停，出口 IP 可能变化。':'恢复国内默认直连与原先的服务分流，各服务的出口可能改变。'}</p><p>切换会重载内核，已有连接可能需要重连。${d.tun?'TUN 会短暂断开，期间网络可能直连。':''}</p>${btn('确认切换',`hide();send('global',{enable:${enable}})`,'solid block')}${btn('取消','hide()','outline block')}`)
 }
 function tunDialog(){
- const can=d.tun||d.elevated
- panel(d.tun?'关闭 TUN 虚拟网卡？':'开启 TUN 虚拟网卡',`<p>${d.tun?(d.system?'系统代理会继续运行。未遵循系统代理的程序可能改为直连。':'系统代理未开启，关闭 TUN 后应用可能直连。'):'创建 HiProx TUN 虚拟网卡并设置自动路由、严格路由和 DNS 接管。DNS 使用 Cloudflare，可能与其他 VPN、局域网或企业网络冲突。'}</p>${!can?'<div class="hint">当前没有管理员权限。请先从托盘退出，再右键 EXE 选择「以管理员身份运行」，然后手动开启 TUN。</div>':''}<p>只在本次运行生效，关闭窗口会保留托盘运行。退出程序会停止 TUN。节点本身需要支持 UDP。</p>${can?btn(d.tun?'确认关闭':'确认开启',`hide();send('tun',{enable:${!d.tun}})`,'solid block'):''}${btn(can?'取消':'知道了','hide()','outline block')}`)
+ const first=!d.tun&&!d.elevated&&d.tunService!=='运行中'
+ panel(d.tun?'关闭 TUN 虚拟网卡？':'开启 TUN 虚拟网卡',`<p>${d.tun?(d.system?'系统代理会继续运行。未遵循系统代理的程序可能改为直连。':'系统代理未开启，关闭 TUN 后应用可能直连。'):'创建 HiProx TUN 虚拟网卡并设置自动路由、严格路由和 DNS 接管。可能与其他 VPN、局域网或企业网络冲突。'}</p>${!d.tun&&!d.elevated?'<div class="hint">首次安装或更新网络服务需要 Windows 授权。服务随系统启动，只有开启 TUN 时才接管网络。可在诊断页卸载。按进程名分流需使用管理员模式。</div>':''}<p>只在本次运行生效，关闭窗口会保留托盘运行。退出程序会停止 TUN。节点本身需要支持 UDP。</p>${btn(d.tun?'确认关闭':first?'授权安装并开启':'确认开启',`hide();send('tun',{enable:${!d.tun}})`,'solid block')}${btn('取消','hide()','outline block')}`)
 }
 let iceBusy=false,iceError='',waitingUdp=false
 async function runIce(direct=false){

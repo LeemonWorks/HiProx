@@ -91,7 +91,7 @@ partial class Shell {
    var item=valid?siteResults.GetValueOrDefault(host):default;
    var direct=valid?siteDirect.GetValueOrDefault(host):default;
    return new{host,name=SiteProbe.Catalog.GetValueOrDefault(host,preset.Name??host),icon=preset.Icon,
-    selected,pending=valid&&pendingSites.Contains(host),
+    selected,pinned=selected&&pref.SitePins?.Contains(host)==true,pending=valid&&pendingSites.Contains(host),
      result=item.result,age=item.result==null?-1:Math.Max(0,(int)(now-item.time).TotalSeconds),
      time=item.result==null?"":item.time.ToLocalTime().ToString("HH:mm:ss"),
      direct=direct.result,directTime=direct.result==null?"":direct.time.ToLocalTime().ToString("HH:mm:ss"),

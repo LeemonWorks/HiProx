@@ -4,7 +4,7 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Media.Imaging;
 partial class Shell{
- async Task Apply(Pref p,bool startup=false,bool updating=false,bool? tun=null,string editedId=null,bool verifyDns=false){
+ async Task Apply(Pref p,bool startup=false,bool updating=false,bool? tun=null,string editedId=null,bool verifyDns=false,bool repair=false){
   int dnsEpoch=networkGeneration;
   Log("正在校验配置并测试候选线路，旧线路保持运行…");
   p=p.Copy();
@@ -13,7 +13,15 @@ partial class Shell{
   if(p.Google!=pref.Google)p.Selections.Remove("GOOGLE");
   if(p.AI!=pref.AI)p.Selections.Remove("AI");
   bool wantTun=tun??live?.TunOn??false;
-  if(wantTun&&(smoke||!elevated))throw new InvalidDataException("请以管理员身份运行后手动开启 TUN。");
+  if(wantTun&&smoke)throw new InvalidDataException("界面预览不启用 TUN");
+  if(wantTun&&!elevated&&Engine.OrderedRules(p).Any(x=>x.Rule.Type=="PROCESS-NAME"))
+   throw new InvalidDataException("服务转发无法保留进程名规则。请以管理员身份开启原生 TUN，或停用进程规则后再试");
+  if(wantTun&&!elevated&&!await Task.Run(TunService.Matches)){
+   if(tun!=true||live?.TunOn==true)throw new InvalidDataException("请在诊断页修复网络服务");
+   try{await TunService.Manage(false);}
+   catch{if(startup)Resume=null;throw;}
+   if(quitting)return;
+  }
   if(!string.IsNullOrEmpty(editedId)){
    var before=live.Lines.Single(x=>x.Id==editedId);
    var editedLines=Line.Build(p);
@@ -29,15 +37,43 @@ partial class Shell{
    // 名称、备注、收藏与节点排除随本次编辑迁移；与其他线路同名时保留原标签，避免串用。
    SubscriptionIntegrity.InheritLabel(p,before,after,editedLines);
   }
-  var newCore=new Engine(p,Log){
+  Engine Candidate()=>new Engine(p,Log){
 #if QA_BUILD
    NetworkAvailable=Environment.GetCommandLineArgs().Contains("--recovery-test")?()=>true:System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable,
 #endif
    PrepareTun=wantTun,SpeedBudgetMiB=SpeedBudget.Normalize(p.SpeedBudgetMiB)};
-  PrepareJournal(newCore);
-  newCore.Sampled=(line,ms)=>{if(live==newCore)MonitorSample(line,ms);};starting=newCore;
+  var newCore=starting=Candidate();
+  bool recoveredDns=false;
   try{
-    await newCore.Start(live);await newCore.Warm();
+    await newCore.Start(live);
+   if(!verifyDns&&p.SmartDns.Enabled&&p.SmartDns.Picks.Length==3&&(startup||live==null||live.Dead||tun.HasValue)){
+    try{await VerifyResolver(newCore,2);}
+    catch(ResolverCheckFailed){
+     var token=dnsShutdown.Token;
+     if(!await p.SmartDns.RecoverNode(networkId,token,s=>DnsProbe.Measure(2,s,token))){
+      Log("节点 DNS 未通过检测，未找到可用备用。可到诊断页修复连接");
+     }else{
+      if(quitting)return;
+      Log("节点 DNS 无响应，正在验证备用解析器");
+      newCore.Dispose();
+      newCore=starting=Candidate();
+      await newCore.Start(live);
+      await VerifyResolver(newCore,2);
+      recoveredDns=true;
+     }
+    }
+   }
+   if(quitting)return;
+   PrepareJournal(newCore);
+   newCore.Sampled=(line,ms)=>{if(live==newCore)MonitorSample(line,ms);};
+   await newCore.Warm();
+   if(tun.HasValue||verifyDns){
+    var retry=newCore.Routes.Select(r=>r.Active).Where(l=>l!=null&&!l.Q.Ready(DateTime.UtcNow)).Distinct();
+    await Task.WhenAll(retry.Select(l=>newCore.Probe(l)));
+   }
+   if(recoveredDns&&networkGeneration!=dnsEpoch)throw new InvalidDataException("网络已改变，未保存备用 DNS，请重新检测");
+   if(recoveredDns&&newCore.Routes.Any(r=>r.Active==null||!r.Active.Q.Ready(DateTime.UtcNow)))
+    throw new InvalidDataException("备用 DNS 已应答，但线路未通过复测，未保存更改。请在诊断页修复连接");
    if(verifyDns){
     await VerifyResolvers(newCore);
     if(dnsEpoch!=networkGeneration)
@@ -47,7 +83,8 @@ partial class Shell{
     var old=live;
     newCore.VerifyPortHandoff(old);
    bool owned=old!=null&&ProxyState.Own(old.Port);
-   if((old is {Dead:false}||updating)&&newCore.Routes.Any(r=>r.Active==null||!r.Active.Q.Ready(DateTime.UtcNow)))
+   bool offlineRepair=repair&&!owned&&old?.TunOn!=true&&!wantTun;
+   if(!offlineRepair&&(old is {Dead:false}||updating)&&newCore.Routes.Any(r=>r.Active==null||!r.Active.Q.Ready(DateTime.UtcNow)))
     throw new InvalidDataException("候选线路未通过验证，保留原配置");
    newCore.Remember(p);
    bool oldTun=old is {TunOn:true,Dead:false};
@@ -84,6 +121,7 @@ partial class Shell{
      if(settingsRecovery!=null)throw new InvalidDataException("切换失败，回滚异常 · "+Explain(settingsRecovery),error);
      throw;
    }
+   safeStart=false;
    ResetMainExit();ResetSites();CancelHealth();pref=p;live=newCore;starting=null;
    AttachJournal(newCore);
    DnsCoreStarted(verifyDns);
@@ -117,10 +155,15 @@ partial class Shell{
   if(quitting)return;
   if(!smoke){SaveJournal();MonitorTick();DesktopTick();}
   PollRemoteRules();
+  if(!smoke&&!busy&&!dnsRunning&&!netChanged&&live is {Dead:false,SpeedBusy:false} suspect&&suspect.CommonProbeFailure){
+   suspect.ClearProbeFailures();
+   Log("多条线路同时无响应，正在排查共同故障");
+   Work(()=>CheckCommonFailure(suspect),true);
+  }
   DnsTick();
-  if(!smoke&&!busy&&pref.Auto&&DateTime.UtcNow>=refresh)Work(()=>UpdateSources(false),true);
+  if(!smoke&&!safeStart&&!busy&&pref.Auto&&DateTime.UtcNow>=refresh)Work(()=>UpdateSources(false),true);
   var e=live;
-  if(e==null){Render();if(pref.Sources.Count>0&&!busy&&DateTime.UtcNow>=nextStart){nextStart=DateTime.UtcNow.AddMinutes(1);Work(()=>Apply(pref,true),true);}return;}
+  if(e==null){Render();if(!safeStart&&pref.Sources.Count>0&&!busy&&DateTime.UtcNow>=nextStart){nextStart=DateTime.UtcNow.AddMinutes(1);Work(()=>Apply(pref,true),true);}return;}
   if(e.Dead||failures>=4){
    if(!busy&&DateTime.UtcNow>=nextStart){
     if(DateTime.UtcNow>=resetAt){restarts=0;resetAt=DateTime.UtcNow.AddMinutes(5);}

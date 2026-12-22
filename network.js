@@ -5,7 +5,8 @@ function resolverPanel(){
  const choices=labels.map((title,i)=>{
   const row=z.rows.find(r=>r.Server===p.Picks[i]&&r.Group===['国内','国外','节点'][i])
   const state=!p.Enabled?'未启用':!row?'待检测':row.Error?'连续异常 '+row.Failures+' 次':row.Ms+' ms · TLS 通过'
-  return `<div class="resolverPair"><span>${title}</span><b>${esc(p.Enabled?p.Picks[i]||'待优选':'手动配置')}<br><small>${state}</small></b></div>`
+  const encrypted=z.effective?.[i]&&z.effective[i]!==p.Picks[i]
+  return `<div class="resolverPair"><span>${title}</span><b>${esc(encrypted?z.effective[i]:p.Enabled?p.Picks[i]||'待优选':'手动配置')}<br><small>${encrypted?'TUN 加密解析 · 关闭后恢复 '+esc(p.Picks[i]):state}</small></b></div>`
  }).join('')
  const results=z.rows.map(r=>`<tr><td>${esc(r.Group)} · ${esc(r.Server)}</td><td>${r.Ms||'—'}</td><td>${r.Connect||'—'}</td><td>${r.Rate}%</td><td>${r.Jitter}</td><td>${esc(r.Error||String(r.Score))}</td></tr>`).join('')
  panel('智能 DNS',`<div class="between"><b>${status}</b><small>${esc(z.status)} ${esc(z.time)}</small></div>
@@ -34,8 +35,20 @@ function auditSection(){
  if(!d.smartDns)return ''
  return `<section class="panel auditBox"><div class="between"><h2>智能 DNS</h2>${btn(d.smartDns.plan.Enabled?'检测详情':'设置优选','resolverPanel()','outline')}</div>
  <p class="dnsSummary"><strong class="${d.smartDns.plan.Enabled?(d.smartDns.verified?'ready':'pending'):''}">${resolverStatus(d.smartDns)}</strong><span>${esc(d.smartDns.status)} ${esc(d.smartDns.time)}</span></p>
+ <div class="between"><h2>TUN 网络服务</h2><span>${esc(d.tunService||'未安装')}</span></div>
+ <p>服务仅负责虚拟网卡转发。安装、更新和卸载时需要 Windows 授权。</p>
+ <div class="between">${btn(d.tunService==='未安装'?'安装服务':'修复或更新服务','manageTun(false)','outline',d.busy||d.tun?'disabled':'')}${d.tunService&&d.tunService!=='未安装'?btn('卸载服务','manageTun(true)','outline',d.busy||d.tun?'disabled':''):''}</div>
+ ${d.tun?'<p>请先关闭 TUN 再管理服务。</p>':''}
+ <div class="between"><h2>连接异常</h2>${btn('修复连接','repairConfirm()','outline',d.busy?'disabled':'')}</div>
+ <p>多条线路同时无响应时，先检查节点 DNS 和本机端口。</p>
  <div class="between"><h2>一键诊断</h2>${btn('开始诊断','auditConfirm()','solid',d.busy?'disabled':'')}</div>
  ${d.diagnosis?`<pre>${esc(d.diagnosis)}</pre>`:'<p>检查代理、网站响应和 DNS 泄露风险</p>'}</section>`
+}
+function manageTun(remove){
+ confirmPanel(remove?'卸载网络服务':'安装或更新网络服务',remove?'<p>保留订阅和系统代理。再次开启 TUN 时需要重新授权。</p>':'<p>服务会随 Windows 启动，供当前账户使用。安装服务不会自动开启 TUN。</p>','继续',ok=>{if(ok)send(remove?'tunServiceRemove':'tunServiceInstall')})
+}
+function repairConfirm(){
+ confirmPanel('修复连接',`<p>将重新加载 HiProx，关闭 TUN 和智能 DNS，清除手动 DNS 设置并恢复默认解析。固定端口不可用时改为自动分配。</p><p>保留订阅，不修改网卡 DNS。连接会短暂中断，未使用系统代理的应用可能改为直连。</p>`,'确认修复',ok=>{if(ok)send('repairNetwork')})
 }
 function auditConfirm(){
  panel('一键网络诊断',`<p>对比系统和内核的解析出口，并检查网站能否访问。仅运行一次，不修改设置。</p><details><summary>检测会访问哪些地址</summary>向 Akamai 的 whoami.akamai.net 查询递归 DNS 出口，通过混合端口访问百度和 GitHub。系统及指定 DNS 对照可能直连。</details>${btn('同意并检测一次',"hide();send('networkAudit',{})",'solid block')}`)

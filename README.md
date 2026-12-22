@@ -7,7 +7,11 @@
 
 **[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [官网与使用文档](https://leemonworks.github.io/HiProx/) · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-**[5.1.1 更新说明](docs/release-5.1.1.md)** · 区分实际并发和设置上限，修复测速结果按钮重叠。中途取消后可继续未完成的线路，也可只重测异常线路。
+**[5.1.2 · 七项重点更新](docs/release-5.1.2.md)** · **HiProx Core 1.2.2** 支持绕过缓存复核 DNS。开启 TUN 时，HiProx 还会验证应用能否经虚拟网卡访问网站，验证失败自动回滚。
+
+- **普通权限开关 TUN。** 首次授权安装服务后，可直接在首页开关。按进程名分流仍需管理员模式。
+- **切线和测速。** 切换线路不再自动固定。大批线路同时失败时检查公共网络问题，修复后可继续未完成项。
+- **首页和常用网站。** 默认展示线路质量。网站每组横排 6 个，可置顶、排序，用滚轮、拖动、箭头或分页点切换。
 
 如果 HiProx 让你少折腾了一点，欢迎点颗 **⭐ Star**，也请帮忙把[项目主页](https://github.com/LeemonWorks/HiProx)分享给需要的朋友。[取用截图和中英文介绍](docs/promotion.md)
 
@@ -40,10 +44,11 @@ HiProx 是一款开源的 Windows x64 代理管理工具。**默认稳定优先�
 | 给开发工具固定端口 | HTTP 和 SOCKS5 共用本机端口，可自动分配，也可检查冲突后手动固定并复制地址。 |
 | 排查连接问题 | 查看连接实际走了哪条线路，检查出口 IP 和 UDP 检测结果。 |
 
-## ⚡ HiProx Core 1.2.1
+## ⚡ HiProx Core 1.2.2
 
 HiProx Core 基于开源 [Mihomo](https://github.com/MetaCubeX/mihomo) 持续改进，重点是网络波动时能建好新连接，也尽量不打断已有连接。
 
+- **1.2.2** · 内核新增实时 DNS 查询接口。客户端通过三个公开域名复核节点解析，避免旧缓存掩盖故障。日常解析仍使用缓存。
 - **1.2.1** · 支持分别复核直连、默认和节点解析器，修复 AnyTLS 关闭与会话复用的竞态。
 - **Hysteria2** · 新建 QUIC 流遇到空闲超时、无状态重置或流数达到上限时，最多重试一次，不重发已写入的数据。
 - **AnyTLS** · 根据近期响应动态调整确认等待时间。复用会话开流失败时，若请求仍有效，尝试新建一次会话。
@@ -112,7 +117,7 @@ HiProx 还在不断成长，难免会有考虑不周和做得不够好的地方�
 
 Copyright © 2026 LeemonWorks。HiProx 自有代码采用 [GPL-3.0-only](LICENSE)。分发修改版时，请遵守 GPL 对许可、修改说明和对应源码的要求。第三方组件分别遵循其原许可，详见[第三方声明](THIRD_PARTY_NOTICES.md)与[品牌说明](TRADEMARK.md)。
 
-使用 [HiProx Core 1.2.1](core/HIPROX.md)，基于 [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)。IP Geolocation by [DB-IP](https://db-ip.com/)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。
+使用 [HiProx Core 1.2.2](core/HIPROX.md)，基于 [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)。IP Geolocation by [DB-IP](https://db-ip.com/)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。
 
 ## 支持作者
 

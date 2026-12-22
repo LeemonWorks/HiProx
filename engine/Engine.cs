@@ -160,7 +160,7 @@ class Route(string key,string region,List<Line> pool){
   }catch(SocketException){return false;}
  }
   internal static InvalidDataException PortConflict(int port,Exception cause=null)=>
-   new($"本地端口 {port} 不可用：TCP 或 UDP 已被占用或被系统保留，请改用其他端口或自动分配",cause);
+   new($"本地端口 {port} 不可用：TCP 或 UDP 已被占用或被系统保留，请关闭占用程序，或在诊断页选择修复连接以自动分配端口",cause);
   internal static void CheckLocalPort(int port,Engine current){
    if(port==0)return;
    if(current?.Port==port&&!current.Dead)return;
@@ -179,9 +179,9 @@ class Route(string key,string region,List<Line> pool){
   using var sha=SHA256.Create();
   return Convert.ToHexString(sha.ComputeHash(input));
  }
- static string CheckInput(Stream input){
+ internal static string CheckInput(Stream input,string key="InputHash"){
   var hash=FileDigest(input);
-  if(!typeof(Engine).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Any(a=>a.Key=="InputHash"&&a.Value==hash))
+  if(!typeof(Engine).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Any(a=>a.Key==key&&a.Value==hash))
    throw new InvalidDataException("内核或地理数据库校验失败，请重新安装。");
   input.Position=0;return hash;
  }
@@ -226,6 +226,7 @@ class Route(string key,string region,List<Line> pool){
   if(!pref.Global&&!pref.DirectMode&&pref.AI!="")Group("AI",pref.AI);
  }
   public async Task Start(Engine previous=null){
+   if(ServiceTun&&previous?.TunOn==true)uplink=previous.uplink;
    int requested=Strategy.Port;
    CheckLocalPort(requested,previous);
    if(requested!=0&&previous?.Port==requested&&!previous.Dead)portOwner=previous;
@@ -308,10 +309,12 @@ class Route(string key,string region,List<Line> pool){
     ["proxy-server-nameserver"]=nodes.Length>0?nodes:dns.Length>0?dns:new[]{"1.1.1.1","1.0.0.1"}};
   }
   Pref.SmartDns.Configure(cfg,PrepareTun,Strategy.IPv6);
+  if(PrepareTun)ConfigureTunResolvers((Map)cfg["dns"]);
   ConfigureChecks(cfg,rules,apiPort);
   var siteGroups=new List<Map>();
   ConfigureSiteProbes((List<Map>)cfg["listeners"],siteGroups,apiPort);
   cfg["proxy-groups"]=((IEnumerable<object>)cfg["proxy-groups"]).Concat(siteGroups).ToArray();
+  if(ServiceTun)ConfigureBridge(cfg,apiPort);
   string payload=JsonSerializer.Serialize(cfg);
   Core=new Process{StartInfo=new ProcessStartInfo(CoreFile,"-d \""+Store.Root+"\" -f -"){UseShellExecute=false,WorkingDirectory=Store.Root,CreateNoWindow=true,RedirectStandardInput=true,StandardInputEncoding=new UTF8Encoding(false),RedirectStandardOutput=true,RedirectStandardError=true}};
   Core.Start();Job.Bind(Core);
@@ -354,6 +357,7 @@ class Route(string key,string region,List<Line> pool){
   return online;
  }
   internal void ResetNetwork(){
+   lock(missedLines)missedLines.Clear();nextCommonCheck=default;
    CancelBenchmark();
 
     foreach(var line in Lines)if(line.Bench.Running=="")line.Bench.Clear();
@@ -449,6 +453,7 @@ class Route(string key,string region,List<Line> pool){
     if(quick&&(primary||Routes.Any(r=>r.Active==l))){
      if(ms is not int diagnostic)return null;
      Completed++;
+     ObserveProbe(l,diagnostic);
      l.Q.SetManualMedian(diagnostic,Now);
      return diagnostic;
     }
@@ -459,7 +464,24 @@ class Route(string key,string region,List<Line> pool){
     RecordProbe(l,sample,confirmed);
     return sample;
   }
+  internal async Task<bool> VerifyTunPath(Line active){
+   var first=Strategy.TestUrl==""?TestUrl:Strategy.TestUrl;
+   if(await MeasureDelay(active,first,Strategy.MainTimeoutSeconds,verifyStatus:true)>0)return true;
+   var other=Strategy.AlternateUrl!=""?Strategy.AlternateUrl:Strategy.TestUrl==""?Alternate:"";
+   return other!=""&&other!=first&&await MeasureDelay(active,other,Strategy.MainTimeoutSeconds,verifyStatus:true)>0;
+  }
+  readonly HashSet<string> missedLines=new();
+  internal bool CommonProbeFailure{get{lock(missedLines)return missedLines.Count>=3&&Now>=nextCommonCheck;}}
+  DateTime nextCommonCheck;
+  internal void ClearProbeFailures(){lock(missedLines)missedLines.Clear();nextCommonCheck=Now.AddMinutes(1);}
+  internal void ObserveProbe(Line line,int sample){
+   lock(missedLines){
+    if(sample>0)missedLines.Clear();
+    else if(missedLines.Count<3)missedLines.Add(line.Signature);
+   }
+  }
   void RecordProbe(Line line,int sample,bool confirmed){
+   ObserveProbe(line,sample);
    var now=Now;
    Completed++;
    line.ProbeEpoch=networkEpoch;
@@ -469,7 +491,7 @@ class Route(string key,string region,List<Line> pool){
    line.Due=now.AddSeconds(OrdinaryDelay(line));
    Sampled?.Invoke(line,sample);
   }
- public async Task Manual(Line l,bool backup,bool second=false){
+ public async Task Manual(Line l,bool backup,bool second=false,bool pin=false){
   var r=Routes[0];
   if(Closed||Api==null)throw new InvalidDataException("线路引擎尚未启动或已关闭");
   if(l==null||!Lines.Contains(l)||l.Excluded)throw new InvalidDataException("该线路不存在或已被过滤");
@@ -481,7 +503,7 @@ class Route(string key,string region,List<Line> pool){
 
   r.Changing=true;
   l.Testing=true;
-  resumeRequested=false;
+  resumeRequested=!pin;
   try{
     int? sample=await ProbeCore(l,false,true);
    if(Closed)throw new InvalidDataException("线路引擎已关闭");
@@ -812,7 +834,7 @@ class Route(string key,string region,List<Line> pool){
  }
   public void Dispose(){
    if(Closed)return;
-    Closed=true;TunOn=false;
+    Closed=true;TunOn=false;ReleaseBridge();
     portOwner=null;
     try{checkStop.Cancel();}
     finally{checkStop.Dispose();StopCore();}

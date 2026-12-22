@@ -408,3 +408,24 @@ body[data-dark=yes] #modal :is(input,textarea,select):not([type=checkbox],[type=
 .queue-results button.outline{display:grid;gap:4px;text-align:left;white-space:normal;height:auto;min-width:0;padding:10px 12px;overflow-wrap:anywhere}
 .queue-results small{line-height:1.5}
 .queue-summary{line-height:1.7;overflow-wrap:anywhere}
+#app .clayScope .c .services .siteRail{
+ display:flex;gap:0;overflow:hidden;scroll-snap-type:none;padding-inline:0;touch-action:pan-y;user-select:none
+}
+.siteRail img{-webkit-user-drag:none}
+.siteSheet{
+ flex:0 0 100%;box-sizing:border-box;min-width:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));
+ gap:15px;padding-inline:8px;transform:translateX(calc(-100% * var(--site-page) + var(--site-offset,0px)));
+ transition:transform .22s ease-out
+}
+.siteRail[style*="--site-offset"] .siteSheet{transition:none;cursor:grabbing}
+@media(prefers-reduced-motion:reduce){.siteSheet{transition:none}}
+.sitePager{display:flex;align-items:center;gap:1px}
+#app .services button.siteDot{display:grid;place-items:center;background:none;border:0;padding:0;width:21px;height:28px;box-shadow:none;min-width:0}
+.siteDot::before{content:"";width:6px;height:6px;border-radius:8px;background:var(--muted);opacity:.45}
+.siteDot[aria-current=true]::before{width:16px;background:var(--accent);opacity:1}
+.sitePager button:disabled{opacity:.35;cursor:default}
+#modal .siteOrder{display:flex;align-items:center;min-width:0;gap:4px}
+#modal .siteOrder[hidden]{display:none}
+#modal .siteOrder label{flex:1;cursor:grab}
+#modal .siteOrder button{flex:none;font-size:12px;padding:4px}
+#modal .siteOrder button[aria-pressed=true]{color:var(--accent);font-weight:700;background:var(--accent-soft)}

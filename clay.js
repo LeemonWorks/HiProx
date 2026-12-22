@@ -80,6 +80,7 @@ function frequent51(){
  const pool=[...new Set([node(d.active),...lines.filter(x=>x.favorite),...backups(),...lines.filter(x=>x.ready)])].filter(x=>x&&!x.excluded).slice(0,4)
  return `<section class="panel frequent51"><div class="between"><h2>常用线路</h2>${btn('全部 '+lines.length+' 条 '+ico('right'),"go('lines')",'link')}</div>${pool.map(x=>`<div class="favRow51">${btn(marker(x.region)+short(x),`details('${x.id}')`,'nameR')+chipR(x)+nodeReadings(x)}<span class="actR">${commandsR(x)}</span></div>`).join('')}</section>`
 }
+let sitePage=0,siteOrderKey=''
 function claySites(){
  const w=d.websites
  if(!w)return ''
@@ -93,11 +94,66 @@ function claySites(){
   const rank=ms>(d.ui?.Slow||1800)?'bad':ms>(d.ui?.Good||900)?'amber':ms>(d.ui?.Fast||300)?'normal':''
    const status=pending?'testing':ok?rank:tone==='bad'?'bad':tone==='warn'?'amber':'idle'
    return btn(`<span class="mark">${siteIcon(s)}</span><span class="serviceName">${esc(s.name)}</span><b class="${status}">${esc(text)}</b>${siteLastCheck(stamp)}`,'siteDetail(this.dataset.host)','service',`data-host="${esc(s.host)}" title="${esc(s.host)} · ${esc(state)}"`)
- }).join('')
- const extra=selected.length>6
- return clayWrap(`<section class="services"><div class="row"><div class="flex"><h2 title="常用服务">网站连通性</h2>${btn(artIcon('gear',15)+(w.interval?w.interval+' 秒':'手动'),'siteSettings()','retest','title="管理网站"')}${!d.on&&active?'<small>仅测程序内线路</small>':''}</div><div class="flex">${extra?btn(artIcon('arrow',15),'slideSites(-1)','glyph prev','aria-label="上一组"')+btn(artIcon('arrow',15),'slideSites(1)','glyph','aria-label="下一组"'):''}${btn(artIcon('refresh',15)+(w.running?'检测中':'重新检测'),"send('testSites')",'retest',w.running||!active||!selected.length||d.busy?'disabled':'')}</div></div>${cards?`<div class="grid">${cards}</div>`:btn('选择常用网站','siteSettings()','change')}</section>`)
+ })
+ const count=Math.ceil(cards.length/6),key=selected.map(s=>s.host).join(' ')
+ if(key!==siteOrderKey){sitePage=0;siteOrderKey=key}
+ const sheets=Array.from({length:count},(_,i)=>`<div class="siteSheet" ${sitePage===i?'':'inert aria-hidden="true"'}>${cards.slice(i*6,i*6+6).join('')}</div>`).join('')
+ const dots=Array.from({length:count},(_,i)=>btn('',`showSitePage(${i})`,'siteDot',`aria-label="第 ${i+1} 组，共 ${count} 组" aria-current="${i===sitePage}"`)).join('')
+ const pager=count>1?`<div class="sitePager">${btn(artIcon('arrow',15),'slideSites(-1)','glyph prev','aria-label="上一组"'+(sitePage===0?' disabled':''))}${dots}${btn(artIcon('arrow',15),'slideSites(1)','glyph','aria-label="下一组"'+(sitePage===count-1?' disabled':''))}</div>`:''
+ return clayWrap(`<section class="services"><div class="row"><div class="flex"><h2 title="常用服务">网站连通性</h2>${btn(artIcon('gear',15)+(w.interval?w.interval+' 秒':'手动'),'siteSettings()','retest','title="管理网站"')}${!d.on&&active?'<small>仅测程序内线路</small>':''}</div><div class="flex">${pager}${btn(artIcon('refresh',15)+(w.running?'检测中':'重新检测'),"send('testSites')",'retest',w.running||!active||!selected.length||d.busy?'disabled':'')}</div></div>${count?`<div class="grid siteRail" data-pages="${count}" style="--site-page:${sitePage}" onwheel="wheelSites(event,this)" onpointerdown="dragSites(event,this)" ondragstart="return false">${sheets}</div>`:btn('选择常用网站','siteSettings()','change')}</section>`)
 }
-function slideSites(n){const grid=document.querySelector('.clayScope .grid');grid.scrollBy({left:n*(grid.clientWidth+15),behavior:'smooth'})}
+function showSitePage(i){
+ const grid=document.querySelector('.services .siteRail')
+ if(!grid||i<0||i>=Number(grid.dataset.pages)||sitePage===i)return
+ sitePage=i
+ const section=grid.closest('.services')
+ const tmp=document.createElement('div')
+ tmp.innerHTML=claySites()
+ sync(section,tmp.querySelector('.services'))
+}
+function slideSites(n){showSitePage(sitePage+n)}
+let siteWheelAt=0
+function wheelSites(e,grid){
+ if(e.ctrlKey||e.metaKey||Number(grid.dataset.pages)<2)return
+ const delta=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY
+ if(!delta)return
+ const next=sitePage+Math.sign(delta)
+ if(next<0||next>=Number(grid.dataset.pages))return
+ e.preventDefault()
+ const now=Date.now()
+ if(now-siteWheelAt<310)return
+ siteWheelAt=now
+ showSitePage(next)
+}
+function dragSites(e,grid){
+ if(!e.isPrimary||e.button!==0||Number(grid.dataset.pages)<2)return
+ const start=e.clientX,id=e.pointerId
+ let moved=false
+ function move(ev){
+  if(ev.pointerId!==id)return
+  const dx=ev.clientX-start
+  if(!moved&&Math.abs(dx)<7)return
+  if(!grid.isConnected)return end(ev)
+  if(!moved){grid.setPointerCapture(id);moved=true}
+  const edge=dx>0?sitePage===0:sitePage===Number(grid.dataset.pages)-1
+  grid.style.setProperty('--site-offset',Math.max(-grid.clientWidth,Math.min(grid.clientWidth,dx))*(edge ? .14 : 1)+'px')
+ }
+ function end(ev){
+  if(ev.pointerId!==id||ev.type==='lostpointercapture'&&ev.target!==grid)return
+  window.removeEventListener('pointermove',move)
+  window.removeEventListener('pointerup',end)
+  window.removeEventListener('pointercancel',end)
+  grid.removeEventListener('lostpointercapture',end)
+  grid.style.removeProperty('--site-offset')
+  if(!moved||ev.type!=='pointerup')return
+  const dx=ev.clientX-start
+  if(Math.abs(dx)>38)slideSites(dx>0?-1:1)
+ }
+ window.addEventListener('pointermove',move)
+ window.addEventListener('pointerup',end)
+ window.addEventListener('pointercancel',end)
+ grid.addEventListener('lostpointercapture',end)
+}
 function clayNodeCard(x){
  return `<b class="node-card-name">${short(x)}</b>
  <span class="node-card-origin">${sourceChip(x.sourceIndex)||nodeChip(sourceLabel(x))}</span>
@@ -107,16 +163,17 @@ function clayNodeCard(x){
 }
 function clayHome(hero,parts){
  if(!d.sources.length)return hero
- const layout=(d.ui?.Layout??'sites mode health').split(' ').filter(k=>Object.hasOwn(parts,k))
- const standard=layout.join(' ')==='sites mode health'
+ const layout=(d.ui?.Layout??'route sites mode health').split(' ').filter(k=>Object.hasOwn(parts,k))
+ const standard=['sites mode health','route sites mode health','route sites mode health traffic'].includes(layout.join(' '))
  let html=hero
- const chart=traffic51()
+ const chart=layout.includes('traffic')?traffic51():''
  if(standard){
-  html+=controlStrip()+'<div class="dashboard51">'+chart+claySites()+'</div>'+frequent51()+clayWrap('<div class="row under">'+mainBadge()+btn('自定义规则',"go('rules')",'link')+btn('区别说明','modeHelp()','link')+btn(d.global||d.direct?'服务分流暂停':'服务分流','routing()','link')+btn('编辑首页','customize()','link')+'</div>')
- }else html+=chart
+  html+=controlStrip()+(layout.includes('route')?parts.route():'')+claySites()+chart+frequent51()+clayWrap('<div class="row under">'+mainBadge()+btn('自定义规则',"go('rules')",'link')+btn('区别说明','modeHelp()','link')+btn(d.global||d.direct?'服务分流暂停':'服务分流','routing()','link')+'</div>')
+ }
  for(let i=0;!standard&&i<layout.length;i++){
   const k=layout[i]
   if(k==='sites'){html+=claySites();continue}
+  if(k==='traffic'){html+=chart;continue}
   if(k==='health'||k==='mode'){
    const other=k==='health'?'mode':'health',both=layout[i+1]===other
    html+=clayWrap(`<div class="row under">${(both?[k,other]:[k]).map(x=>x==='health'?mainBadge():clayModes()).join('')}</div>`)

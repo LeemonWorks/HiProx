@@ -155,7 +155,7 @@ function home(){
  let status=d.paused?'主线已暂停':fresh?'添加第一份订阅':d.dead?'内核未就绪':!a?'正在寻找线路':a.fail>=failLimit()?'连接异常':a.fail?'正在复查':d.on?'已连接':'未连接'
  let tip=d.paused?'正在复测，恢复前拒绝该组新连接':fresh?'支持从本机 Clash Verge 导入，也可以添加订阅地址。':d.dead?'请检查订阅或查看运行记录':!a?'后台正在检测可用节点':a.fail>=failLimit()?(d.pinned||d.strategy?.Mode==="manual"?"手动固定，请自行选择其他线路":"等待可用的备用线路"):a.fail?`连续 ${a.fail} 次未响应，保持当前线路`:d.on?captureLabel():'开启系统代理后，应用可通过当前线路连接'
  let hero=clayHero(a,fresh,status,tip)
- return composeHome(hero,`<section class="panel stack"><div class="between"><h2>当前线路</h2>${btn('服务分流'+ico('right'),'routing()','link')}</div>${[a,...bs.slice(0,2)].map((x,i)=>x?btn(`<span class="role">${i?'备用 '+i:'主线路'}</span>${marker(x.region)}<b>${short(x)}${sourceChip(x.sourceIndex)}</b>${nodeReadings(x)}${ico('right')}`,`details('${x.id}')`,'track',`title="${esc(x.name)} · ${esc(sourceLabel(x))}"`):'<p>等待检测结果</p>').join('')}<div class="between rule"><span>${policyLabel()}</span><small>${bs.length?bs.length+' 条备用':'正在寻找备用'}</small></div></section>`+(!d.global&&(d.settings.Google||d.settings.AI)?service():''))
+ return composeHome(hero,`<section class="panel stack"><div class="between"><h2>线路质量</h2>${btn('服务分流'+ico('right'),'routing()','link')}</div>${[a,...bs.slice(0,2)].map((x,i)=>x?btn(`<span class="role">${i?'备用 '+i:'主线路'}</span>${marker(x.region)}<b>${short(x)}${sourceChip(x.sourceIndex)}</b>${nodeReadings(x)}${ico('right')}`,`details('${x.id}')`,'track',`title="${esc(x.name)} · ${esc(sourceLabel(x))}"`):'<p>等待检测结果</p>').join('')}<div class="between rule"><span>${policyLabel()}</span><small>${bs.length?bs.length+' 条备用':'正在寻找备用'}</small></div></section>`+(!d.global&&(d.settings.Google||d.settings.AI)?service():''))
 }
 let sourcePick=-1
 function sourceChip(i){
@@ -326,11 +326,18 @@ function speedWindowRange(count,columns,row,gap,top,height){
  return {start:first*columns,end:Math.min(count,end*columns),
   before:Math.max(0,first*pitch-gap),after:Math.max(0,(rows-end)*pitch-gap)}
 }
+function pin51(id){
+ const x=node(id),generation=d.generation
+ if(!x||x.excluded||d.busy||busySpeed())return
+ confirmPanel('固定主线',`<p>固定使用 ${esc(x.name)}，发生故障时也不会自动换线。切换可能中断连接并改变出口 IP。</p>`,'确认固定',ok=>{
+  if(ok&&generation===d.generation&&!busySpeed()&&node(id)&&!node(id).excluded)send('pin',{id})
+ })
+}
 function switch51(id){
  const x=node(id)
  if(!x||x.excluded||d.busy||busySpeed())return
  const generation=d.generation
- confirmPanel('切换并固定主线',`<p>切换到 ${esc(x.name)} 后会固定此线路，故障时不自动换线。已有连接可能中断，出口 IP 可能改变。</p>`,'验证并切换',ok=>{
+ confirmPanel('切换主线路',`<p>切换到 ${esc(x.name)}。${d.pinned?'将解除原主线固定。':''}继续使用当前策略。${d.strategy?.Mode==='manual'?'当前为手动模式，故障时需要手动换线。':'不会固定新线路。'}已有连接可能中断，出口 IP 可能改变。</p>`,'验证并切换',ok=>{
   if(!ok)return
   if(busySpeed()||generation!==d.generation||!node(id)||node(id).excluded)return toast('线路已更新，请重新选择','warning')
   send('manual',{id})
@@ -984,7 +991,7 @@ function details(id){
   panel("线路详情",`<div class="between detailTopR"><h2>${marker(x.region)} <span id="detailNameR">${esc(shortName(x))}</span></h2>${btn(x.favorite?'★':'☆',`hide();send('favorite',{id:'${id}'})`,'starR',`aria-label="${x.favorite?'取消收藏':'加入收藏'}"`)}</div>
  <div class="row">${chipR(x)} <small>${esc(x.type)}</small> ${active?'<b class="onR">当前线路</b>':''}</div><div id="detail-metrics">${detailMetrics(x)}</div>
  <div class="row shortcutsR">${['测延迟','测下载','深度测速'].map((label,i)=>btn(label,`planR([detailId],'${['快速','智能','深度'][i]}')`,'outline',busySpeed()||x.excluded||d.dead?'disabled':'')).join('')}</div>
- <div class="routeNowR">${active?'这是当前主线路。':x.excluded?'该线路已排除。':btn('切换到此线路',`switch51('${id}')`,'solid',d.busy||busySpeed()?'disabled':'')+btn('主备设置',"document.getElementById('moreDetailR').open=true;document.getElementById('routeChoicesR').scrollIntoView()",'outline')}</div>
+ <div class="routeNowR">${active?'当前主线 · '+policyLabel()+(d.pinned===id?btn('解除固定',"hide();send('auto')",'outline'):btn('固定当前主线',`pin51('${id}')`,'outline')):x.excluded?'该线路已排除。':btn('切换到此线路',`switch51('${id}')`,'solid',d.busy||busySpeed()?'disabled':'')+btn('主备设置',"document.getElementById('moreDetailR').open=true;document.getElementById('routeChoicesR').scrollIntoView()",'outline')}</div>
  <div class="row">${btn('测速历史',"document.getElementById('moreDetailR').open=true;document.getElementById('detail-history').parentElement.scrollIntoView()",'link')}${btn('编辑备注',`editNodeRemark('${id}')`,'link','id="editAliasR"')}${btn('分享',`nodeRequest('nodeShare','${id}')`,'link')}</div>
  <div id="aliasEditR" hidden><label for="nodeRemark">线路备注 · 原名 ${esc(x.name)}</label><input id="nodeRemark" maxlength="40" placeholder="留空恢复原名" oninput="delete $('aliasEditR').dataset.waiting" onkeydown="if(event.key==='Enter'&&!event.isComposing)$('aliasSaveR').click()"><div class="between"><small>仅本机显示，最多 40 个字符</small>${btn('取消',"$('aliasEditR').hidden=true;$('editAliasR').focus()",'link')}${btn('保存',`saveNodeRemark('${id}',${d.generation})`,'solid','id="aliasSaveR"')}</div></div>
  <details id="moreDetailR"><summary>健康、测速明细与线路设置</summary><div class="node-chips">${sourceChip(x.sourceIndex)} ${nodeTags(x)}</div>${quality(x)}
@@ -997,10 +1004,9 @@ function details(id){
  <div id="routeChoicesR">${localActions(x)}</div>
  <div class="hint">${d.direct?"<b>直连模式 · 分流暂停，流量直接访问</b>":d.global?"<b>全局模式 · 已接管的公网流量跟随主线路</b>":`<b>跟随主线路</b><br>默认流量${d.settings.Google?'':'、Google / Gemini'}${d.settings.AI?'':'、ChatGPT / Claude'}${d.settings.Google||d.settings.AI?'<br><br><b>保持独立选路</b><br>'+[d.settings.Google?'Google / Gemini':'',d.settings.AI?'ChatGPT / Claude':''].filter(Boolean).join('、'):''}`}</div>
  <p>${policyLabel()}</p>
- ${active&&d.pinned===id&&d.strategy?.Mode!=='manual'?btn('解除固定，恢复自动策略',"hide();send('auto')",'outline block'):''}
  ${btn('稳定评分与出口记录  '+ico('right',14),`showLineReport('${id}')`,'outline block')}
- ${!x.excluded&&!active?'<p>手动选择会固定主线，故障时不自动切换。更换可能中断连接并改变出口 IP。</p>':''}
- ${x.excluded||active?'':btn('验证并固定到此线路',`hide();send('manual',{id:'${id}'})`,'solid block')+(d.preferred===id?btn('清除第一备用',"hide();send('clearBackup')",'outline block'):d.secondary===id?btn('清除第二备用',"hide();send('clearSecond')",'outline block'):btn('设为第一备用',`hide();send('backup',{id:'${id}'})`,'outline block')+btn('设为第二备用',`hide();send('backup2',{id:'${id}'})`,'outline block'))}
+ ${!x.excluded&&!active?btn('切换并固定主线',`pin51('${id}')`,'outline block'):''}
+ ${x.excluded||active?'':(d.preferred===id?btn('清除第一备用',"hide();send('clearBackup')",'outline block'):d.secondary===id?btn('清除第二备用',"hide();send('clearSecond')",'outline block'):btn('设为第一备用',`hide();send('backup',{id:'${id}'})`,'outline block')+btn('设为第二备用',`hide();send('backup2',{id:'${id}'})`,'outline block'))}
   ${btn('调整排除条件',`filters('${id}')`,'outline block')}<small>收藏仅用于快速查找。探测结果不代表特定服务已登录或可用。</small></details>`,'nodeDetail')
 }
 function shortName(x){return x.alias||x.name.replace(/[\u{1f1e6}-\u{1f1ff}]/gu,'').trim()||x.name}

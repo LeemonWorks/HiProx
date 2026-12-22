@@ -1,10 +1,10 @@
-# 5.0.1 构建输入
+# 5.1.2 构建输入
 
 在 Windows x64 上使用 .NET SDK 8.0.408、Node.js 22 或更新版本、PowerShell 7、NSIS 3.0.4.1、vpk 1.2.161。C# 依赖由 packages.lock.json 与 packages.legacy.lock.json 固定。项目源码包与内核源码包分别提供。发布安装程序时，应在同一下载页免费提供匹配源码和构建脚本，保持对应版本可下载。
 
 ## 内核
 
-[HiProx Core 1.2.1](../core/HIPROX.md) 基于 Mihomo v1.19.33 的 3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8 提交。完整源码在 core/，由独立进程运行。Windows x64 工具链与修改记录见内核说明。INPUTS.sha256 固定发行内核哈希。
+[HiProx Core 1.2.2](../core/HIPROX.md) 基于 Mihomo v1.19.33 的 3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8 提交。完整源码在 core/，由独立进程运行。Windows x64 工具链与修改记录见内核说明。INPUTS.sha256 固定发行内核与配套 HiProxService.exe 的哈希。
 
 ## IP 国家库
 

@@ -7,7 +7,11 @@
 
 **[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Website and documentation](https://leemonworks.github.io/HiProx/) · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-**[5.1.1 release notes](docs/release-5.1.1.md)** · See active probes alongside the configured limit, resume unfinished routes or retry only problem routes. Result buttons no longer overlap.
+**[5.1.2 · Seven highlights](docs/release-5.1.2.md)** · **HiProx Core 1.2.2** can recheck DNS without a cached answer. When you turn TUN on, HiProx also verifies that an application can reach the web through the virtual adapter. If that check fails, it rolls back.
+
+- **Standard-user TUN.** Approve the network service on first use. Process-name rules still require administrator mode.
+- **Route control and testing.** Switch without pinning. Pause a batch on a confirmed shared failure and retry unfinished routes after repair.
+- **Customizable Home.** See route quality first. Pin and reorder websites, six per page, and navigate by wheel, drag, arrows or dots.
 
 If HiProx makes your day easier, please **⭐ star the project** or share the [repository](https://github.com/LeemonWorks/HiProx) with a friend. [Screenshots and sample posts](docs/promotion.md)
 
@@ -40,10 +44,11 @@ For a call, look at latency. For large downloads, compare throughput. Sort by ei
 | Configure an app | Copy the local HTTP or SOCKS5 address. Both share one port, assigned automatically or fixed after a conflict check. |
 | Diagnose a connection | Inspect the route each connection took, check your exit IP and run UDP diagnostics. |
 
-## ⚡ HiProx Core 1.2.1
+## ⚡ HiProx Core 1.2.2
 
 HiProx Core builds on [Mihomo](https://github.com/MetaCubeX/mihomo). We focus on opening new connections when network conditions fluctuate while keeping existing streams running.
 
+- **1.2.2** · Explicit resolver checks can request fresh DNS answers. The client checks three public domains to help detect failures that a cached answer could hide.
 - **1.2.1** · Verifies the direct, default, and proxy-hostname resolvers separately and fixes a race between closing an AnyTLS stream and reusing its session.
 - **Hysteria2** · Retries opening a QUIC stream once after an idle timeout, stateless reset or stream limit error. It never replays a write.
 - **AnyTLS** · Adjusts the acknowledgement timeout based on recent response times. If a reused session fails to open a stream and the request is still active, it tries one fresh session.
@@ -112,8 +117,8 @@ I'll read every comment with an open mind and do my best to act on your feedback
 
 Copyright © 2026 LeemonWorks. HiProx’s own code is licensed under [GPL-3.0-only](LICENSE). When distributing a modified version, follow the GPL requirements for licensing, modification notices, and corresponding source. Third-party components retain their own licenses. See [third-party notices](THIRD_PARTY_NOTICES.md) and [trademarks](TRADEMARK.md).
 
-Powered by [HiProx Core 1.2.1](core/HIPROX.md), a fork of [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo) ([v1.19.33](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)). IP Geolocation by [DB-IP](https://db-ip.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Powered by [HiProx Core 1.2.2](core/HIPROX.md), a fork of [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo) ([v1.19.33](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)). IP Geolocation by [DB-IP](https://db-ip.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Support the author
 
-You can optionally support the author on [Afdian](https://afdian.com/a/LeemonWorks) at ¥5, ¥15, or ¥30. Support does not unlock features or provide proxy servers or subscriptions. Check the confirmation page for the amount and billing interval.
+You can optionally support the author on [Afdian](https://afdian.com/a/LeemonWorks) or [Mianbaoduo](https://mbd.pub/o/m/HiProx) at ¥5, ¥15, or ¥30. Support does not unlock features or provide proxy servers or subscriptions. Check the confirmation page for the amount and billing interval.

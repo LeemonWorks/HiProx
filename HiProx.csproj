@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 <PropertyGroup>
+<ServicePath Condition="'$(ServicePath)'==''">vendor/HiProxService.exe</ServicePath>
 <CorePath Condition="'$(CorePath)'==''">vendor/mihomo.exe</CorePath><GeoPath Condition="'$(GeoPath)'==''">vendor/Country.mmdb</GeoPath><TargetFramework Condition="'$(Legacy)'!='true'">net8.0-windows</TargetFramework>
 <TargetFramework Condition="'$(Legacy)'=='true'">net6.0-windows</TargetFramework>
 <LangVersion>12.0</LangVersion>
@@ -15,7 +16,7 @@
 <PublishSingleFile Condition="'$(Legacy)'!='true'">true</PublishSingleFile>
 <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
 <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
- <AssemblyName>HiProx</AssemblyName><Version>5.1.1</Version><DebugType>none</DebugType>
+ <AssemblyName>HiProx</AssemblyName><Version>5.1.2</Version><DebugType>none</DebugType>
 <NuGetAudit>false</NuGetAudit>
 </PropertyGroup>
 <ItemGroup>
@@ -35,10 +36,17 @@
 <PackageReference Include="MaxMind.Db" Version="5.3.0"/>
 <PackageReference Include="YamlDotNet" Version="16.3.0"/>
 <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0"/>
+<Content Include="$(ServicePath)" Link="HiProxService.exe" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true"/>
 <Content Include="$(CorePath)" Link="mihomo.exe" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true"/>
 <Content Include="$(GeoPath)" Link="Country.mmdb" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true"/>
 </ItemGroup>
 <Target Name="PinInputs" BeforeTargets="GetAssemblyAttributes">
+ <GetFileHash Files="$(ServicePath)" Algorithm="SHA256">
+  <Output TaskParameter="Items" ItemName="PinnedService"/>
+ </GetFileHash>
+ <ItemGroup>
+  <AssemblyMetadata Include="ServiceHash" Value="%(PinnedService.FileHash)"/>
+ </ItemGroup>
  <GetFileHash Files="$(CorePath);$(GeoPath)" Algorithm="SHA256">
   <Output TaskParameter="Items" ItemName="PinnedInput"/>
  </GetFileHash>

@@ -11,7 +11,7 @@ function controlStrip(){
  return `<section class="stripR" title="路由模式">${toggle('系统代理',d.system,"send('power')",d.busy||!d.system&&!usable(node(d.active)))}${toggle('虚拟网卡 TUN',d.tun,'tunDialog()',d.busy||d.dead&&!d.tun)}<div><b>代理模式</b>${modeTabs()}</div></section>`
 }
 function moreR(){
- panel('更多操作',btn('运行记录','hide();logs()','outline block')+btn('编辑首页','hide();customize()','outline block')+btn('主线路出口 IP','hide();exitDialog()','outline block')+btn('服务分流','hide();routing()','outline block')+btn('代理模式说明','hide();modeHelp()','outline block')+btn('退出程序','hide();exitPanel()','outline block'))
+ panel('更多操作',btn('运行记录','hide();logs()','outline block')+btn('调整首页','hide();homeWidgets()','outline block')+btn('主线路出口 IP','hide();exitDialog()','outline block')+btn('服务分流','hide();routing()','outline block')+btn('代理模式说明','hide();modeHelp()','outline block')+btn('退出程序','hide();exitPanel()','outline block'))
 }
 function viewR(){
  return '<div class="tabsR">'+['list','dense','cards'].map((v,i)=>btn('<span aria-hidden="true">'+['☷','≣','⊞'][i]+'</span> '+['标准列表','紧凑列表','卡片'][i],`send('compact',{enabled:${v==='dense'},view:'${v}'})`,lineView51()===v?'active':'',`aria-pressed="${lineView51()===v}"`)).join('')+'</div>'
@@ -23,7 +23,7 @@ function actionsR(){
  if(page==='lines')return viewR()
  if(page!=='home')return ''
  const a=node(d.active)
- return (a?btn(ico('routes',16)+' 测当前线路',`planR(['${a.id}'],'智能')`,'outline',busySpeed()?'disabled':''):'')+btn('◱',`saveUi({Mini:${!d.ui?.Mini}})`,'iconR',`title="迷你窗" aria-label="迷你窗" aria-pressed="${!!d.ui?.Mini}"`)
+ return btn('调整首页','homeWidgets()','outline','title="选择和排列首页组件"')+(a?btn(ico('routes',16)+' 测当前线路',`planR(['${a.id}'],'智能')`,'outline',busySpeed()?'disabled':''):'')+btn('◱',`saveUi({Mini:${!d.ui?.Mini}})`,'iconR',`title="迷你窗" aria-label="迷你窗" aria-pressed="${!!d.ui?.Mini}"`)
 }
 function controlsR(){
  if(page!=='home'&&page!=='lines')return ''

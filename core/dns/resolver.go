@@ -184,6 +184,14 @@ func (r *Resolver) refresh(q D.Question, m *D.Msg) {
 	_, _ = r.exchangeWithoutCache(ctx, m)
 }
 
+// ExchangeFresh is reserved for explicit health checks after routing changes.
+func (r *Resolver) ExchangeFresh(ctx context.Context, m *D.Msg) (*D.Msg, error) {
+	if len(m.Question) != 1 {
+		return nil, errors.New("expected one DNS question")
+	}
+	return r.exchangeWithoutCache(ctx, m)
+}
+
 // ExchangeWithoutCache a batch of dns request, and it do NOT GET from cache
 func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.Msg, err error) {
 	q := m.Question[0]

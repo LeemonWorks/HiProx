@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.IO.Pipes;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -88,7 +89,7 @@ static partial class Setup {
      stem[3] is (>= '0' and <= '9') or '¹' or '²' or '³';
   }
  static void ValidateStaged(string current){
-  foreach(var name in new[]{"HiProx.exe","mihomo.exe","Country.mmdb"})
+  foreach(var name in new[]{"HiProx.exe","mihomo.exe","HiProxService.exe","Country.mmdb"})
    if(new FileInfo(Path.Combine(current,name)).Length==0)throw new InvalidDataException("更新包缺少有效文件："+name);
   if(ParseVersion(FileVersionInfo.GetVersionInfo(Path.Combine(current,"HiProx.exe")).FileVersion)!=TargetVersion)
    throw new InvalidDataException("更新包程序版本不匹配。");
@@ -254,6 +255,15 @@ static partial class Setup {
      File.Copy(Path.Combine(AppContext.BaseDirectory,"Uninstall.exe"),stagedUninstall);
     }else StageModern(files.Stage,package,token);
     ValidateStaged(files.Stage);
+    // A same-volume move retains the private staging ACL. A separate UAC
+    // administrator must be able to read the binaries to install the TUN service.
+    var program=new DirectoryInfo(files.Stage);
+    var access=program.GetAccessControl(AccessControlSections.Access);
+    access.AddAccessRule(new FileSystemAccessRule(
+     new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid,null),
+     FileSystemRights.ReadAndExecute,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,
+     PropagationFlags.None,AccessControlType.Allow));
+    program.SetAccessControl(access);
    },token);
    registration=OpenUpgradeRegistration(path);
    oldVersion=registration?.GetValue("DisplayVersion");

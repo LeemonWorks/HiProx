@@ -452,8 +452,9 @@ partial class Engine {
       int recent=samples.Count>0?samples.Max():line.Q.LastMs;
       int configured=Math.Clamp(Pref.TimeoutSeconds,2,8);
       int seconds=streak>=2&&samples.Count==i?DelayTimeout(line.Type,recent,configured):configured;
-      int ms=await MeasureDelay(line,url,seconds,ct,verifyStatus:true)??0;
+      var measured=await MeasureDelay(line,url,seconds,ct,verifyStatus:true);
       ct.ThrowIfCancellationRequested();
+      if(measured is not int ms)throw new InvalidDataException("内核测速接口未返回有效结果，请检查内核运行状态");
       r.Attempts++;
       if(ms>0){samples.Add(ms);streak++;}
       r.Passed=samples.Count;
@@ -525,7 +526,7 @@ partial class Engine {
      r.Clear();
      r.Error="检测环境已变化，请重新测速";
     }else if(mode=="standard"&&!cancel.IsCancellationRequested){
-     r.DelayFailed=r.Passed==0;
+     r.DelayFailed=r.Passed==0&&r.Attempts>0;
      if(r.StandardAt==default){
       r.StandardAt=Now;
       r.Median=BenchReading.SampleMedian(delaySamples);
@@ -537,7 +538,7 @@ partial class Engine {
     }
     if(mode=="download")measuringDownload=false;
     r.Running="";if(!parallelDelay)benchStop=null;
-    if(valid&&mode=="standard"&&r.StandardAt!=default)
+    if(valid&&mode=="standard"&&r.StandardAt!=default&&r.Attempts>0)
      RecordSpeedHistory(line,r.StandardAt,r.Attempts,r.Passed,r.Median,null);
     if(valid&&mode=="download"&&!r.RetryDownload&&(downloaded!=null||!cancel.IsCancellationRequested))
      RecordSpeedHistory(line,downloaded!=null?downloadedAt:Now,1,downloaded!=null?1:0,null,r.LowConfidence?null:downloaded);

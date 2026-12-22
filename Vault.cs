@@ -244,6 +244,7 @@ partial class Shell {
    if(!Text(p.Keywords)||!Text(p.ManualPrimary)||!Text(p.Last)||!Text(p.Backup)||!Text(p.Backup2)||!RegionOk(p.Region)||!RegionOk(p.Google)||!RegionOk(p.AI)||
       p.NodeRemarks==null||p.NodeRemarks.Count>12000||p.NodeRemarks.Any(pair=>!Text(pair.Key)||!Text(pair.Value,40)||pair.Value.Any(char.IsControl))||
       !ListOk(p.Exclude)||!ListOk(p.Favorites)||!ListOk(p.SiteHosts)||p.SiteHosts.Count>32||
+      !ListOk(p.SitePins)||p.SitePins.Count>32||p.SitePins.Any(host=>!p.SiteHosts.Contains(host))||
        p.Selections==null||p.Selections.Count>32||p.Selections.Any(x=>!Text(x.Key)||!Text(x.Value))||
        !RouteListsOk(p.StandbySelections,2)||!RouteListsOk(p.FailedPrimaries,3000)||
       p.Parallel is <2 or >24||p.TimeoutSeconds is <2 or >8||
@@ -394,7 +395,7 @@ partial class Shell {
   var incoming=preview.Config;
   var old=live;
   bool oldTun=old is {TunOn:true,Dead:false};
-  if(oldTun&&!elevated)throw new VaultProblem("当前权限不足，无法安全切换 TUN");
+  if(oldTun&&!elevated&&!await Task.Run(TunService.Matches))throw new VaultProblem("请先在诊断页修复网络服务");
   Engine candidate=null;
   string staged=null;
   bool proxyAttempted=false,tunAttempted=false,committed=false;

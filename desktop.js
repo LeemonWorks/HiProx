@@ -91,13 +91,18 @@ document.addEventListener('keydown',e=>{if(d&&!activeDialog&&e.ctrlKey&&e.key.to
 function dropdown(id,label,items,value){return `<label>${label}<select id="${id}">${Object.entries(items).map(([k,v])=>`<option value="${k}" ${k===value?'selected':''}>${v}</option>`).join('')}</select></label>`}
 function saveUi(extra,args={}){hide();send('desktop',{ui:{...d.ui,...extra},...args})}
 let dragging=''
+function homeWidgets(){
+ panel('调整首页',`<p>勾选要显示的组件，拖动或点上移调整顺序。</p><div class="row">${['简洁','稳定','专业'].map((x,i)=>btn(x,`layoutList(layouts[${i}])`)).join('')}${btn('恢复默认',"layoutList('route sites mode health')",'link')}</div><div id="layoutList"></div>`, 'dialog',btn('取消','hide()')+btn('保存首页','saveUi(layoutChoice())','solid'))
+ layoutList(d.ui?.Layout??'route sites mode health')
+}
+function layoutChoice(){return {LayoutChosen:true,Layout:[...$('layoutList').querySelectorAll('input:checked')].map(x=>x.id.slice(6)).join(' ')}}
 function customize(){
  const u=d.ui||{}
  panel('外观与首页',`<div class="deskForm">${dropdown('Theme','主题',{system:'跟随系统',light:'浅色',dark:'深色'},u.Theme)}${dropdown('Density','密度',{standard:'标准',compact:'紧凑',room:'舒适'},u.Density)}${dropdown('Language','语言',{zh:'简体中文',tw:'繁體中文',en:'English'},u.Language)}
  <label>强调色<input id="Color" type="color" value="${esc(u.Color||'#7652da')}"></label><label>搜索快捷键 Ctrl + <input id="Shortcut" maxlength="1" value="${esc(u.Shortcut||'k')}"></label>
  ${check('Narrow','精简导航',u.Narrow)}${check('Mini','置顶迷你窗',u.Mini)}${check('HideFull','全屏时隐藏迷你窗',u.HideFull!==false)}${check('Private','隐藏迷你窗线路名',u.Private)}${check('TrayRate','托盘悬停显示网速',u.TrayRate)}</div>
- <h3>首页组件 · 拖动排序</h3><div class="row">${['简洁','稳定','专业'].map((x,i)=>btn(x,`layoutList(layouts[${i}])`)).join('')}${btn('恢复默认',"layoutList('sites mode health')",'link')}</div><div id="layoutList"></div>${btn('保存外观','saveLook()','solid block')}`)
- layoutList(u.Layout??'sites mode health')
+ <h3>首页组件 · 拖动排序</h3><div class="row">${['简洁','稳定','专业'].map((x,i)=>btn(x,`layoutList(layouts[${i}])`)).join('')}${btn('恢复默认',"layoutList('route sites mode health')",'link')}</div><div id="layoutList"></div>${btn('保存外观','saveLook()','solid block')}`)
+ layoutList(u.Layout??'route sites mode health')
 }
 function layoutList(v){
  const codes=v.split(' ').filter(k=>Object.hasOwn(widgets,k))
@@ -106,7 +111,7 @@ function layoutList(v){
 function saveLook(){
  const p=Object.fromEntries(['Color','Theme','Density','Language','Shortcut'].map(k=>[k,$(k).value.toLowerCase()]))
  for(let k of ['Mini','HideFull','Private','TrayRate','Narrow'])p[k]=$(k).checked
- p.Layout=[...$('layoutList').querySelectorAll('input:checked')].map(x=>x.id.slice(6)).join(' ')
+ Object.assign(p,layoutChoice())
  if(!/^[a-z]$/.test(p.Shortcut))return toast('快捷键请输入一个英文字母')
  saveUi(p)
 }
