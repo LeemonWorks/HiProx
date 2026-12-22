@@ -3,12 +3,10 @@ on:
   workflow_dispatch:
   push:
     tags: ['v*.*.*']
-    branches: [main]
 permissions:
   contents: read
 jobs:
   build:
-    if: github.ref != 'refs/heads/main' || github.event_name == 'workflow_dispatch' || github.event.before == 'da6682954aaf79b1b6473ce2dace263e0db9df70'
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -58,7 +56,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
   publish:
-    if: github.repository == 'LeemonWorks/HiProx' && github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && github.event.before == 'da6682954aaf79b1b6473ce2dace263e0db9df70'))
+    if: github.repository == 'LeemonWorks/HiProx' && startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -77,12 +75,6 @@ jobs:
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
-          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            tag=v5.1.2
-            git fetch --no-tags origin refs/tags/v5.1.2:refs/tags/v5.1.2
-            [[ "$(git rev-parse "$tag^{commit}")" == da6682954aaf79b1b6473ce2dace263e0db9df70 ]]
-            git diff --exit-code "$tag" HEAD -- . ':(exclude)INPUTS.sha256' ':(exclude).github/workflows/build.yml' ':(exclude)docs/release-5.1.2.md'
-          fi
           version="${tag#v}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
