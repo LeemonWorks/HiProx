@@ -131,7 +131,7 @@ internal sealed class MacDesktop : NSApplicationDelegate
     {
         if (terminating) return;
         window?.MakeKeyAndOrderFront(this);
-        NSApplication.SharedApplication.ActivateIgnoringOtherApps(true);
+        NSApplication.SharedApplication.Activate();
     }
 
     private void Quit() => NSApplication.SharedApplication.Terminate(this);

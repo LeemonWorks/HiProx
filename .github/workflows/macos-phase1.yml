@@ -91,7 +91,8 @@ jobs:
           stage=$(mktemp -d "$RUNNER_TEMP/hiprox-verify.XXXXXX")
           ditto -x -k "macos/dist/$package" "$stage"
           app="$stage/HiProx.Mac.app"
-          test "$(lipo -archs "$app/Contents/MacOS/HiProx.Mac")" = "$EXPECTED_MACHINE"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          test "$(lipo -archs "$app/Contents/MacOS/$executable")" = "$EXPECTED_MACHINE"
           test "$(lipo -archs "$app/Contents/Helpers/hiprox-core")" = "$EXPECTED_MACHINE"
           codesign --verify --deep --strict "$app"
           test -s "$app/Contents/Resources/app.html"

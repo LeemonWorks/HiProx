@@ -44,12 +44,19 @@ fi
 test "$(lipo -archs "$temp/hiprox-core")" = "$machine"
 "$temp/hiprox-core" -v
 
-dotnet build "$root/macos/App/HiProx.Mac.csproj" -c Release -r "$rid" -p:HiProxView="$temp/app.html"
 app="$root/macos/App/bin/Release/net10.0-macos/$rid/HiProx.Mac.app"
-test -d "$app"
+dotnet build "$root/macos/App/HiProx.Mac.csproj" -c Release -r "$rid" \
+    -p:HiProxView="$temp/app.html" -p:AppBundleDir="$app"
+if [[ ! -d "$app" ]]; then
+    echo "MSBuild did not produce $app" >&2
+    find "$root/macos/App/bin/Release" -type d -name '*.app' -prune -print
+    exit 1
+fi
+executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+echo "Checking host $executable in $app"
+test "$(lipo -archs "$app/Contents/MacOS/$executable")" = "$machine"
 mkdir -p "$app/Contents/Helpers"
 install -m 755 "$temp/hiprox-core" "$app/Contents/Helpers/hiprox-core"
-test "$(lipo -archs "$app/Contents/MacOS/HiProx.Mac")" = "$machine"
 codesign --force --sign - "$app/Contents/Helpers/hiprox-core"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
