@@ -1,0 +1,122 @@
+name: Build and verify one macOS architecture
+
+on:
+  workflow_call:
+    inputs:
+      arch:
+        required: true
+        type: string
+      runner:
+        required: true
+        type: string
+      machine:
+        required: true
+        type: string
+      developer-dir:
+        required: true
+        type: string
+      sdk:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify ${{ inputs.arch }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: ${{ inputs.developer-dir }}
+      NET_SDK: ${{ inputs.sdk }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache: true
+          cache-dependency-path: core/go.sum
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            8.0.408
+            ${{ inputs.sdk }}
+      - name: Verify native runner and install the matching macOS workload
+        shell: bash
+        env:
+          EXPECTED_MACHINE: ${{ inputs.machine }}
+        run: |
+          set -euo pipefail
+          mkdir -p verification
+          test "$(uname -m)" = "$EXPECTED_MACHINE"
+          {
+            uname -m
+            sw_vers
+            xcodebuild -version
+            node --version
+            go version
+            dotnet --version
+          } | tee verification/environment.txt
+          # Select the workload matching this image even if newer SDKs are installed.
+          printf '{"sdk":{"version":"%s","rollForward":"disable"}}\n' "$NET_SDK" > global.json
+          dotnet workload install macos --version "$NET_SDK"
+          dotnet workload list | tee -a verification/environment.txt
+      - name: Run frontend and shared logic
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test view-test.cjs rules-test.cjs udp-risk-test.cjs | tee verification/frontend.txt
+          dotnet run -c Release --project macos/Smoke/HiProx.PhaseOne.Smoke.csproj | tee verification/shared.txt
+          dotnet run -c Release --project macos/Integration/HiProx.PhaseOne.Integration.csproj -- --verify-startup-contract | tee verification/startup-contract.txt
+      - name: Build and package native binaries
+        shell: bash
+        env:
+          BUILD_ARCH: ${{ inputs.arch }}
+        run: |
+          set -euo pipefail
+          bash macos/package.sh "$BUILD_ARCH" "$PWD/macos/dist" 2>&1 | tee verification/build.txt
+      - name: Verify the packaged app and run Core integration
+        shell: bash
+        env:
+          BUILD_ARCH: ${{ inputs.arch }}
+        run: |
+          set -euo pipefail
+          package="HiProx-macOS-5.1.2-phase1-$BUILD_ARCH.zip"
+          test -f "macos/dist/$package"
+          test -f "macos/dist/$package.sha256"
+          stage=$(mktemp -d "$RUNNER_TEMP/hiprox-verify.XXXXXX")
+          # Shared helper: SHA-256, Mach-O arch, ad-hoc signature, initial WKWebView
+          # state and the packaged-app integration contract (verification/packaged-app.txt).
+          bash macos/verify-packaged.sh "$BUILD_ARCH" "macos/dist/$package" "$stage" 2>&1 | tee verification/package.txt
+          # Separately launched Core integration stays a main-build contract.
+          dotnet run -c Release --project macos/Integration/HiProx.PhaseOne.Integration.csproj -- "$stage/HiProx.Mac.app/Contents/Helpers/hiprox-core" | tee verification/integration.txt
+          {
+            printf '### macOS %s %s\n\n' "$(sw_vers -productVersion)" "$BUILD_ARCH"
+            printf 'Commit: %s\n\n' "$GITHUB_SHA"
+            cat verification/package.txt verification/integration.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+      # Staging artifacts only. Delivery is gated outside CI, after both native
+      # jobs and the macOS 15 compatibility job pass.
+      - uses: actions/upload-artifact@v6
+        with:
+          name: HiProx-macOS-5.1.2-phase1-${{ inputs.arch }}
+          path: |
+            macos/dist/HiProx-macOS-5.1.2-phase1-${{ inputs.arch }}.zip
+            macos/dist/HiProx-macOS-5.1.2-phase1-${{ inputs.arch }}.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: HiProx-macOS-verification-${{ inputs.arch }}-${{ inputs.runner }}
+          path: verification/
+          if-no-files-found: ignore
+          retention-days: 7
