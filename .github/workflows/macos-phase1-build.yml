@@ -59,6 +59,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p verification
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse HEAD HEAD:macos HEAD:core > verification/source.txt
           test "$(uname -m)" = "$EXPECTED_MACHINE"
           {
             uname -m
@@ -107,7 +109,7 @@ jobs:
           {
             printf '### macOS %s %s\n\n' "$(sw_vers -productVersion)" "$BUILD_ARCH"
             printf 'Commit: %s\n\n' "$GITHUB_SHA"
-            cat verification/package.txt verification/integration.txt
+            cat verification/source.txt verification/package.txt verification/integration.txt
           } >> "$GITHUB_STEP_SUMMARY"
       # Staging artifacts only. Delivery is gated outside CI, after both native
       # jobs pass.
