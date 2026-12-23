@@ -1,4 +1,5 @@
 using AppKit;
+using CoreGraphics;
 using Foundation;
 using Security;
 using System.Security.Cryptography;
@@ -68,27 +69,60 @@ internal sealed class MacVaultFiles : IVaultFiles
 
     private string? lastBackup;
 
-    private static NSAlert PathDialog(string title, string path, bool saving)
+    // NSAlert's nib synchronously requests an icon from IconServices. Keep the default
+    // path usable even while that service or the out-of-process file chooser is busy.
+    private sealed class PathDialog : IDisposable
     {
-        var alert = new NSAlert
+        private readonly NSPanel window = new(new CGRect(0, 0, 520, 158), NSWindowStyle.Titled, NSBackingStore.Buffered, false);
+        private readonly NSTextField hint = NSTextField.CreateLabel("");
+        internal readonly NSTextField PathField = new(new CGRect(20, 68, 480, 28));
+        internal readonly NSButton[] Buttons;
+        internal string InformativeText { set => hint.StringValue = value; }
+
+        internal PathDialog(string title, string path, bool saving)
         {
-            MessageText = title,
-            InformativeText = saving ? "默认保存到「下载」。可修改文件名，或选择其他位置。"
-                : "粘贴文件路径，或点「浏览」选择文件。",
-            AccessoryView = new NSTextField(new CoreGraphics.CGRect(0, 0, 440, 26))
+            window.Title = title;
+            hint.Frame = new CGRect(20, 106, 480, 28);
+            InformativeText = saving ? "默认保存到「下载」。可修改文件名，或选择其他位置。" : "粘贴文件路径，或点「浏览」选择文件。";
+            PathField.StringValue = path;
+            PathField.PlaceholderString = "文件路径";
+            window.ContentView!.AddSubview(hint);
+            window.ContentView.AddSubview(PathField);
+            Buttons = [Button(saving ? "保存" : "打开", 406, 1000, "\r"),
+                       Button("取消", 304, 1001, "\u001b"), Button(saving ? "其他位置…" : "浏览…", 16, 1002, "")];
+        }
+
+        private NSButton Button(string title, int left, int code, string shortcut)
+        {
+            var button = new NSButton(new CGRect(left, 14, 100, 34))
             {
-                StringValue = path, PlaceholderString = "文件路径"
-            }
-        };
-        alert.AddButton(saving ? "保存" : "打开");
-        alert.AddButton("取消");
-        alert.AddButton(saving ? "其他位置…" : "浏览…");
-        return alert;
+                Title = title, KeyEquivalent = shortcut, BezelStyle = NSBezelStyle.Rounded
+            };
+            button.Activated += (_, _) => NSApplication.SharedApplication.StopModalWithCode(code);
+            window.ContentView!.AddSubview(button);
+            return button;
+        }
+
+        internal nint RunModal()
+        {
+            window.Center();
+            window.MakeFirstResponder(PathField);
+            try { return NSApplication.SharedApplication.RunModalForWindow(window); }
+            finally { window.OrderOut(null); }
+        }
+
+        public void Dispose()
+        {
+            window.Dispose();
+            foreach (var button in Buttons) button.Dispose();
+            PathField.Dispose();
+            hint.Dispose();
+        }
     }
 
-    private static string CheckedPath(NSAlert dialog, bool saving)
+    private static string CheckedPath(PathDialog dialog, bool saving)
     {
-        var path = ((NSTextField)dialog.AccessoryView!).StringValue.Trim();
+        var path = dialog.PathField.StringValue.Trim();
         if (!Path.IsPathFullyQualified(path) || Directory.Exists(path) ||
             (saving ? !Directory.Exists(Path.GetDirectoryName(path)) : !File.Exists(path)))
             throw new IOException("请检查文件路径。");
@@ -99,7 +133,7 @@ internal sealed class MacVaultFiles : IVaultFiles
     {
         var initial = name is null ? previous ?? "" :
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", name);
-        using var alert = PathDialog(title, initial, name is not null);
+        using var alert = new PathDialog(title, initial, name is not null);
         while (true)
         {
             var result = alert.RunModal();
@@ -132,10 +166,13 @@ internal sealed class MacVaultFiles : IVaultFiles
             catch (IOException error) { alert.InformativeText = error.Message; continue; }
             if (name is not null && File.Exists(path))
             {
-                using var confirm = new NSAlert { MessageText = "替换已有文件？", InformativeText = path };
-                confirm.AddButton("取消");
-                confirm.AddButton("替换");
-                if (confirm.RunModal() != 1001) continue;
+                using var confirm = new PathDialog("替换已有文件？", path, true);
+                confirm.InformativeText = "此文件已存在，替换后将覆盖原内容。";
+                confirm.PathField.Editable = false;
+                confirm.Buttons[2].Hidden = true;
+                confirm.Buttons[0].Title = "替换";
+                confirm.Buttons[0].KeyEquivalent = "";
+                if (confirm.RunModal() != 1000) continue;
             }
             return path;
         }
@@ -151,7 +188,7 @@ internal sealed class MacVaultFiles : IVaultFiles
         {
             var fixture = RandomNumberGenerator.GetBytes(256);
             Console.WriteLine($"Backup temporary folder ready in {elapsed.ElapsedMilliseconds} ms.");
-            using (var save = PathDialog("保存备份", path, true))
+            using (var save = new PathDialog("保存备份", path, true))
             {
                 Console.WriteLine($"Backup path dialog created in {elapsed.ElapsedMilliseconds} ms.");
                 if (save.Buttons.Length != 3 || save.Buttons[0].Title != "保存") throw new IOException("保存入口异常");
@@ -159,7 +196,7 @@ internal sealed class MacVaultFiles : IVaultFiles
             }
             Console.WriteLine($"Backup save UI: native path and write in {elapsed.ElapsedMilliseconds} ms.");
             elapsed.Restart();
-            using (var open = PathDialog("打开备份", path, false))
+            using (var open = new PathDialog("打开备份", path, false))
             {
                 if (open.Buttons.Length != 3 || open.Buttons[0].Title != "打开") throw new IOException("打开入口异常");
                 if (!files.ReadFile(CheckedPath(open, false)).SequenceEqual(fixture))

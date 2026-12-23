@@ -17,7 +17,7 @@ jobs:
     uses: ./.github/workflows/macos-phase1-build.yml
     with:
       arch: arm64
-      runner: macos-latest
+      runner: macos-26
       machine: arm64
       developer-dir: /Applications/Xcode_26.6.app/Contents/Developer
       sdk: 10.0.401
