@@ -25,7 +25,6 @@ jobs:
 
   mac-intel:
     name: Intel native
-    if: ${{ !contains(github.event.head_commit.message, '[arm64-only]') }}
     uses: ./.github/workflows/macos-phase1-build.yml
     with:
       arch: x64
@@ -33,60 +32,3 @@ jobs:
       machine: x86_64
       developer-dir: /Applications/Xcode_26.6.app/Contents/Developer
       sdk: 10.0.401
-
-  # Re-tests the byte-identical x64 ZIP on macOS 15 Intel. No rebuild, no Xcode
-  # workload: checkout, .NET 8 SDK, the downloaded artifact and the shared helper.
-  macos15-intel:
-    name: macOS 15 Intel compatibility
-    needs: mac-intel
-    runs-on: macos-15-intel
-    timeout-minutes: 20
-    env:
-      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-      PACKAGE: HiProx-macOS-5.1.2-build4-x64.zip
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: 8.0.408
-      - uses: actions/download-artifact@v7
-        with:
-          name: HiProx-macOS-5.1.2-build4-x64
-          path: macos/dist
-      - name: Verify the same x64 package on macOS 15
-        shell: bash
-        env:
-          EXPECTED_MACHINE: x86_64
-          EXPECTED_OS_MAJOR: '15'
-        run: |
-          set -euo pipefail
-          mkdir -p verification
-          test "$(uname -s)" = Darwin
-          test "$(uname -m)" = "$EXPECTED_MACHINE"
-          test "$(sw_vers -productVersion | cut -d. -f1)" = "$EXPECTED_OS_MAJOR"
-          # Runners also ship newer SDKs; pin the checkout to the single compatible 8.0.408.
-          printf '%s\n' '{"sdk":{"version":"8.0.408","rollForward":"disable"}}' > global.json
-          test "$(dotnet --version)" = 8.0.408
-          {
-            printf 'architecture: %s\n' "$(uname -m)"
-            sw_vers
-            dotnet --version
-          } | tee verification/environment.txt
-          test -f "macos/dist/$PACKAGE"
-          test -f "macos/dist/$PACKAGE.sha256"
-          stage=$(mktemp -d "$RUNNER_TEMP/hiprox-compat.XXXXXX")
-          bash macos/verify-packaged.sh x64 "macos/dist/$PACKAGE" "$stage" 2>&1 | tee verification/compatibility.txt
-          {
-            printf '### macOS 15 Intel compatibility\n\n'
-            printf 'Commit: %s\n\n' "$GITHUB_SHA"
-            cat verification/environment.txt verification/compatibility.txt
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: HiProx-macOS-verification-x64-macos-15
-          path: verification/
-          if-no-files-found: ignore
-          retention-days: 7

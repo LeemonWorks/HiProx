@@ -6,12 +6,12 @@
 
 - 同一份 5.1.2 Web UI。HTTPS 订阅与本地配置可以预览和确认导入。HTTPS 下载复用现有下载器，支持直接连接、经本地代理和自动方式，并可管理请求头。手动更新失败时保留旧缓存，线路明显减少或主线丢失需确认。
 - 订阅缓存、界面偏好、主线路、收藏、测速预算和最近 30 天的测速历史写入本机配置。密钥存放于 macOS 钥匙串，配置文件加密后原子替换，重启使用已缓存线路。
-- 导入后启动同一份 Core 的对应平台二进制。系统代理、TUN、网卡 DNS 与路由保持原状。内核绑定回环端口，控制接口每次启动生成凭据，通过标准输入接收配置。
+- 导入后启动同一份 Core 的对应平台二进制。系统代理按需启用，退出时按加密记录恢复 HiProx 仍持有的字段。TUN 使用临时授权服务向普通权限的 Core 交接 utun。内核绑定回环端口，控制接口每次启动生成凭据，通过标准输入接收配置。
 - 「线路」支持快速、智能、深度、基准，以及单项 TCP、首次响应和下载。下载走独立的 Core 测速选择组，遵循正文预算，取消保留已完成读数。上次结果可继续未完成或重测异常。
-- 验证线路后可固定或手动切换。手动切换解除上一次固定，阶段一使用手动策略。
+- 验证线路后可固定或手动切换。支持备用线路、自动策略和定时测速。
 - 关闭窗口时保留 Core，菜单栏或 Dock 重开窗口。退出时取消队列并清理子进程。Mac 的红色窗口按钮、⌘W、⌘Q、WKWebView 与退出行为需要在 Mac 原生验证。
 
-自动下载测速、后台订阅刷新、订阅二维码分享、自动选线和系统代理/TUN 授权仍待接入。最低部署系统在开发包内暂设 macOS 15。
+最低部署目标为 macOS 15。托管机以独立临时网卡验证 TUN 交接与退出清理。桌面授权、真实默认路由、用户钥匙串、休眠和换网仍需真机验收。密码备份使用 Mac 配置结构。
 
 ## Windows 本地验证
 
@@ -25,11 +25,11 @@ node --test view-test.cjs rules-test.cjs udp-risk-test.cjs
 
 ## 两种 Mac 开发包
 
-在对应架构的 Mac 上准备兼容的 Xcode、.NET 10 SDK 与 macOS workload、Node 和 Go 1.26.12。Core 的构建参数参见 `core/HIPROX.md`，Darwin 工具链独立核对。打包每次从同一份 `core/` 编译单架构 Core，再构建同一份 AppKit 宿主。脚本验证宿主与 Core 的 Mach-O 架构，做本地临时签名，并生成架构专用 ZIP 及 SHA-256。
+在对应架构的 Mac 上准备兼容的 Xcode、.NET 10 SDK 与 macOS workload、Node 和 Go 1.26.12。Core 的构建参数参见 `core/HIPROX.md`，Darwin 工具链独立核对。打包每次从同一份 `core/` 编译单架构 Core，再构建同一份 AppKit 宿主。脚本验证宿主与 Core 的 Mach-O 架构，做本地临时签名，并直接生成架构专用 DMG 及 SHA-256。打开 DMG 可见 App、Applications 快捷入口和《安装与使用说明》。
 
 | 主机 | 命令 | 产物 |
 |---|---|---|
-| Apple Silicon | `bash macos/package.sh arm64` | `macos/dist/HiProx-macOS-5.1.2-build4-arm64.zip` |
-| Intel | `bash macos/package.sh x64` | `macos/dist/HiProx-macOS-5.1.2-build4-x64.zip` |
+| Apple Silicon | `bash macos/package.sh arm64` | `macos/dist/HiProx-macOS-5.1.2-build5-arm64.dmg` |
+| Intel | `bash macos/package.sh x64` | `macos/dist/HiProx-macOS-5.1.2-build5-x64.dmg` |
 
-这两条命令是内部构建入口。CI 解包最终制品，驱动 WKWebView 完成导入、测速取消与智能下载，检查关窗、菜单栏重开和退出清理，并重启包内 App 验证加密配置恢复。自动化使用临时密钥测试配置加密与恢复，真实钥匙串提示还需对应 Mac 上验收。Intel 同一 ZIP 也在 macOS 15 原生运行器执行这套检查。
+这两条命令是内部构建入口。CI 挂载最终 DMG，检查安装入口和说明，再从镜像复制 App 运行。自动化驱动 WKWebView 完成导入、测速取消与智能下载，检查关窗、菜单栏重开和退出清理，并重启包内 App 验证加密配置恢复。自动化使用临时密钥测试配置加密与恢复，真实钥匙串提示还需对应 Mac 上验收。Apple Silicon 和 Intel 各运行一次。报告以运行器实际系统版本为准，最低部署版本不代表已通过该系统的兼容性测试。

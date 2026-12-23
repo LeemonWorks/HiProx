@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="QRCoder"><HintPath>../../vendor/QRCoder/QRCoder.dll</HintPath></Reference>
     <ProjectReference Include="../Session/HiProx.PhaseOne.Session.csproj" />
   </ItemGroup>
 </Project>

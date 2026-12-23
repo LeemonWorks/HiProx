@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared verification for a packaged HiProx macOS phase-one app.
-# Usage: bash macos/verify-packaged.sh arm64|x64 <zip> [stage-directory]
+# Usage: bash macos/verify-packaged.sh arm64|x64 <dmg-or-zip> [stage-directory]
 # Re-checks SHA-256, Mach-O architecture, ad-hoc signature, the packaged app's
 # initial WKWebView state and the packaged-app integration contract. Logs land in
 # verification/packaged-app.txt next to the startup log.
@@ -12,9 +12,9 @@ case "${1:-}" in
     x64)   machine=x86_64 ;;
     *) echo "Usage: bash macos/verify-packaged.sh arm64|x64 <zip> [stage-directory]" >&2; exit 2 ;;
 esac
-zip=${2:?Pass the packaged ZIP path.}
-[[ -f $zip ]] || { echo "Missing package: $zip" >&2; exit 2; }
-[[ -f $zip.sha256 ]] || { echo "Missing checksum: $zip.sha256" >&2; exit 2; }
+package=${2:?Pass the packaged DMG or ZIP path.}
+[[ -f $package ]] || { echo "Missing package: $package" >&2; exit 2; }
+[[ -f $package.sha256 ]] || { echo "Missing checksum: $package.sha256" >&2; exit 2; }
 stage=${3:-$(mktemp -d "${TMPDIR:-/tmp}/hiprox-verify.XXXXXX")}
 mkdir -p "$stage"
 stage=$(cd "$stage" && pwd)
@@ -24,17 +24,51 @@ mkdir -p "$verification"
 [[ $(uname -s) == Darwin ]] || { echo "Package verification requires macOS." >&2; exit 2; }
 [[ $(uname -m) == "$machine" ]] || { echo "Verify the $1 package on a native $machine Mac." >&2; exit 2; }
 
-echo "Verifying $(basename "$zip") on macOS $(sw_vers -productVersion) build $(sw_vers -buildVersion) $machine"
-(cd "$(dirname "$zip")" && shasum -a 256 -c "$(basename "$zip").sha256")
-echo "SHA-256: $(shasum -a 256 "$zip" | cut -d' ' -f1)"
+echo "Verifying $(basename "$package") on macOS $(sw_vers -productVersion) build $(sw_vers -buildVersion) $machine"
+(cd "$(dirname "$package")" && shasum -a 256 -c "$(basename "$package").sha256")
+echo "SHA-256: $(shasum -a 256 "$package" | cut -d' ' -f1)"
 
-ditto -x -k "$zip" "$stage"
 app="$stage/HiProx.Mac.app"
+case "$package" in
+    *.dmg)
+        (
+            mountpoint=$(mktemp -d "$stage/.hiprox-mount.XXXXXX")
+            hdiutil attach "$package" -readonly -nobrowse -mountpoint "$mountpoint"
+            trap 'hdiutil detach "$mountpoint"; if [[ -d $mountpoint ]]; then rmdir "$mountpoint"; fi' EXIT
+            test "$(readlink "$mountpoint/Applications")" = /Applications
+            cmp "$root/macos/安装与使用说明.txt" "$mountpoint/安装与使用说明.txt"
+            test -d "$mountpoint/Applications"
+            echo "PASS: mounted DMG, Applications link and installation guide verified."
+            ditto "$mountpoint/HiProx.Mac.app" "$app"
+        )
+        ;;
+    *.zip) ditto -x -k "$package" "$stage" ;;
+    *) echo "Expected a DMG or ZIP package." >&2; exit 2 ;;
+esac
 [[ -d $app ]] || { echo "Package has no HiProx.Mac.app." >&2; exit 1; }
 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
 [[ $(lipo -archs "$app/Contents/MacOS/$executable") == "$machine" ]] || { echo "App executable is not $machine." >&2; exit 1; }
 [[ $(lipo -archs "$app/Contents/Helpers/hiprox-core") == "$machine" ]] || { echo "Bundled Core is not $machine." >&2; exit 1; }
+if [[ $package == *.dmg ]]; then
+    test -s "$app/Contents/Resources/Country.mmdb"
+    [[ $(lipo -archs "$app/Contents/Helpers/hiprox-tun") == "$machine" ]] || exit 1
+fi
 codesign --verify --deep --strict "$app"
+minimum=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")
+[[ $minimum == 15.0 || $minimum == 15.0.0 ]] || { echo "Unexpected deployment target: $minimum" >&2; exit 1; }
+for binary in "$app/Contents/MacOS/$executable" "$app/Contents/Helpers/hiprox-core"; do
+    echo "Checking macOS deployment target for $binary"
+    otool -l "$binary" | awk '
+        $1 == "cmd" { legacy = ($2 == "LC_VERSION_MIN_MACOSX") }
+        $1 == "minos" || (legacy && $1 == "version") {
+            print "Minimum macOS", $2
+            count++
+            split($2, version, /[.]/)
+            if (version[1] > 15 || (version[1] == 15 && (version[2] + 0 > 0 || version[3] + 0 > 0))) invalid = 1
+        }
+        END { if (!count || invalid) exit 1 }
+    '
+done
 [[ -s $app/Contents/Resources/app.html ]] || { echo "Bundle has no rendered UI resource." >&2; exit 1; }
 
 "$app/Contents/MacOS/$executable" --verify-initial-state 2>&1 | tee "$verification/startup.txt"
@@ -42,3 +76,7 @@ grep -F 'initial state received and empty home rendered' "$verification/startup.
 
 cd "$root"
 dotnet run -c Release --project macos/Integration/HiProx.PhaseOne.Integration.csproj -- --verify-packaged-app "$app/Contents/MacOS/$executable" 2>&1 | tee "$verification/packaged-app.txt"
+
+if [[ $package == *.dmg ]]; then
+    dotnet run -c Release --project macos/Integration/HiProx.PhaseOne.Integration.csproj -- --verify-isolated-tun "$app/Contents/Helpers/hiprox-core" 2>&1 | tee "$verification/tun.txt"
+fi

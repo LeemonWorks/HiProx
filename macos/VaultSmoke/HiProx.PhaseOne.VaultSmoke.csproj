@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup>
+<OutputType>Exe</OutputType>
+<TargetFramework>net8.0</TargetFramework>
+<LangVersion>12.0</LangVersion>
+<Nullable>enable</Nullable>
+<ImplicitUsings>disable</ImplicitUsings>
+<AssemblyName>HiProx.PhaseOne.VaultSmoke</AssemblyName>
+</PropertyGroup>
+<ItemGroup>
+<!-- Compile the portable codec and the local snapshot store so this fixture stays independent of the host wiring. -->
+<Compile Include="../Session/DesktopVaultCodec.cs" Link="DesktopVaultCodec.cs" />
+<Compile Include="../Session/DesktopVaultFiles.cs" Link="DesktopVaultFiles.cs" />
+</ItemGroup>
+</Project>

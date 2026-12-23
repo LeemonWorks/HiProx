@@ -1,4 +1,5 @@
 using AppKit;
+using ServiceManagement;
 using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
@@ -30,33 +31,77 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
           const channel = new EventTarget();
           window.chrome = window.chrome || {};
           window.chrome.webview = {
-            postMessage(value) { window.webkit.messageHandlers.hiprox.postMessage(JSON.stringify(value)); },
+            postMessage(value) {
+              if (value.op === 'backupConfig') { go('vault'); vaultOpen('vaultExport'); return; }
+              window.webkit.messageHandlers.hiprox.postMessage(JSON.stringify(value));
+            },
             addEventListener: (...arguments_) => channel.addEventListener(...arguments_),
             removeEventListener: (...arguments_) => channel.removeEventListener(...arguments_)
           };
-          window.hiproxReceive = data => channel.dispatchEvent(new MessageEvent('message', {data}));
+          window.hiproxReceive = data => {
+            if (data.kind === 'macRelease') {
+              window.webkit.messageHandlers.hiprox.postMessage(JSON.stringify({op:'appUpdateManual',generation:d.generation}));
+              return;
+            }
+            if (data.kind === 'localPortReply') return window.localPortReply?.(data);
+            if (data.kind === 'strategyReply') return window.strategyReply?.(data);
+            channel.dispatchEvent(new MessageEvent('message', {data}));
+          };
         })();
         """;
     private const string MacControls = """
         (() => {
-          const badge = document.createElement('p');
-          badge.textContent = 'Mac 开发版 · 订阅、测速、本机代理';
-          badge.setAttribute('role','status');
-          badge.style.cssText = 'padding:6px 10px;margin:0;font-size:12px;color:inherit';
-          document.querySelector('main').before(badge);
+          const originalUpdate = window.appUpdateEntry;
+          window.appUpdateEntry = () => originalUpdate().replace('自行下载 HiProx-Setup.exe，退出 HiProx 后运行安装包，可升级或修复同版本。','选择与芯片匹配的 DMG，退出 HiProx 后拖入「应用程序」替换旧版。');
+          window.uninstallPrompt = () => panel('卸载 HiProx', '<p>先退出 HiProx，再把「应用程序」中的 HiProx 移入废纸篓。本机配置与快照会保留。</p>' + btn('退出并恢复网络','exitPanel()', 'solid block') + btn('取消','hide()','outline block'));
+          window.legacyPrompt = () => go('vault');
           const wrap = window.previewIntake;
           window.previewIntake = function(verge) {
-            if (verge) return toast('Mac 开发版尚未接入旧客户端数据');
+            if (verge) {
+              const picker = document.getElementById('intakeFiles');
+              if (picker) { toast('请选择 Clash Verge 导出的本地配置文件'); picker.click(); }
+              return;
+            }
             return wrap.apply(this, arguments);
           };
           window.exitPanel = () => window.webkit.messageHandlers.hiprox.postMessage('{"op":"quit"}');
-          window.runIce = () => toast('Mac 开发版尚未接入 UDP 对照检测');
+          window.tunDialog = () => {
+            const enable = !d.tun;
+            const message = enable
+              ? 'macOS 会请求管理员授权，创建临时虚拟网卡并接管 IPv4 和 IPv6 路由。其他 VPN 可能发生冲突。关闭窗口后继续运行，退出时移除网卡。'
+              : '关闭后，未使用系统代理的应用可能直接连接。';
+            panel(enable ? '开启 TUN 虚拟网卡？' : '关闭 TUN 虚拟网卡？',
+              '<p>' + message + '</p>' + btn(enable ? '授权并开启' : '确认关闭',
+                "hide();send('tun',{enable:" + enable + "})", 'solid block') + btn('取消','hide()','outline block'));
+          };
+          window.manageTun = () => toast('Mac 网络服务随 TUN 按需运行，关闭 TUN 后自动释放。');
+          const originalAudit = window.auditSection;
+          window.auditSection = () => originalAudit().replace(
+            /<p>服务仅负责虚拟网卡转发。[\s\S]*?(?=<div class="between"><h2>连接异常)/,
+            '<p>Mac 网络服务随 TUN 按需启动，关闭后释放虚拟网卡。</p>');
+          const originalVaultOpen = window.vaultOpen;
+          window.vaultOpen = op => {
+            originalVaultOpen(op);
+            const legacy = document.getElementById('vaultLegacy');
+            if (legacy) legacy.closest('label').hidden = true;
+          };
+          const originalVaultSubmit = window.vaultSubmit;
+          let confirmedUpload = false;
+          window.vaultSubmit = op => {
+            confirmedUpload = op === 'vaultUpload' && document.getElementById('vaultOverwrite')?.checked === true;
+            try { return originalVaultSubmit(op); }
+            finally { confirmedUpload = false; }
+          };
+          const originalVaultSend = window.vaultSend;
+          window.vaultSend = (op, args) => originalVaultSend(op,
+            op === 'vaultUpload' ? {...args, overwrite:confirmedUpload} : args);
+          const originalVault = window.vaultPage;
+          window.vaultPage = () => originalVault().replaceAll('Windows 账户', 'Mac 用户').replace('密码备份可跨设备使用', '密码备份可在 Mac 之间使用');
           const originalSubs = window.subs;
           window.subs = () => originalSubs().replace('由当前 Windows 账户加密保存', '使用此 Mac 的钥匙串密钥加密保存');
           const originalSpeedBudgetPanel = window.speedBudgetPanel;
           window.speedBudgetPanel = () => {
             originalSpeedBudgetPanel();
-            document.querySelectorAll('#speedAutoBudget,#speedAutoCandidates').forEach(input => input.disabled = true);
             const details = [...document.querySelectorAll('#modal p')].find(p=>p.textContent.includes('自动模式按出口'));
             if (details) details.textContent = '手动测速可选下载源和正文预算。自动选源使用 Cloudflare，基准默认固定 OVHcloud。';
           };
@@ -86,6 +131,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
 
     public override void DidFinishLaunching(NSNotification notification)
     {
+        if (verifyInitialState) MacSystemProxy.VerifyFields();
         var resources = NSBundle.MainBundle.ResourcePath!;
         var view = NSUrl.FromFilename(Path.Combine(resources, "app.html"));
         IProfileStore? storage = verificationFixture is { } fixture
@@ -94,7 +140,19 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
         session = new DesktopSession(Path.GetFullPath(Path.Combine(resources, "..", "Helpers", "hiprox-core")),
             verificationFixture is null ? null : new Uri("http://fixture.invalid/probe"),
             profileStore: storage,
-            downloadFixture: verificationFixture is null ? null : new Uri("http://fixture.invalid/download"));
+            downloadFixture: verificationFixture is null ? null : new Uri("http://fixture.invalid/download"),
+            systemProxy: verifyInitialState ? null : new MacSystemProxy(MacProfile.Open("proxy-session.bin")))
+        {
+            VaultFiles = verifyInitialState ? null : new MacVaultFiles(),
+            LoginEnabled = verifyInitialState ? null : () => SMAppService.MainApp.Status == SMAppServiceStatus.Enabled,
+            SetLoginEnabled = enabled =>
+            {
+                var service = SMAppService.MainApp;
+                NSError? error;
+                var changed = enabled ? service.Register(out error) : service.Unregister(out error);
+                if (!changed) throw new IOException(error?.LocalizedDescription ?? "请检查系统登录项设置。");
+            }
+        };
         session.Message += Deliver;
         session.CopyRequested += CopyToPasteboard;
 
@@ -119,6 +177,12 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
         window.Delegate = windowClose;
         window.Center();
         AddMenus();
+        if (!verifyInitialState)
+        {
+            wakeObserver = NSWorkspace.SharedWorkspace.NotificationCenter.AddObserver(
+                NSWorkspace.DidWakeNotification, _ => ResumeNetwork());
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += OnAddressChanged;
+        }
         web.LoadFileUrl(view, view);
         Open();
     }
@@ -175,7 +239,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             var board = NSPasteboard.GeneralPasteboard;
             board.ClearContents();
             var copied = board.SetStringForType(value, NSPasteboardType.String.GetConstant()!.ToString());
-            web?.EvaluateJavaScript(copied ? "toast('已复制订阅链接')" : "toast('复制失败','warning')", (_, _) => { });
+            web?.EvaluateJavaScript(copied ? "toast('已复制到剪贴板')" : "toast('复制失败','warning')", (_, _) => { });
         });
     }
 
@@ -184,6 +248,8 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
         BeginInvokeOnMainThread(() =>
         {
             if (terminating || web is null) return;
+            if (!verifyInitialState && json.Contains("\"generation\"", StringComparison.Ordinal))
+                UpdateDesktopStatus(json);
             var script = $"window.hiproxReceive({json});";
             if (verifyInitialState && !startupVerified)
             {
@@ -226,6 +292,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
         try
         {
             if (json == """{"op":"quit"}""") Quit();
+            else if (!verifyInitialState && HandleHostCommand(json)) return;
             else await session.HandleAsync(json);
         }
         catch (Exception error) when (verifyInitialState)
@@ -268,17 +335,24 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
                 scripts?.RemoveScriptMessageHandler("hiprox");
                 desktop.Message -= Deliver;
                 desktop.CopyRequested -= CopyToPasteboard;
+                if (wakeObserver is not null)
+                {
+                    NSWorkspace.SharedWorkspace.NotificationCenter.RemoveObserver(wakeObserver);
+                    System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnAddressChanged;
+                }
+                resumeDelay?.Cancel();
+                mini?.OrderOut(this);
                 shutdownComplete = true;
                 application.ReplyToApplicationShouldTerminate(true);
             });
         }
-        catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
             BeginInvokeOnMainThread(() =>
             {
                 terminating = false;
                 application.ReplyToApplicationShouldTerminate(false);
-                using var alert = new NSAlert { MessageText = "HiProx 未能清理 Core 进程", InformativeText = "应用仍在运行，请再次退出。" };
+                using var alert = new NSAlert { MessageText = "HiProx 未能完成退出清理", InformativeText = "应用仍在运行。请检查网络设置和系统授权，再次尝试退出。" };
                 alert.RunModal();
             });
         }

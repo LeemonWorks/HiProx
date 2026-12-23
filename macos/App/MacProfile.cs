@@ -9,10 +9,10 @@ internal static class MacProfile
     private const string Service = "com.leemonworks.hiprox.macos.phase1";
     private const string Account = "session-profile-key";
 
-    internal static IProfileStore Open()
+    internal static IProfileStore Open(string name = "profile.bin")
     {
         var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            "Library", "Application Support", "HiProx Mac", "profile.bin");
+            "Library", "Application Support", "HiProx Mac", name);
         return new EncryptedProfileStore(path, Key);
     }
 

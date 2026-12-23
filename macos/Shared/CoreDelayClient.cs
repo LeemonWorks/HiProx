@@ -5,9 +5,8 @@ namespace HiProx.PhaseOne;
 
 // Calls the authenticated loopback core API. The injected client already owns the
 // loopback base address and auth headers; a failed probe throws instead of returning an old sample.
-public sealed class CoreDelayClient(HttpClient client)
+public sealed class CoreDelayClient(HttpClient client, int timeoutMs = 3000)
 {
-    const int ProbeTimeoutMs = 3000;
 
     public async Task<int> MeasureAsync(string lineName, Uri target, CancellationToken cancellationToken)
     {
@@ -18,7 +17,7 @@ public sealed class CoreDelayClient(HttpClient client)
 
         var path = "/proxies/" + Uri.EscapeDataString(lineName) + "/delay"
             + "?url=" + Uri.EscapeDataString(target.AbsoluteUri)
-            + "&timeout=" + ProbeTimeoutMs + "&strict=1&expected=204";
+            + "&timeout=" + timeoutMs + "&strict=1&expected=204";
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.OK)

@@ -9,12 +9,18 @@ public sealed partial class DesktopSession : IAsyncDisposable
     {
         "route", "sites", "mode", "health", "traffic", "events", "usage", "apps"
     };
-    private sealed record Line(string Id, string Name, string Type, Dictionary<string, object> Config, string SourceKey);
+    private sealed record Line(string Id, string Name, string Type, Dictionary<string, object> Config, string SourceKey, string Alias = "")
+    {
+        public string Region { get; } = RegionOf(Name);
+    }
     private readonly string executable;
     private readonly Uri target;
     private readonly Uri? downloadFixture;
     private readonly IProfileStore? profileStore;
     private readonly Func<int, HttpMessageHandler>? subscriptionTransport;
+    private readonly bool allowMaintenance;
+    private readonly ISystemProxy? systemProxy;
+    private bool ownedSystemProxy;
     private readonly SemaphoreSlim commands = new(1);
     private readonly CancellationTokenSource lifetime = new();
     private readonly object sync = new();
@@ -39,12 +45,15 @@ public sealed partial class DesktopSession : IAsyncDisposable
     public int? CoreProcessId { get { lock (sync) return core?.ProcessId; } }
 
     public DesktopSession(string executable, Uri? target = null, IProfileStore? profileStore = null,
-        Func<int, HttpMessageHandler>? subscriptionTransport = null, Uri? downloadFixture = null)
+        Func<int, HttpMessageHandler>? subscriptionTransport = null, Uri? downloadFixture = null,
+        ISystemProxy? systemProxy = null)
     {
         this.executable = executable;
         this.profileStore = profileStore;
         this.subscriptionTransport = subscriptionTransport;
         this.downloadFixture = downloadFixture;
+        this.systemProxy = systemProxy;
+        allowMaintenance = target is null;
         this.target = target ?? new Uri("https://www.gstatic.com/generate_204");
     }
 
@@ -54,17 +63,90 @@ public sealed partial class DesktopSession : IAsyncDisposable
         using var document = JsonDocument.Parse(json);
         var message = document.RootElement;
         if (message.ValueKind != JsonValueKind.Object) return;
+        if (String(message, "op") == "vaultCancel" && Int(message, "generation") == generation)
+        {
+            await VaultCommandAsync("vaultCancel", message).ConfigureAwait(false);
+            return;
+        }
         await commands.WaitAsync().ConfigureAwait(false);
         try
         {
             if (disposed) return;
             var op = String(message, "op");
-            if (op is not ("ready" or "forgetImport" or "removeAnswer") && Int(message, "generation") != generation) return;
+            if (op is not ("ready" or "forgetImport" or "removeAnswer" or "monitorView") && Int(message, "generation") != generation) return;
 
             switch (op)
             {
                 case "ready":
+                    var initial = !profileRestored;
                     await RestoreProfileAsync().ConfigureAwait(false);
+                    if (initial && allowMaintenance && connectOnStart && !ownedSystemProxy && core is not null && active is not null &&
+                        (await ProbeRouteAsync(core, active, lifetime.Token).ConfigureAwait(false)).LastMs > 0)
+                        await ToggleSystemProxyAsync().ConfigureAwait(false);
+                    StartMaintenance();
+                    break;
+                case "toggleUpdates":
+                    automaticUpdates = !automaticUpdates;
+                    nextUpdate = default;
+                    SaveAndPublish();
+                    break;
+                case "appUpdatePick":
+                    await CheckMacUpdateAsync(true, lifetime.Token).ConfigureAwait(false);
+                    break;
+                case "settings":
+                    SaveMaintenancePreferences(message);
+                    break;
+                case "tun":
+                    await ToggleTunAsync(Bool(message, "enable")).ConfigureAwait(false);
+                    break;
+                case "power":
+                    await ToggleSystemProxyAsync().ConfigureAwait(false);
+                    break;
+                case "routing":
+                case "filters":
+                    await TrafficCommandAsync(op, message).ConfigureAwait(false);
+                    break;
+                case "global":
+                case "rulePreview":
+                case "saveRules":
+                case "remoteRules":
+                    await RuleCommandAsync(op, message).ConfigureAwait(false);
+                    break;
+                case "mainExit":
+                case "mainPeriod":
+                case "monitor":
+                case "clearHistory":
+                case "udp":
+                case "stability":
+                case "lookupExit":
+                    await ExitCommandAsync(op, message).ConfigureAwait(false);
+                    break;
+                case "smartDns":
+                case "dns":
+                case "networkAudit":
+                case "diagnose":
+                    await DiagnosticCommandAsync(op, message).ConfigureAwait(false);
+                    break;
+                case "siteSettings":
+                case "testSites":
+                case "siteDirect":
+                case "siteCompare":
+                case "siteCancel":
+                    SiteCommand(op, message);
+                    break;
+                case "localPortSave":
+                case "localPortCheck":
+                case "localPortCopy":
+                    await LocalPortAsync(op, message).ConfigureAwait(false);
+                    break;
+                case "toolCheck":
+                case "exportReport":
+                case "repairNetwork":
+                    await NetworkToolsAsync(op, message).ConfigureAwait(false);
+                    break;
+                case "strategyStatus":
+                case "strategySave":
+                    StrategyCommand(message, op == "strategySave");
                     break;
                 case "previewImport":
                     await PreviewAsync(message).ConfigureAwait(false);
@@ -86,6 +168,13 @@ public sealed partial class DesktopSession : IAsyncDisposable
                 case "remark":
                     ChangeSourceRemark(message);
                     break;
+                case "nodeRemark":
+                case "nodeEdit":
+                case "nodeShare":
+                case "nodeCopy":
+                case "nodeDelete":
+                    await NodeCommandAsync(op, message).ConfigureAwait(false);
+                    break;
                 case "share":
                     ShareSubscription(message);
                     break;
@@ -101,14 +190,7 @@ public sealed partial class DesktopSession : IAsyncDisposable
                     SaveAndPublish();
                     break;
                 case "desktop":
-                    if (message.TryGetProperty("ui", out var ui) && ui.ValueKind == JsonValueKind.Object)
-                    {
-                        if (String(ui, "Theme") is "system" or "light" or "dark") theme = String(ui, "Theme")!;
-                        if (String(ui, "Language") is "zh" or "tw" or "en") language = String(ui, "Language")!;
-                        if (String(ui, "Layout") is { Length: <= 140 } requested)
-                            homeLayout = string.Join(' ', requested.Split(' ').Where(HomeWidgets.Contains).Distinct());
-                    }
-                    SaveAndPublish();
+                    SaveDesktop(message);
                     break;
                 case "manual":
                 case "pin":
@@ -116,7 +198,13 @@ public sealed partial class DesktopSession : IAsyncDisposable
                     break;
                 case "auto":
                     pinned = null;
-                    SaveAndPublish("已解除主线固定，当前仍为手动切换。");
+                    SaveAndPublish("已解除主线固定。");
+                    break;
+                case "backup":
+                case "backup2":
+                case "clearBackup":
+                case "clearSecond":
+                    ChangeBackup(message, op);
                     break;
                 case "favorite":
                     lock (sync)
@@ -147,9 +235,25 @@ public sealed partial class DesktopSession : IAsyncDisposable
                 case "speedBudget":
                     UpdateSpeedBudget(message);
                     break;
+                case "copyRuntimePort":
+                    if (core is not null && core.ProxyPort == Int(message, "port"))
+                        CopyRequested?.Invoke($"127.0.0.1:{core.ProxyPort}");
+                    else Publish("代理端口已变化，请重试。");
+                    break;
+                case "monitorStats":
+                case "monitorRule":
                 case "monitorView":
-                case "speedViewport":
+                case "monitorPause":
+                case "monitorClose":
+                    await MonitorCommandAsync(op, message).ConfigureAwait(false);
+                    break;
                 case "vaultRefresh":
+                    Publish();
+                    break;
+                case string vaultOp when vaultOp.StartsWith("vault", StringComparison.Ordinal):
+                    await Task.Run(() => VaultCommandAsync(vaultOp, message)).ConfigureAwait(false);
+                    break;
+                case "speedViewport":
                 case "error":
                     break;
                 default:
@@ -162,7 +266,8 @@ public sealed partial class DesktopSession : IAsyncDisposable
 
     private async Task SwitchAsync(string? id, bool pin)
     {
-        if (id is null || !lines.Any(line => line.Id == id) || core is not { } current)
+        if (id is null || excluded.Contains(id) || !lines.Any(line => line.Id == id &&
+            (!traffic.Strict || traffic.Region.Length == 0 || line.Region == traffic.Region)) || core is not { } current)
         {
             Publish("线路尚未就绪。");
             return;
@@ -177,7 +282,7 @@ public sealed partial class DesktopSession : IAsyncDisposable
         }
         try
         {
-            var delay = await new CoreDelayClient(current.Control).MeasureAsync(id, target, lifetime.Token).ConfigureAwait(false);
+            var delay = await new CoreDelayClient(current.Control, probeTimeout * 1000).MeasureAsync(id, target, lifetime.Token).ConfigureAwait(false);
             await current.SelectLineAsync(id, lifetime.Token).ConfigureAwait(false);
             active = id;
             pinned = pin ? id : null;
@@ -191,63 +296,84 @@ public sealed partial class DesktopSession : IAsyncDisposable
         }
     }
 
+    private readonly Queue<string> events = new();
+
     private void Publish(string? notice = null)
     {
         lock (sync)
         {
-            Send(new JsonObject
+            if (!string.IsNullOrWhiteSpace(notice))
+            {
+                events.Enqueue($"{DateTime.Now:HH:mm:ss} · {notice}");
+                while (events.Count > 160) events.Dequeue();
+            }
+            var state = new JsonObject
             {
                 ["generation"] = generation,
                 ["lineSession"] = "macos-phase1-" + generation,
                 ["notice"] = notice,
-                ["on"] = false,
+                ["on"] = ownedSystemProxy || core?.TunActive == true,
                 ["dead"] = core is null,
-                ["system"] = false,
-                ["tun"] = false,
+                ["system"] = ownedSystemProxy,
+                ["tun"] = core?.TunActive == true,
+                ["tunService"] = core?.TunActive == true ? "运行中" : "按需授权",
+                ["global"] = routingMode == MacRuleEngine.GlobalMode,
+                ["direct"] = routingMode == MacRuleEngine.DirectMode,
                 ["busy"] = importing,
                 ["speedBusy"] = false,
                 ["active"] = active,
                 ["pinned"] = pinned,
+                ["googleLine"] = ServiceLine(traffic.Google, lines, excluded),
+                ["aiLine"] = ServiceLine(traffic.AI, lines, excluded),
                 ["networkLabel"] = "本机代理",
                 ["port"] = JsonNodes.Value(core?.ProxyPort),
+                ["supportUrl"] = SupportAddress,
+                ["legacyBuild"] = true, ["updateVersion"] = availableVersion, ["releaseNotes"] = updateNotes,
+                ["updateStatus"] = updateStatus, ["updateFailed"] = updateFailed,
+                ["updateReady"] = availableVersion is not null, ["autoUpdates"] = automaticUpdates,
                 ["runtime"] = new JsonObject
                 {
                     ["os"] = "HiProx Mac 开发版",
                     ["core"] = "HiProx Core 1.2.2",
                     ["web"] = "WKWebView"
                 },
-                ["ui"] = new JsonObject
-                {
-                    ["Theme"] = theme,
-                    ["Language"] = language,
-                    ["Layout"] = homeLayout,
-                    ["Color"] = "#7652da",
-                    ["Density"] = "standard"
-                },
+                ["ui"] = UiPreferences(),
+                ["sceneMode"] = scene, ["boot"] = LoginEnabled?.Invoke() ?? false,
                 ["settings"] = new JsonObject
                 {
                     ["LineView"] = layout,
-                    ["Parallel"] = 12,
-                    ["TimeoutSeconds"] = 3,
-                    ["Interval"] = 15,
-                    ["Auto"] = false,
-                    ["NotifyExit"] = true,
-                    ["WarnUsage"] = true
+                    ["Region"] = traffic.Region, ["Google"] = traffic.Google, ["AI"] = traffic.AI,
+                    ["Strict"] = traffic.Strict, ["Keywords"] = traffic.Keywords,
+                    ["Exclude"] = JsonNodes.FromStrings(traffic.Exclude),
+                    ["Parallel"] = probeParallel,
+                    ["TimeoutSeconds"] = probeTimeout,
+                    ["Interval"] = probeInterval, ["Connect"] = connectOnStart,
+                    ["Auto"] = autoRefresh,
+                    ["NotifyExit"] = notifyExit,
+                    ["WarnUsage"] = warnUsage
                 },
-                ["strategy"] = new JsonObject { ["Mode"] = "manual", ["FailoverFailures"] = 3 },
-                ["backups"] = new JsonArray(),
-                ["areas"] = JsonNodes.FromStrings(["其他"]),
+                ["strategy"] = strategy.DeepClone(),
+                ["preferred"] = preferredBackup,
+                ["secondary"] = secondaryBackup,
+                ["paused"] = routePaused,
+                ["backups"] = JsonNodes.FromStrings(BackupOrder().Take(2)),
+                ["areas"] = JsonNodes.FromStrings(lines.Select(line => line.Region).Distinct()),
                 ["sources"] = SourceRows(),
                 ["lines"] = LineRows(),
-                ["rules"] = new JsonArray(),
-                ["log"] = new JsonArray(),
-                ["remoteRuleSets"] = new JsonArray(),
-                ["health"] = new JsonObject { ["results"] = new JsonArray(), ["history"] = new JsonArray(), ["interval"] = 0 },
-                ["websites"] = new JsonObject { ["ready"] = false, ["interval"] = 0, ["sites"] = new JsonArray() },
-                ["monitor"] = new JsonObject { ["available"] = false, ["rows"] = new JsonArray(), ["traffic"] = new JsonArray() },
-                ["vault"] = new JsonObject { ["snapshots"] = new JsonArray() },
+                ["rules"] = MacRuleEngine.Write(userRules),
+                ["log"] = JsonNodes.FromStrings(events.Reverse()),
+                ["remoteRuleSets"] = RemoteRuleRows(),
+                ["websites"] = SiteState(),
+                ["smartDns"] = DnsState(),
+                ["diagnosis"] = diagnosis,
+                ["toolsResult"] = toolsResult,
+                ["monitor"] = MonitorState(),
+                ["count"] = connectionRows.Count,
+                ["vault"] = VaultState(),
                 ["speed"] = SpeedState()
-            });
+            };
+            WriteExitState(state);
+            Send(state);
         }
     }
 
@@ -267,23 +393,97 @@ public sealed partial class DesktopSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        bool cancel;
-        lock (sync)
-        {
-            cancel = !disposed;
-            disposed = true;
-        }
-        if (cancel) lifetime.Cancel();
         await commands.WaitAsync().ConfigureAwait(false);
         try
         {
             if (shutdownComplete) return;
+            if (ownedSystemProxy && systemProxy is not null)
+            {
+                await systemProxy.RestoreAsync().ConfigureAwait(false);
+                ownedSystemProxy = false;
+            }
+            if (exitDirty && !disposed && !profileBlocked) FlushExits(DateTime.UtcNow);
+            disposed = true;
+            lifetime.Cancel();
+            if (maintenance is not null) await maintenance.ConfigureAwait(false);
             if (running is not null) await running.ConfigureAwait(false);
+            if (siteJob is not null) await siteJob.ConfigureAwait(false);
             if (core is not null) await core.DisposeAsync().ConfigureAwait(false);
             lock (sync) core = null;
             lifetime.Dispose();
             shutdownComplete = true;
         }
         finally { commands.Release(); }
+    }
+
+    private async Task ToggleTunAsync(bool enable)
+    {
+        var previous = core;
+        if (previous is null || active is null) { Publish("请先导入可用线路。"); return; }
+        if (enable == previous.TunActive) { Publish(); return; }
+        if (!OperatingSystem.IsMacOS()) { Publish("TUN 需要 macOS 网络服务。"); return; }
+        if (speedStop is not null || siteStop is not null) { Publish("请先结束测速或站点检测。"); return; }
+        CoreProcess? candidate = null;
+        string? notice = null;
+        importing = true;
+        Publish();
+        try
+        {
+            var settings = CoreSettings();
+            settings["mixed-port"] = 0;
+            candidate = await CoreProcess.StartAsync(executable, lines.Select(line => line.Config).ToArray(),
+                lifetime.Token, settings, prepareTun: enable).ConfigureAwait(false);
+            var selection = routePaused ? "REJECT" : active;
+            await candidate.SelectLineAsync(selection, lifetime.Token).ConfigureAwait(false);
+            if (enable)
+                await candidate.EnableTunAsync(executable, selection, strategy["TunStack"]!.GetValue<string>(), lifetime.Token).ConfigureAwait(false);
+            if (ownedSystemProxy && systemProxy is not null)
+                await systemProxy.SetAsync(candidate.ProxyPort).ConfigureAwait(false);
+            lock (sync)
+            {
+                core = candidate;
+                candidate = null;
+                generation++;
+            }
+            await previous.DisposeAsync().ConfigureAwait(false);
+            if (StrategyNumber("Port") != 0)
+                await SetRuntimePortAsync(StrategyNumber("Port")).ConfigureAwait(false);
+            notice = enable ? "TUN 虚拟网卡已开启。" : "TUN 已关闭。";
+        }
+        catch (Exception error) when (IsProfileError(error) || error is HttpRequestException or
+            System.ComponentModel.Win32Exception or OperationCanceledException)
+        {
+            notice = error is IOException ? error.Message : "TUN 切换未完成，请检查授权与网络状态。";
+        }
+        finally
+        {
+            if (candidate is not null) await candidate.DisposeAsync().ConfigureAwait(false);
+            importing = false;
+            Publish(notice);
+        }
+    }
+
+    private async Task ToggleSystemProxyAsync()
+    {
+        if (systemProxy is null) { Publish("当前宿主没有系统代理权限接口。"); return; }
+        try
+        {
+            if (ownedSystemProxy)
+            {
+                await systemProxy.RestoreAsync().ConfigureAwait(false);
+                ownedSystemProxy = false;
+            }
+            else if (core is { } runningCore)
+            {
+                await systemProxy.SetAsync(runningCore.ProxyPort).ConfigureAwait(false);
+                ownedSystemProxy = true;
+            }
+            else { Publish("请先导入可用线路。"); return; }
+            Publish(ownedSystemProxy ? "系统代理已启用。" : "此前的系统代理设置已恢复。");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Publish("系统代理设置未能确认，请检查 macOS 授权或重试。");
+        }
     }
 }

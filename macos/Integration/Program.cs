@@ -9,6 +9,42 @@ using System.Threading.Channels;
 using HiProx.PhaseOne;
 
 AppContext.SetSwitch("System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault", false);
+if (args is ["--verify-isolated-tun", var corePath])
+{
+    if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException();
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+    var nodes = new[] { new Dictionary<string, object>
+        { ["name"] = "M1", ["type"] = "http", ["server"] = "127.0.0.1", ["port"] = 18081 } };
+    string device;
+    var existing = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+        .Select(n => n.Name).ToHashSet();
+    await using (var current = await CoreProcess.StartAsync(corePath, nodes, deadline.Token, prepareTun: true))
+    {
+        var start = new ProcessStartInfo("/usr/bin/sudo") { UseShellExecute = false };
+        start.ArgumentList.Add("-n");
+        start.ArgumentList.Add(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(corePath))!, "hiprox-tun"));
+        start.ArgumentList.Add(current.TunSocket!);
+        start.ArgumentList.Add(current.ProcessId.ToString());
+        start.ArgumentList.Add("--isolated");
+        using var service = Process.Start(start) ?? throw new IOException("service startup failed");
+        await current.CompleteTunAsync(service, "M1", "mixed", deadline.Token);
+        Check(current.TunActive, "Core accepted the utun descriptor");
+        device = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+            .Single(n => n.Name.StartsWith("utun") && !existing.Contains(n.Name) &&
+                n.GetIPProperties().UnicastAddresses.Any(a => a.Address.ToString() == "198.18.0.1")).Name;
+        Console.WriteLine($"PASS: privileged service passed {device} to the unprivileged Core without default routes.");
+    }
+    for (var i = 0; i < 50; i++)
+    {
+        if (!System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().Any(n => n.Name == device))
+        {
+            Console.WriteLine("PASS: temporary utun released after Core shutdown.");
+            return;
+        }
+        await Task.Delay(100, deadline.Token);
+    }
+    throw new InvalidOperationException("temporary utun survived shutdown");
+}
 if (args is ["--verify-startup-contract"])
 {
     Check(!JsonSerializer.IsReflectionEnabledByDefault, "test must run without the JSON reflection resolver");
@@ -56,7 +92,8 @@ if (packagedApp is not null)
     await CheckPackagedApp(packagedApp, fixture, slow, last, timeout.Token);
     return;
 }
-await using var desktop = new DesktopSession(args[0], new Uri("http://fixture.invalid/probe"));
+var proxyDriver = new TestSystemProxy();
+await using var desktop = new DesktopSession(args[0], new Uri("http://fixture.invalid/probe"), systemProxy: proxyDriver);
 if (args.Length == 2)
 {
     desktop.Message += Console.WriteLine;
@@ -130,7 +167,63 @@ async Task DesktopLifecycleCheck()
     using (var probe = new TcpClient())
         await probe.ConnectAsync(IPAddress.Loopback, mixedPort, timeout.Token);
 
+    await Send(new { op = "stability", id = "M1", request = 42, generation });
+    var report = await WaitFor(value => Kind(value, "lineReport"));
+    Check(report.GetProperty("id").GetString() == "M1", "local stability report");
+    proxyDriver.Deny = true;
+    await Send(new { op = "power", generation });
+    var denied = await WaitFor(value => value.TryGetProperty("notice", out var text) &&
+        text.GetString()?.Contains("授权") == true);
+    Check(!denied.GetProperty("system").GetBoolean() && proxyDriver.Port == 0, "denied proxy stays off");
+    using (var occupied = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+    {
+        var unavailable = ((IPEndPoint)occupied.Client.LocalEndPoint!).Port;
+        if (unavailable != mixedPort)
+        {
+            await Send(new { op = "localPortCheck", generation, request = 60, port = unavailable });
+            var check = await WaitFor(value => Kind(value, "localPortReply"));
+            Check(check.GetProperty("error").ValueKind == JsonValueKind.String, "UDP-only conflict is rejected");
+        }
+    }
+    string? copied = null;
+    desktop.CopyRequested += value => copied = value;
+    await Send(new { op = "copyRuntimePort", generation, port = mixedPort });
+    Check(copied == $"127.0.0.1:{mixedPort}", "copy proxy after denial");
+    proxyDriver.Deny = false;
+    await Send(new { op = "power", generation });
+    Check(proxyDriver.Port == mixedPort, "proxy uses live mixed port");
+    await Send(new { op = "nodeShare", generation, id = "M1", request = 61 });
+    var share = await WaitFor(v => Kind(v, "intake") && v.GetProperty("request").GetInt32() == 61);
+    Check(share.GetProperty("data").GetProperty("qr").GetString()!.StartsWith("iVBOR"), "node PNG QR");
+    await Send(new { op = "nodeDelete", generation, id = "M2", request = 62 });
+    var reduced = await WaitFor(v => v.TryGetProperty("generation", out var g) && g.GetInt32() > generation);
+    generation = reduced.GetProperty("generation").GetInt32();
+    Check(reduced.GetProperty("lines").GetArrayLength() == 2 && desktop.CoreProcessId == processId &&
+        mixedPort == proxyDriver.Port, "hot reload keeps original system proxy and Core");
+    await Send(new { op = "monitorView", active = true });
+    await WaitFor(value => value.TryGetProperty("monitor", out var view) && view.GetProperty("fresh").GetBoolean());
+    await Send(new { op = "monitorStats", generation, request = 90, days = 7, key = "" });
+    var stats = await WaitFor(value => value.TryGetProperty("monitor", out var view) && view.GetProperty("stats").GetProperty("request").GetInt32() == 90);
+    Check(stats.GetProperty("monitor").GetProperty("stats").GetProperty("points").GetArrayLength() == 28, "7 day monitor bins");
+    await Send(new { op = "monitorView", active = false });
+    await Send(new { op = "filters", generation, keywords = "last", exclude = Array.Empty<string>() });
+    await WaitFor(value => value.TryGetProperty("lines", out var rows) && rows.GetArrayLength() == 2 && rows[1].GetProperty("excluded").GetBoolean());
+    Console.WriteLine("PASS: PNG QR, live node replacement, port copy, monitor and line filters.");
+    proxyDriver.Deny = true;
+    try
+    {
+        await desktop.DisposeAsync();
+        throw new InvalidOperationException("unexpected shutdown after denial");
+    }
+    catch (UnauthorizedAccessException) { }
+    Check(!process.HasExited, "proxy is still live after failed shutdown");
+    proxyDriver.Deny = false;
+    await Send(new { op = "power", generation });
+    Check(proxyDriver.Port == 0, "failed shutdown is recoverable");
+    await Send(new { op = "power", generation });
     await desktop.DisposeAsync();
+    Check(proxyDriver.Port == 0, "proxy restored on exit");
+    Console.WriteLine("PASS: simulated system proxy denial, enable, failed exit, retry and cleanup.");
     await process.WaitForExitAsync(timeout.Token);
     using var after = new TcpClient();
     try
@@ -343,7 +436,32 @@ static async Task CheckSubscriptionsAndSpeedAsync(string core, string fixture, L
             Check((await Until(state => Kind(state, "intake") && state.GetProperty("request").GetInt32() == 3))
                 .GetProperty("data").TryGetProperty("error", out _), "unconfirmed drop preserves old cache");
         }
-        await using (var reopened = new DesktopSession(core, target, store, Transport, download))
+        using var vault = new TestVaultFiles(key);
+        byte[]? remote = null;
+        HttpMessageHandler Dav() => new FixtureTransport(request =>
+        {
+            Check(request.RequestUri?.Host == "vault.invalid", "WebDAV destination");
+            if (request.Method == HttpMethod.Head)
+            {
+                if (remote is null) return new HttpResponseMessage(HttpStatusCode.NotFound);
+                var head = new HttpResponseMessage(HttpStatusCode.OK);
+                head.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"previous\"");
+                return head;
+            }
+            if (request.Method == HttpMethod.Put)
+            {
+                if (remote is not null)
+                {
+                    Check(request.Headers.IfMatch.Single().Tag == "\"previous\"", "WebDAV overwrite uses ETag");
+                    return new HttpResponseMessage(HttpStatusCode.PreconditionFailed);
+                }
+                Check(request.Headers.IfNoneMatch.Single().Tag == "*", "WebDAV conditional creation");
+                remote = request.Content!.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                return new HttpResponseMessage(HttpStatusCode.Created);
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(remote!) };
+        });
+        await using (var reopened = new DesktopSession(core, target, store, Transport, download) { VaultFiles = vault, VaultTransport = Dav })
         {
             JsonElement restored = default;
             reopened.Message += json => restored = TestWire.Parse(json);
@@ -353,6 +471,39 @@ static async Task CheckSubscriptionsAndSpeedAsync(string core, string fixture, L
                 "pin and favorites restored");
             Check(restored.GetProperty("speed").GetProperty("budgetMiB").GetInt32() == 2 &&
                 restored.GetProperty("lines")[2].GetProperty("bench").GetProperty("history").GetArrayLength() == 3, "budget and history restored");
+            const string secret = "test-only-password";
+            async Task<JsonElement> Vault(string op, string password = secret, string? preview = null)
+            {
+                var request = Guid.NewGuid().ToString("N");
+                await reopened.HandleAsync(TestWire.Encode(new { op, request, password, confirmation = password,
+                    generation = restored.GetProperty("generation").GetInt32(), token = preview, keep = 5, webDav = true,
+                    address = "https://vault.invalid/file.hiprox", user = "", webPassword = "", overwrite = true }));
+                var result = restored.GetProperty("vault").GetProperty("result");
+                Check(result.GetProperty("request").GetString() == request, "vault request matched");
+                return result;
+            }
+            Check((await Vault("vaultExport")).GetProperty("status").GetString() == "ok", "export encrypted profile");
+            var before = reopened.CoreProcessId;
+            Check((await Vault("vaultImport", "wrong-password")).GetProperty("status").GetString() == "error",
+                "reject wrong backup password");
+            Check(reopened.CoreProcessId == before, "password failure preserves live Core");
+            await reopened.HandleAsync(TestWire.Encode(new { op = "compact", generation = 1, view = "dense" }));
+            var imported = await Vault("vaultImport");
+            Check(imported.GetProperty("status").GetString() == "ok", imported.GetProperty("message").GetString()!);
+            var previewToken = restored.GetProperty("vault").GetProperty("preview").GetProperty("token").GetString();
+            Check(reopened.CoreProcessId == before, "preview leaves active Core untouched");
+            var applied = await Vault("vaultRestore", preview: previewToken);
+            Check(applied.GetProperty("status").GetString() == "ok", applied.GetProperty("message").GetString()!);
+            Check(reopened.CoreProcessId != before && restored.GetProperty("lines").GetArrayLength() == 3 &&
+                restored.GetProperty("settings").GetProperty("LineView").GetString() != "dense", "restored Core and preferences");
+            Check(restored.GetProperty("vault").GetProperty("snapshots").GetArrayLength() > 0, "pre-restore snapshot retained");
+            Check((await Vault("vaultOptions")).GetProperty("status").GetString() == "ok", "enable WebDAV");
+            Check((await Vault("vaultUpload")).GetProperty("status").GetString() == "ok", "upload to mock WebDAV");
+            Check(remote is not null && !Encoding.UTF8.GetString(remote).Contains(subscription), "encrypted remote bytes");
+            Check((await Vault("vaultUpload")).GetProperty("status").GetString() == "error", "reject stale remote write");
+            Check((await Vault("vaultDownload")).GetProperty("status").GetString() == "ok", "download and preview WebDAV");
+            Console.WriteLine("PASS: simulated WebDAV conditional creation, conflict and encrypted download.");
+            Console.WriteLine("PASS: encrypted backup, wrong password, preview, live restore, recovery snapshot.");
         }
         Check(requests == 2, "reopening uses cached sources without redownloading");
         Console.WriteLine("PASS: HTTPS preview/confirm/refresh protection; encrypted profile restart, four speed modes, routed budget and history.");
@@ -479,4 +630,32 @@ sealed class LocalProxy : IAsyncDisposable
         server.Stop();
         stop.Dispose();
     }
+}
+
+sealed class TestSystemProxy : ISystemProxy
+{
+    public bool Deny { get; set; }
+    public int Port { get; private set; }
+    public Task SetAsync(int port)
+    {
+        if (Deny) throw new UnauthorizedAccessException();
+        Port = port;
+        return Task.CompletedTask;
+    }
+
+    public Task RestoreAsync() => SetAsync(0);
+}
+
+sealed class TestVaultFiles(byte[] key) : IVaultFiles, IDisposable
+{
+    public string Root { get; } = Directory.CreateTempSubdirectory("hiprox-vault-integration-").FullName;
+    public string ChooseSave(string name) => Path.Combine(Root, "fixture.hiprox");
+    public string ChooseOpen(string title) => ChooseSave("");
+    public System.Text.Json.Nodes.JsonObject? ReadProfile(string path) =>
+        new EncryptedProfileStore(path, _ => key.ToArray()).Load();
+    public void WriteProfile(string path, System.Text.Json.Nodes.JsonObject profile) =>
+        new EncryptedProfileStore(path, _ => key.ToArray()).Save(profile);
+    public byte[] ReadFile(string path) => File.ReadAllBytes(path);
+    public void WriteFile(string path, byte[] data) => File.WriteAllBytes(path, data);
+    public void Dispose() => Directory.Delete(Root, true);
 }

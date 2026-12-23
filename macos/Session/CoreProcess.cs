@@ -9,39 +9,88 @@ using System.Text.Json.Nodes;
 
 namespace HiProx.PhaseOne;
 
-public sealed class CoreProcess : IAsyncDisposable
+public sealed partial class CoreProcess : IAsyncDisposable
 {
     private const string MainGroup = "HiProx-Session";
     private const string BenchmarkGroup = "HiProx-Benchmark";
     private readonly Process process;
     private readonly DirectoryInfo directory;
+    private JsonObject configuration;
     private bool stopped;
+    private string readiness = "控制接口";
+    private volatile bool bindFailed;
+    private sealed class ListenerException() : IOException("HiProx Core 本地监听端口被占用。");
+
+    private void CheckListener(object sender, DataReceivedEventArgs args)
+    {
+        if (args.Data is not { } data) return;
+        if (data.Contains("Start Mixed(http+socks) server error:") || data.Contains("External controller listen error:") ||
+            data.Contains("Listener hiprox-benchmark listen err:")) bindFailed = true;
+    }
+
+    internal static (TcpListener Tcp, UdpClient Udp) ReserveMixedPort(int port)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var tcp = new TcpListener(IPAddress.Loopback, port);
+            try
+            {
+                tcp.Start();
+                var udp = new UdpClient((IPEndPoint)tcp.LocalEndpoint);
+                return (tcp, udp);
+            }
+            catch (SocketException error)
+            {
+                tcp.Dispose();
+                if (port != 0 || attempt >= 9) throw new IOException("本地 TCP 或 UDP 端口不可用。", error);
+            }
+        }
+    }
     public HttpClient Control { get; }
-    public int ProxyPort { get; }
+    public int ProxyPort { get; private set; }
     private int BenchmarkPort { get; }
     public int ProcessId => process.Id;
 
-    private CoreProcess(Process process, DirectoryInfo directory, HttpClient control, int proxyPort, int benchmarkPort)
+    private CoreProcess(Process process, DirectoryInfo directory, HttpClient control, int proxyPort, int benchmarkPort, JsonObject configuration)
     {
         this.process = process;
         this.directory = directory;
         Control = control;
         ProxyPort = proxyPort;
         BenchmarkPort = benchmarkPort;
+        this.configuration = configuration;
     }
 
+    internal static string GeoPath(string executable) =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(executable))!, "..", "Resources", "Country.mmdb");
+
     public static async Task<CoreProcess> StartAsync(
-        string executable, IReadOnlyList<Dictionary<string, object>> nodes, CancellationToken cancellationToken)
+        string executable, IReadOnlyList<Dictionary<string, object>> nodes, CancellationToken cancellationToken,
+        JsonObject? settings = null, bool prepareTun = false)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try { return await StartOnceAsync(executable, nodes, cancellationToken, settings, prepareTun).ConfigureAwait(false); }
+            catch (ListenerException) when (attempt < 2 && (settings?["mixed-port"]?.GetValue<int>() ?? 0) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
+    }
+
+    private static async Task<CoreProcess> StartOnceAsync(string executable, IReadOnlyList<Dictionary<string, object>> nodes,
+        CancellationToken cancellationToken, JsonObject? settings, bool prepareTun)
     {
         executable = Path.GetFullPath(executable);
         if (!File.Exists(executable))
             throw new FileNotFoundException("找不到 HiProx Core", executable);
 
-        // Reserve both loopback ports together. The Core is the listener after handoff.
-        using var proxy = new TcpListener(IPAddress.Loopback, 0);
+        // The mixed listener shuts down TCP too if its UDP bind fails.
+        var pair = ReserveMixedPort(settings?["mixed-port"]?.GetValue<int>() ?? 0);
+        using var proxy = pair.Tcp;
+        using var udp = pair.Udp;
         using var controller = new TcpListener(IPAddress.Loopback, 0);
         using var benchmark = new TcpListener(IPAddress.Loopback, 0);
-        proxy.Start();
         controller.Start();
         benchmark.Start();
         var proxyPort = ((IPEndPoint)proxy.LocalEndpoint).Port;
@@ -52,7 +101,9 @@ public sealed class CoreProcess : IAsyncDisposable
         {
             ["name"] = name,
             ["type"] = "select",
-            ["proxies"] = JsonNodes.FromStrings(nodes.Select(node => (string)node["name"]))
+            ["proxies"] = JsonNodes.FromStrings(name == MainGroup
+                ? nodes.Select(node => (string)node["name"]).Append("REJECT")
+                : nodes.Select(node => (string)node["name"]))
         };
         var groups = new JsonArray();
         groups.Add((JsonNode?)Group(MainGroup));
@@ -78,8 +129,10 @@ public sealed class CoreProcess : IAsyncDisposable
             ["listeners"] = listeners,
             ["rules"] = JsonNodes.FromStrings(["MATCH," + MainGroup])
         };
+        ApplySettings(config, settings);
 
         cancellationToken.ThrowIfCancellationRequested();
+        if (prepareTun && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException();
         var directory = Directory.CreateTempSubdirectory("hiprox-phase1-");
         var process = new Process
         {
@@ -100,13 +153,23 @@ public sealed class CoreProcess : IAsyncDisposable
         var control = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
         {
             BaseAddress = new Uri($"http://127.0.0.1:{controlPort}/"),
-            Timeout = TimeSpan.FromSeconds(6)
+            Timeout = TimeSpan.FromSeconds(10)
         };
         control.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
-        var core = new CoreProcess(process, directory, control, proxyPort, benchmarkPort);
+        var core = new CoreProcess(process, directory, control, proxyPort, benchmarkPort, config);
         var started = false;
         try
         {
+            if (File.Exists(GeoPath(executable)))
+                File.Copy(GeoPath(executable), Path.Combine(directory.FullName, "Country.mmdb"));
+            if (prepareTun)
+            {
+                core.tunDirectory = "/private/tmp/hiprox-" + Guid.NewGuid().ToString("N");
+                if (OperatingSystem.IsMacOS())
+                    Directory.CreateDirectory(core.tunDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                process.StartInfo.Environment["HIPROX_TUN_SESSION"] = core.tunDirectory;
+            }
+            udp.Dispose();
             proxy.Stop();
             controller.Stop();
             benchmark.Stop();
@@ -114,19 +177,21 @@ public sealed class CoreProcess : IAsyncDisposable
             if (!started) throw new IOException("无法启动 HiProx Core");
 
             // Drain both streams without logging imported addresses or credentials.
+            process.OutputDataReceived += core.CheckListener;
+            process.ErrorDataReceived += core.CheckListener;
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             await process.StandardInput.WriteAsync(config.ToJsonString().AsMemory(), cancellationToken).ConfigureAwait(false);
             await process.StandardInput.DisposeAsync().ConfigureAwait(false);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(TimeSpan.FromSeconds(8));
+            deadline.CancelAfter(TimeSpan.FromSeconds(15));
             try
             {
                 await core.WaitForReadyAsync(nodes, deadline.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new IOException("HiProx Core 本机控制接口或混合代理端口未就绪");
+                throw new IOException($"HiProx Core 等待{core.readiness}超时");
             }
             return core;
         }
@@ -138,6 +203,7 @@ public sealed class CoreProcess : IAsyncDisposable
                 control.Dispose();
                 process.Dispose();
                 directory.Delete(true);
+                core.RemoveTunDirectory();
             }
             throw;
         }
@@ -162,23 +228,108 @@ public sealed class CoreProcess : IAsyncDisposable
         response.EnsureSuccessStatusCode();
     }
 
+    internal async Task ReconfigureAsync(JsonObject settings, string? selected, CancellationToken token, string? previous = null)
+    {
+        var next = configuration.DeepClone().AsObject();
+        ApplySettings(next, settings);
+        await ApplyConfigurationAsync(next, selected, previous ?? selected, token).ConfigureAwait(false);
+    }
+
+    internal Task UpdateNodesAsync(Dictionary<string, object>[] nodes, JsonObject settings, string selected, string previous, CancellationToken token)
+    {
+        var next = configuration.DeepClone().AsObject();
+        ApplySettings(next, settings);
+        next["proxies"] = JsonNodes.FromMaps(nodes);
+        var names = nodes.Select(node => (string)node["name"]).ToArray();
+        foreach (var group in next["proxy-groups"]!.AsArray())
+            group!["proxies"] = JsonNodes.FromStrings(group["name"]!.GetValue<string>() == MainGroup
+                ? names.Append("REJECT") : names);
+        return ApplyConfigurationAsync(next, selected, previous, token);
+    }
+
+    private async Task ApplyConfigurationAsync(JsonObject next, string? selected, string? previous, CancellationToken token)
+    {
+        try
+        {
+            await PutConfigAsync(next, token).ConfigureAwait(false);
+            if (selected is not null) await SelectLineAsync(selected, token).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
+        {
+            using var rollback = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            await PutConfigAsync(configuration, rollback.Token).ConfigureAwait(false);
+            if (previous is not null) await SelectLineAsync(previous, rollback.Token).ConfigureAwait(false);
+            throw;
+        }
+        configuration = next;
+    }
+
+    internal async Task ChangePortAsync(int port, string? selected, CancellationToken token)
+    {
+        if (port == ProxyPort) return;
+        if (port == 0)
+        {
+            var pair = ReserveMixedPort(0);
+            using var probe = pair.Tcp;
+            using var udp = pair.Udp;
+            port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        }
+        var next = configuration.DeepClone().AsObject();
+        next["mixed-port"] = port;
+        try
+        {
+            await PutConfigAsync(next, token, true).ConfigureAwait(false);
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, port, token).ConfigureAwait(false);
+            if (selected is not null) await SelectLineAsync(selected, token).ConfigureAwait(false);
+        }
+        catch
+        {
+            await PutConfigAsync(configuration, CancellationToken.None, true).ConfigureAwait(false);
+            if (selected is not null) await SelectLineAsync(selected, CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+        configuration = next;
+        ProxyPort = port;
+    }
+
+    private async Task PutConfigAsync(JsonObject candidate, CancellationToken token, bool force = false)
+    {
+        var body = new JsonObject { ["payload"] = candidate.ToJsonString() };
+        using var content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using var response = await Control.PutAsync(force ? "configs?force=true" : "configs", content, token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+    }
+
+    private static void ApplySettings(JsonObject config, JsonObject? settings)
+    {
+        if (settings is null) return;
+        foreach (var key in new[] { "rules", "dns", "ipv6", "tcp-concurrent", "keep-alive-interval", "keep-alive-idle" })
+            if (settings.TryGetPropertyValue(key, out var value)) config[key] = value?.DeepClone();
+    }
+
     private async Task WaitForReadyAsync(IReadOnlyList<Dictionary<string, object>> nodes, CancellationToken token)
     {
         while (true)
         {
             token.ThrowIfCancellationRequested();
+            if (bindFailed) throw new ListenerException();
             if (process.HasExited) throw new IOException($"HiProx Core 已结束（退出码 {process.ExitCode}）");
             try
             {
+                readiness = "控制接口";
                 using var response = await Control.GetAsync("proxies", token).ConfigureAwait(false);
+                readiness = "代理组 " + (int)response.StatusCode;
                 if (response.IsSuccessStatusCode)
                 {
                     using var json = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false));
                     if (json.RootElement.TryGetProperty("proxies", out var actual) &&
                         nodes.All(node => actual.TryGetProperty((string)node["name"], out _)))
                     {
+                        readiness = "混合端口";
                         using var listener = new TcpClient();
                         await listener.ConnectAsync(IPAddress.Loopback, ProxyPort, token).ConfigureAwait(false);
+                        readiness = "测速端口";
                         using var test = new TcpClient();
                         await test.ConnectAsync(IPAddress.Loopback, BenchmarkPort, token).ConfigureAwait(false);
                         return;
@@ -186,6 +337,7 @@ public sealed class CoreProcess : IAsyncDisposable
                 }
             }
             catch (HttpRequestException) { }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
             catch (SocketException) { }
             await Task.Delay(100, token).ConfigureAwait(false);
         }
@@ -205,6 +357,7 @@ public sealed class CoreProcess : IAsyncDisposable
             process.Dispose();
             stopped = true;
         }
+        RemoveTunDirectory();
         directory.Refresh();
         if (directory.Exists) directory.Delete(true);
     }

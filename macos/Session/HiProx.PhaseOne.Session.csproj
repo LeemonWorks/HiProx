@@ -5,6 +5,16 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../engine/Policy.cs" Link="Policy.cs" />
+    <Compile Include="../../engine/SiteCatalog.cs" Link="SiteCatalog.cs" />
+    <Compile Include="../../DnsProbe.cs" Link="DnsProbe.cs" />
+    <Using Include="System.Diagnostics" />
+    <Using Include="System.Net" />
+    <Using Include="System.Security.Cryptography" />
+    <Using Include="System.Text" />
+    <PackageReference Include="MaxMind.Db" Version="5.3.0" />
+    <Reference Include="QRCoder"><HintPath>../../vendor/QRCoder/QRCoder.dll</HintPath></Reference>
+    <InternalsVisibleTo Include="HiProx.PhaseOne.Integration" />
     <ProjectReference Include="../Shared/HiProx.PhaseOne.csproj" />
   </ItemGroup>
 </Project>

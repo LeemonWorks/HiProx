@@ -7,7 +7,7 @@ public sealed partial class DesktopSession
 {
     private sealed record Source(string Key, string Name, string Url, string Remark,
         RemoteSubscriptionOptions Options, string Agent = "", string Usage = "",
-        double? Percent = null, DateTimeOffset? Expiry = null, DateTime? Updated = null);
+        double? Percent = null, DateTimeOffset? Expiry = null, DateTime? Updated = null, int Hours = 24);
     private sealed record Pending(string Token, Source[] Sources, Line[] Lines, bool Protected);
     private Source[] sources = [];
     private readonly Dictionary<string, string> sourceErrors = new(StringComparer.Ordinal);
@@ -19,10 +19,15 @@ public sealed partial class DesktopSession
     private async Task PreviewAsync(JsonElement message)
     {
         pending = null;
-        if (speedStop is not null) { IntakeError(message, "请先取消或完成当前测速。"); return; }
+        if (speedStop is not null || siteStop is not null) { IntakeError(message, "请先结束测速或站点检测。"); return; }
         if (!message.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
         {
             IntakeError(message, "请选择文件或粘贴节点配置。");
+            return;
+        }
+        if (String(message, "id") is { Length: > 0 } edit)
+        {
+            PreviewNodeEdit(message, items, edit);
             return;
         }
         var nextSources = sources.ToList();
@@ -74,7 +79,7 @@ public sealed partial class DesktopSession
                 rows.Add((JsonNode)new JsonObject
                 {
                     ["id"] = line.Id, ["name"] = line.Name, ["type"] = line.Type, ["origin"] = nextSources.First(source => source.Key == line.SourceKey).Name,
-                    ["region"] = "其他", ["duplicate"] = false, ["filtered"] = false
+                    ["region"] = line.Region, ["duplicate"] = false, ["filtered"] = false
                 });
             Intake(message, new JsonObject
             {
@@ -102,6 +107,7 @@ public sealed partial class DesktopSession
         var ids = previous.GroupBy(line => (line.Name, line.Type, Server: line.Config.GetValueOrDefault("server")?.ToString(),
                 Port: line.Config.GetValueOrDefault("port")?.ToString()))
             .Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.First().Id);
+        var aliases = previous.ToDictionary(line => line.Id, line => line.Alias);
         var used = new HashSet<string>(StringComparer.Ordinal);
         return parsed.Lines.Select(definition =>
         {
@@ -109,14 +115,14 @@ public sealed partial class DesktopSession
             var type = definition["type"].ToString()!;
             var key = (name, type, definition.GetValueOrDefault("server")?.ToString(), definition.GetValueOrDefault("port")?.ToString());
             var id = ids.TryGetValue(key, out var existing) && used.Add(existing) ? existing : $"M{++lineNumber}";
-            return new Line(id, name, type, new(definition) { ["name"] = id }, source.Key);
+            return new Line(id, name, type, new(definition) { ["name"] = id }, source.Key, aliases.GetValueOrDefault(id, ""));
         }).ToArray();
     }
 
     private async Task PreviewUpdateAsync(JsonElement message, bool single)
     {
         pending = null;
-        if (speedStop is not null) { Publish("请先结束测速。"); return; }
+        if (speedStop is not null || siteStop is not null) { Publish("请先结束测速或站点检测。"); return; }
         var indexes = Enumerable.Range(0, sources.Length).Where(i => sources[i].Url.Length != 0 && (!single || i == Int(message, "index"))).ToArray();
         var nextSources = sources.ToArray();
         var nextLines = lines.ToList();
@@ -190,28 +196,51 @@ public sealed partial class DesktopSession
 
     private async Task ApplySourcesAsync(Source[] nextSources, Line[] nextLines, JsonElement? message)
     {
-        if (speedStop is not null) { Publish("请先结束测速。"); return; }
+        if (speedStop is not null || siteStop is not null) { Publish("请先结束测速或站点检测。"); return; }
         importing = true;
         Publish();
         CoreProcess? candidate = null;
         try
         {
-            var nextActive = nextLines.Any(line => line.Id == active) ? active : nextLines.FirstOrDefault()?.Id;
-            var nextPinned = nextLines.Any(line => line.Id == pinned) ? pinned : null;
-            if (nextActive is not null)
+            var nextExcluded = ExcludedNodes(nextLines, nextSources);
+            var nextActive = RegionalLine(nextLines, nextExcluded, traffic.Region, active);
+            if (nextActive is null && nextLines.Length > 0) throw new InvalidDataException("没有可用候选，请减少过滤条件。");
+            var settings = CoreSettings(nextLines, nextExcluded);
+            var nextPinned = nextActive == pinned ? pinned : null;
+            var previous = core;
+            var reuse = previous is not null && nextActive is not null && active is not null;
+            if (!reuse && nextActive is not null)
             {
-                candidate = await CoreProcess.StartAsync(executable, nextLines.Select(line => line.Config).ToArray(), lifetime.Token).ConfigureAwait(false);
+                candidate = await CoreProcess.StartAsync(executable, nextLines.Select(line => line.Config).ToArray(), lifetime.Token, settings).ConfigureAwait(false);
                 await candidate.SelectLineAsync(nextActive, lifetime.Token).ConfigureAwait(false);
             }
-            var previous = core;
+            VaultSnapshotBeforeChange("sources");
+            lock (sync) SaveProfile(nextSources, nextLines, nextActive, nextPinned);
+            try
+            {
+                if (reuse)
+                    await previous!.UpdateNodesAsync(nextLines.Select(line => line.Config).ToArray(), settings,
+                        routePaused ? "REJECT" : nextActive!, routePaused ? "REJECT" : active!, lifetime.Token).ConfigureAwait(false);
+                else if (ownedSystemProxy && systemProxy is not null)
+                {
+                    if (candidate is null) await systemProxy.RestoreAsync().ConfigureAwait(false);
+                    else await systemProxy.SetAsync(candidate.ProxyPort).ConfigureAwait(false);
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or HttpRequestException or OperationCanceledException)
+            {
+                lock (sync) SaveProfile(sources, lines, active, pinned);
+                throw;
+            }
             lock (sync)
             {
-                SaveProfile(nextSources, nextLines, nextActive, nextPinned);
                 foreach (var source in nextSources)
                     if (!sources.Contains(source)) sourceErrors.Remove(source.Key);
-                core = candidate;
+                if (!reuse) core = candidate;
+                if (core is null) { ownedSystemProxy = false; routePaused = false; }
                 candidate = null;
                 sources = nextSources;
+                excluded = nextExcluded;
                 lines = nextLines;
                 active = nextActive;
                 pinned = nextPinned;
@@ -219,12 +248,13 @@ public sealed partial class DesktopSession
                 if (message.HasValue) Intake(message.Value, new JsonObject { ["done"] = true });
                 generation++;
             }
-            if (previous is not null) await previous.DisposeAsync().ConfigureAwait(false);
+            if (!reuse && previous is not null) await previous.DisposeAsync().ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (Exception error) when (IsProfileError(error) || error is HttpRequestException or System.ComponentModel.Win32Exception)
+        catch (Exception error) when (IsProfileError(error) || error is HttpRequestException or OperationCanceledException or System.ComponentModel.Win32Exception)
         {
-            if (message.HasValue) IntakeError(message.Value, "无法应用订阅或保存配置，旧缓存仍可使用。");
+            if (message.HasValue) IntakeError(message.Value, error is IOException && error.Message.StartsWith("HiProx Core", StringComparison.Ordinal)
+                ? error.Message : "无法应用订阅或保存配置，旧缓存仍可使用。");
             else Publish("未能更新已保存的线路。");
         }
         finally
@@ -292,15 +322,13 @@ public sealed partial class DesktopSession
             CopyRequested?.Invoke(sources[index].Url);
             return;
         }
-        if (action != "show")
-        {
-            Publish("二维码分享尚未接入 Mac 版，可显示或复制链接。");
-            return;
-        }
+        if (action is not ("show" or "qr")) return;
+        var data = action == "qr" ? Qr(sources[index].Url) : sources[index].Url;
+        if (data.Length == 0) { Publish("链接过长，请复制链接。"); return; }
         Send(new JsonObject
         {
             ["kind"] = "share", ["generation"] = generation, ["index"] = index,
-            ["token"] = Int(message, "token"), ["action"] = action, ["data"] = sources[index].Url
+            ["token"] = Int(message, "token"), ["action"] = action, ["data"] = data
         });
     }
 
@@ -335,7 +363,7 @@ public sealed partial class DesktopSession
         foreach (var source in sources)
             rows.Add((JsonNode)new JsonObject
             {
-                ["name"] = source.Name, ["remark"] = source.Remark, ["remote"] = source.Url.Length != 0, ["hours"] = 0,
+                ["name"] = source.Name, ["remark"] = source.Remark, ["remote"] = source.Url.Length != 0, ["hours"] = source.Url.Length == 0 ? 0 : source.Hours,
                 ["usage"] = source.Usage, ["percent"] = source.Percent, ["expires"] = source.Expiry?.ToUnixTimeSeconds(),
                 ["time"] = source.Updated?.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), ["error"] = sourceErrors.GetValueOrDefault(source.Key)
             });
