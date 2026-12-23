@@ -55,45 +55,105 @@ internal sealed class MacVaultFiles : IVaultFiles
         }
     }
 
-    private static NSSavePanel SavePanel(string suggestedName)
+    private static NSSavePanel? SavePanel(string suggestedName)
     {
         var panel = NSSavePanel.SavePanel;
+        if (panel is null) return null;
         panel.Title = suggestedName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ? "导出网络诊断报告" : "导出 HiProx 密码加密备份";
         panel.NameFieldStringValue = suggestedName;
         panel.CanCreateDirectories = true;
         return panel;
     }
 
+    private static NSAlert PathDialog(string title, string path)
+    {
+        var alert = new NSAlert
+        {
+            MessageText = title,
+            InformativeText = "系统文件选择器暂时不可用，请输入完整文件路径。",
+            AccessoryView = new NSTextField(new CoreGraphics.CGRect(0, 0, 440, 26)) { StringValue = path }
+        };
+        alert.AddButton("确认");
+        alert.AddButton("取消");
+        return alert;
+    }
+
+    internal static string? ChoosePath(string title, string? name = null)
+    {
+        var initial = name is null ? "" : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", name);
+        using var alert = PathDialog(title, initial);
+        if (alert.RunModal() != 1000) return null;
+        var path = ((NSTextField)alert.AccessoryView!).StringValue.Trim();
+        if (!Path.IsPathFullyQualified(path) || Directory.Exists(path) ||
+            (name is null ? !File.Exists(path) : !Directory.Exists(Path.GetDirectoryName(path))))
+            throw new IOException("请检查文件路径。");
+        if (name is not null && File.Exists(path))
+        {
+            using var confirm = new NSAlert { MessageText = "替换已有文件？", InformativeText = path };
+            confirm.AddButton("取消");
+            confirm.AddButton("替换");
+            if (confirm.RunModal() != 1001) return null;
+        }
+        return path;
+    }
+
     internal static void VerifyPanels()
     {
+        var files = new MacVaultFiles();
+        var folder = Directory.CreateTempSubdirectory("hiprox-panel-check-");
         const string name = "HiProx-test.hiprox";
+        var path = Path.Combine(folder.FullName, name);
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
-        Console.WriteLine("Checking backup save panel after first render.");
-        using (var save = SavePanel(name))
+        try
         {
-            if (save.NameFieldStringValue != name) throw new IOException("保存面板文件名不匹配");
+            using (var save = SavePanel(name))
+            {
+                if (save is null) VerifyPathDialog("保存备份", path);
+                else if (save.NameFieldStringValue != name) throw new IOException("保存面板文件名不匹配");
+                Console.WriteLine($"Backup save UI: {(save is null ? "NSAlert path" : "NSSavePanel")} in {elapsed.ElapsedMilliseconds} ms.");
+            }
+            var fixture = RandomNumberGenerator.GetBytes(256);
+            files.WriteFile(path, fixture);
+            elapsed.Restart();
+            using (var open = NSOpenPanel.OpenPanel)
+            {
+                if (open is null) VerifyPathDialog("打开备份", path);
+                else
+                {
+                    open.CanChooseFiles = true;
+                    open.CanChooseDirectories = false;
+                    if (!open.CanChooseFiles) throw new IOException("打开面板无法选择文件");
+                }
+                Console.WriteLine($"Backup open UI: {(open is null ? "NSAlert path" : "NSOpenPanel")} in {elapsed.ElapsedMilliseconds} ms.");
+            }
+            if (!files.ReadFile(path).SequenceEqual(fixture)) throw new IOException("备份读写不一致");
+            Console.WriteLine("PASS: AppKit backup save and open controls with a temporary file round trip.");
         }
-        Console.WriteLine($"Save panel ready in {elapsed.ElapsedMilliseconds} ms.");
-        elapsed.Restart();
-        using (var open = NSOpenPanel.OpenPanel)
+        finally
         {
-            open.CanChooseFiles = true;
-            open.CanChooseDirectories = false;
-            if (!open.CanChooseFiles) throw new IOException("打开面板无法选择文件");
+            File.Delete(path);
+            folder.Delete();
         }
-        Console.WriteLine($"Open panel ready in {elapsed.ElapsedMilliseconds} ms.");
-        Console.WriteLine("PASS: AppKit created native backup save and open panels without user data.");
+    }
+
+    private static void VerifyPathDialog(string title, string path)
+    {
+        using var dialog = PathDialog(title, path);
+        if (dialog.AccessoryView is not NSTextField field || field.StringValue != path || dialog.Buttons.Length != 2)
+            throw new IOException("文件路径输入框未正确初始化。");
     }
 
     public string? ChooseSave(string suggestedName) => OnMain(() =>
     {
         using var panel = SavePanel(suggestedName);
+        if (panel is null) return ChoosePath("保存文件", suggestedName);
         return panel.RunModal() == (nint)NSModalResponse.OK ? panel.Url?.Path : null;
     });
 
     public string? ChooseOpen(string title) => OnMain(() =>
     {
         using var panel = NSOpenPanel.OpenPanel;
+        if (panel is null) return ChoosePath(title);
         panel.Title = title;
         panel.CanChooseFiles = true;
         panel.CanChooseDirectories = false;

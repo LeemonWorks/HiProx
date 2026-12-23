@@ -6,7 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="QRCoder"><HintPath>../../vendor/QRCoder/QRCoder.dll</HintPath></Reference>
+    <!-- PNG-only target, independent of the Windows System.Drawing runtime. -->
+    <PackageDownload Include="QRCoder" Version="[1.9.0]" />
+    <Reference Include="QRCoder"><HintPath>$(NuGetPackageRoot)/qrcoder/1.9.0/lib/netstandard1.3/QRCoder.dll</HintPath></Reference>
     <ProjectReference Include="../Session/HiProx.PhaseOne.Session.csproj" />
   </ItemGroup>
 </Project>

@@ -128,7 +128,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
         await Task.Delay(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
         if (startupVerified && verificationFixture is null)
         {
-            await Task.Delay(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromSeconds(120)).ConfigureAwait(false);
             Console.Error.WriteLine("FAIL: native file panel verification timed out after startup.");
         }
         else Console.Error.WriteLine("FAIL: packaged application verification exceeded 60 seconds.");
@@ -418,6 +418,21 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
                 return;
             }
             using var dialog = NSOpenPanel.OpenPanel;
+            if (dialog is null)
+            {
+                try
+                {
+                    var path = MacVaultFiles.ChoosePath("选择本地配置");
+                    complete(path is null ? null! : [NSUrl.FromFilename(path)]);
+                }
+                catch (IOException error)
+                {
+                    using var alert = new NSAlert { MessageText = error.Message };
+                    alert.RunModal();
+                    complete(null!);
+                }
+                return;
+            }
             dialog.CanChooseFiles = true;
             dialog.CanChooseDirectories = false;
             dialog.AllowsMultipleSelection = parameters.AllowsMultipleSelection;

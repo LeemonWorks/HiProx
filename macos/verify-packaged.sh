@@ -73,7 +73,7 @@ done
 
 "$app/Contents/MacOS/$executable" --verify-initial-state 2>&1 | tee "$verification/startup.txt"
 if [[ $package == *.dmg ]]; then
-    grep -F 'AppKit created native backup save and open panels' "$verification/startup.txt" >/dev/null
+    grep -F 'AppKit backup save and open controls with a temporary file round trip' "$verification/startup.txt" >/dev/null
 fi
 grep -F 'initial state received and empty home rendered' "$verification/startup.txt" >/dev/null
 
