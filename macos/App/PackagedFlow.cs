@@ -21,6 +21,10 @@ internal sealed partial class MacDesktop
             await WaitForUiAsync("!!document.getElementById('inCommit')", "import preview");
             await ExecuteUiAsync("document.getElementById('inCommit').click()");
             await WaitForUiAsync("d.lines.length === 3 && !d.busy && Number.isInteger(d.port)", "imported lines and loopback port");
+            using var runtime = System.Text.Json.JsonDocument.Parse(await session!.CurrentCore!.Control.GetStringAsync("configs"));
+            if (!runtime.RootElement.GetProperty("unified-delay").GetBoolean())
+                throw new InvalidOperationException("Packaged Core did not enable unified delay.");
+            Console.WriteLine("PASS: running packaged Core reports unified-delay enabled.");
             var port = await EvaluateUiAsync("String(d.port)");
             var pid = session?.CoreProcessId ?? throw new InvalidOperationException("Core PID missing after import");
             Console.WriteLine($"Core evidence: {pid} {port}");
@@ -34,14 +38,14 @@ internal sealed partial class MacDesktop
             await ExecuteUiAsync("document.querySelector('#modal button[onclick*=confirmPlanR]').click()");
             var slowMarker = fixture + ".slow";
             await WaitUntilAsync(() => Task.FromResult(File.Exists(slowMarker)), "second live Core request");
-            await WaitForUiAsync("d.speed.queue.running && d.speed.queue.done === 1", "completed first probe with second pending");
+            await WaitForUiAsync("d.speed.queue.running && d.speed.queue.done === 2", "parallel probes completed around the pending second line");
             await ExecuteUiAsync("[...document.querySelectorAll('#speedQueueBar button')].find(b=>b.innerText.includes('取消队列')).click()");
             await WaitForUiAsync("""
-                !d.speed.queue.running && d.speed.queue.cancelled && d.speed.queue.done === 1 &&
-                d.speed.queue.stages.M1 === '完成' && d.speed.queue.stages.M2 === '已取消' && d.speed.queue.stages.M3 === '已取消'
+                !d.speed.queue.running && d.speed.queue.cancelled && d.speed.queue.done === 2 &&
+                d.speed.queue.stages.M1 === '完成' && d.speed.queue.stages.M2 === '已取消' && d.speed.queue.stages.M3 === '完成'
                 """, "cancelled queue and preserved result");
             await ExecuteUiAsync("[...document.querySelectorAll('#speedQueueBar button')].find(b=>b.innerText.includes('上次结果')).click()");
-            await WaitForUiAsync("!!document.querySelector('.queue-results') && document.querySelector('#modal').innerText.includes('未完成 2')",
+            await WaitForUiAsync("!!document.querySelector('.queue-results') && document.querySelector('#modal').innerText.includes('未完成 1')",
                 "displayed saved queue results");
             Console.WriteLine("PASS: packaged WKWebView cancelled an in-flight Core probe and displayed preserved results.");
 

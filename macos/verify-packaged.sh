@@ -39,7 +39,14 @@ case "$package" in
             cmp "$root/macos/安装与使用说明.txt" "$mountpoint/安装与使用说明.txt"
             test -d "$mountpoint/Applications"
             echo "PASS: mounted DMG, Applications link and installation guide verified."
-            ditto "$mountpoint/HiProx.Mac.app" "$app"
+            guide="$mountpoint/打不开？打开隐私与安全性.webloc"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :URL' "$guide")" = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$mountpoint/HiProx.app/Contents/Info.plist")" = HiProx.icns
+            iconutil -c iconset "$mountpoint/HiProx.app/Contents/Resources/HiProx.icns" -o "$stage/verified.iconset"
+            test -s "$stage/verified.iconset/icon_512x512@2x.png"
+            test -s "$stage/verified.iconset/icon_16x16.png"
+            echo "PASS: HiProx.app icon decoded at 16 and 1024 pixels; Privacy & Security shortcut URL verified."
+            ditto "$mountpoint/HiProx.app" "$app"
         )
         ;;
     *.zip) ditto -x -k "$package" "$stage" ;;

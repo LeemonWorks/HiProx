@@ -7,7 +7,7 @@ public sealed partial class DesktopSession
 {
     private string[] siteHosts = SiteProbe.Catalog.Keys.ToArray();
     private string[] sitePins = [];
-    private int siteInterval, siteTimeout = 6;
+    private int siteInterval = 30, siteTimeout = 6;
     private DateTime siteNext;
     private CancellationTokenSource? siteStop;
     private Task? siteJob;

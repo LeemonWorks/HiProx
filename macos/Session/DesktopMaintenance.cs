@@ -7,17 +7,51 @@ public sealed partial class DesktopSession
 {
     private readonly Dictionary<string, DateTime> nextSourceAttempt = new(StringComparer.Ordinal);
     private Task? maintenance;
-    private bool autoRefresh;
+    private bool autoRefresh = true;
+    private DateTime quietUntil;
+    private double rateDown, rateUp;
+    private DateTime startedCapture;
+    internal bool ReduceProbes => LowPowerMode?.Invoke() == true || DateTime.UtcNow < quietUntil ||
+        speedStop is not null;
+
+    private static string Rate(double amount) => amount >= 1048576 ? $"{amount / 1048576:F1} MB/s" :
+        amount >= 1024 ? $"{amount / 1024:F1} KB/s" : $"{amount:F0} B/s";
     private DateTime nextDnsCheck, nextRuleCheck;
 
     public const string SupportAddress = "https://afdian.com/a/LeemonWorks";
+
+    private void ResetNetworkMeasurements()
+    {
+        ResetMainExit();
+        healthSamples.Clear();
+        healthStreaks.Clear();
+        siteSamples.Clear();
+        directSamples.Clear();
+        comparisons.Clear();
+        lastReadings.Clear();
+        lastDownloads.Clear();
+        delays.Clear();
+        exitSampled.Clear();
+        routeQuality.Clear();
+        routePolicy.ResetImprovement();
+        challenger = null;
+        dnsVerified = false;
+        nextDnsCheck = default;
+        dnsChecked = default;
+        duplicateRevision = 0;
+        lastHealthTick = default;
+        rateSampleAt = default;
+        quietUntil = default;
+        rateDown = rateUp = 0;
+    }
 
     public async Task NetworkChangedAsync(CancellationToken token)
     {
         await commands.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (disposed || core is null || active is null) return;
+            if (disposed) return;
+            IdentifyNetwork();
             if (speedStop is not null)
             {
                 lock (sync) speedStop?.Cancel();
@@ -25,23 +59,30 @@ public sealed partial class DesktopSession
             }
             lock (sync) siteStop?.Cancel();
             if (siteJob is not null) await siteJob.ConfigureAwait(false);
-            foreach (var quality in routeQuality.Values) quality.ResetFailureStreak();
-            routePolicy.ResetImprovement();
-            nextDnsCheck = default;
-            dnsChecked = default;
-            duplicateRevision = 0;
-            lastHealthTick = default;
+            ResetNetworkMeasurements();
+            if (core is null || active is null) { Publish(); return; }
+            if (ownedSystemProxy && systemProxy is not null)
+            {
+                try { await systemProxy.SetAsync(core.ProxyPort).ConfigureAwait(false); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                { Publish("系统代理未能重新确认，请检查网络设置。"); }
+            }
+            if (core.TunActive) await VerifyNetworkPathAsync(core, token).ConfigureAwait(false);
             var health = await ProbeRouteAsync(core, active, token).ConfigureAwait(false);
             Publish(health.LastMs > 0 ? "网络已恢复，原线路验证通过。" : "原线路尚未恢复，等待重试。");
         }
-        catch (Exception e) when (IsProfileError(e) || e is HttpRequestException)
-        { Publish("网络恢复检测未完成，稍后重试。"); }
+        catch (Exception e) when (IsProfileError(e) || e is HttpRequestException or OperationCanceledException)
+        { if (!token.IsCancellationRequested) Publish("网络恢复检测未完成，稍后重试。"); }
         finally { commands.Release(); }
     }
 
     private void StartMaintenance()
     {
-        if (allowMaintenance) maintenance ??= MaintainAsync(lifetime.Token);
+        if (allowMaintenance && maintenance is null)
+        {
+            IdentifyNetwork();
+            maintenance = MaintainAsync(lifetime.Token);
+        }
     }
 
     private void SaveMaintenancePreferences(JsonElement message)
@@ -78,6 +119,9 @@ public sealed partial class DesktopSession
                 try
                 {
                     if (disposed) return;
+                    var period = core is null && sources.Length == 0 ? 30 : ReduceProbes && windowHidden && !routePaused
+                        ? Math.Min(15, probeInterval) : 5;
+                    if (timer.Period.TotalSeconds != period) timer.Period = TimeSpan.FromSeconds(period);
                     if (pending is not null || removal is not null || speedStop is not null || siteStop is not null) continue;
                     var now = DateTime.UtcNow;
                     if (automaticUpdates && now >= nextUpdate) await CheckMacUpdateAsync(false, token).ConfigureAwait(false);
@@ -100,14 +144,16 @@ public sealed partial class DesktopSession
                         using var request = JsonDocument.Parse(new JsonObject { ["command"] = "update", ["id"] = due.Id }.ToJsonString());
                         await RuleCommandAsync("remoteRules", request.RootElement).ConfigureAwait(false);
                     }
-                    if (now - lastHealthTick >= TimeSpan.FromSeconds(probeInterval))
-                        await MaintainRoutesAsync(now, token).ConfigureAwait(false);
-                    await CheckDuplicateAsync(token).ConfigureAwait(false);
-                    await MaintainExitsAsync(now, token).ConfigureAwait(false);
-                    ConsiderScheduledDownload(now);
-                    await RefreshMonitorAsync(token).ConfigureAwait(false);
-                    if (monitorVisible && !monitorPaused) Publish();
-                    if (speedStop is null && (ownedSystemProxy || core?.TunActive == true) && scene != "pause" && siteInterval > 0 && now >= siteNext)
+                    if (monitorVisible || Connected) await RefreshMonitorAsync(token).ConfigureAwait(false);
+                    await MaintainRoutesAsync(now, token).ConfigureAwait(false);
+                    if (!ReduceProbes)
+                    {
+                        await CheckDuplicateAsync(token).ConfigureAwait(false);
+                        await MaintainExitsAsync(now, token).ConfigureAwait(false);
+                        ConsiderScheduledDownload(now);
+                    }
+                    if (monitorVisible && !monitorPaused || Connected) Publish();
+                    if (!ReduceProbes && speedStop is null && (ownedSystemProxy || core?.TunActive == true) && scene != "pause" && siteInterval > 0 && now >= siteNext)
                     {
                         siteNext = now.AddSeconds(scene == "metered" ? Math.Max(60, siteInterval) : siteInterval);
                         SiteCommand("testSites", default);

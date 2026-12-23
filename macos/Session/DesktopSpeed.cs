@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using System.Globalization;
+using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -8,23 +8,59 @@ namespace HiProx.PhaseOne;
 
 public sealed partial class DesktopSession
 {
-    private const int MiB = 1024 * 1024;
+    private const int MiB = SpeedMeasurement.MiB;
+    private const int SpeedViewportLimit = 96;
+    private const string DefaultAlternate = "https://cp.cloudflare.com/generate_204";
     private static readonly string[] SourcesForSpeed = ["自动", "Cloudflare", "OVHcloud", "OVHcloud 新加坡", "Hetzner", "自定义"];
-    private sealed record Reading(DateTime At, SpeedMeasurementResult Result, string Source, int? Tcp = null);
-    private sealed class Batch(string[] ids, SpeedTestMode mode, int budget, int per, string? single, bool automatic = false)
+    private sealed record Reading(DateTime At, SpeedMeasurementResult Result, int? Tcp = null);
+    private sealed record PendingRetry(string Id, int Remaining, string? Error, string Note, int Origin);
+
+    private sealed class Batch(string[] ids, SpeedTestMode mode, int budget, int per, string? single, bool automatic)
     {
-        public readonly DateTime Started = DateTime.UtcNow;
-        public readonly Dictionary<string, string> Stages = ids.ToDictionary(id => id, _ => "排队");
-        public readonly Dictionary<string, Reading> Results = new();
+        public readonly string[] Ids = ids;
         public readonly SpeedTestMode Mode = mode;
         public readonly int Budget = budget;
         public readonly int Per = per;
         public readonly string? Single = single;
         public readonly bool Automatic = automatic;
+        public readonly DateTime Started = DateTime.UtcNow;
+        public readonly Dictionary<string, string> Stages = ids.ToDictionary(id => id, _ => "排队");
+        public readonly Dictionary<string, Reading> Results = new();
+        public readonly List<PendingRetry> Retries = new();
         public string? Active;
         public DateTime? Ended;
-        public bool Cancelled, Interrupted;
-        public int Bytes, DownloadDone;
+        public bool Cancelled, Interrupted, Retrying, UserCancelled, Downloading;
+        public int Bytes, DelayDone, ConfirmTotal, ConfirmDone, DownloadTotal, DownloadDone;
+        public int SuccessfulDownloads, Reserved, Parallel, Quic;
+    }
+
+    // 5.1.2 promotes visible lines within the first few picks, then keeps the queue fair.
+    private sealed class PendingQueue(IEnumerable<string> ids)
+    {
+        private readonly List<string> items = [.. ids];
+        private int promoted;
+
+        public int Count => items.Count;
+        public string? Peek => items.Count == 0 ? null : items[0];
+
+        public string TakeFirst()
+        {
+            var id = items[0];
+            items.RemoveAt(0);
+            return id;
+        }
+
+        public string Take(ISet<string>? visible)
+        {
+            var index = 0;
+            if (promoted < 3 && visible is not null)
+                for (var slot = 0; slot < items.Count; slot++)
+                    if (visible.Contains(items[slot])) { index = slot; break; }
+            promoted = index == 0 ? 0 : promoted + 1;
+            var next = items[index];
+            items.RemoveAt(index);
+            return next;
+        }
     }
 
     private Batch? batch;
@@ -33,6 +69,7 @@ public sealed partial class DesktopSession
     private bool autoSpeedCandidates;
     private DateTime autoBudgetDay;
     private long autoUsedBytes;
+    private DateTime autoBudgetNotice;
     private DateTime nextScheduledDownload;
     private string speedSource = "自动";
     private string customDownload = "";
@@ -41,42 +78,96 @@ public sealed partial class DesktopSession
     private readonly Dictionary<string, Reading> lastReadings = new();
     private readonly Dictionary<string, Reading> lastDownloads = new();
     private readonly Dictionary<string, List<Reading>> speedHistory = new();
+    private readonly SpeedMeasurement.OriginLimits downloadLimits = new();
+    private readonly SemaphoreSlim benchmarkGate = new(1, 1);
+    private DateTime lastReport;
+    private HashSet<string> speedViewportIds = new(StringComparer.Ordinal);
+    private DateTime speedViewportUntil;
+
+    private ISet<string>? Visible => DateTime.UtcNow < speedViewportUntil ? speedViewportIds : null;
+
+    // The page sends the ids it can see; the queue only promotes them, it never drops others.
+    private void SetSpeedViewport(JsonElement message)
+    {
+        var visible = new List<string>();
+        if (message.TryGetProperty("ids", out var ids) && ids.ValueKind == JsonValueKind.Array &&
+            ids.GetArrayLength() <= SpeedViewportLimit)
+        {
+            foreach (var id in ids.EnumerateArray())
+            {
+                if (id.ValueKind != JsonValueKind.String || id.GetString() is not { } value)
+                {
+                    visible.Clear();
+                    break;
+                }
+                visible.Add(value);
+            }
+        }
+        speedViewportIds = new(visible, StringComparer.Ordinal);
+        speedViewportUntil = DateTime.UtcNow.AddSeconds(15);
+    }
 
     private void StartSpeed(JsonElement message, string op)
     {
         lock (sync)
         {
-            if (core is null || speedStop is not null || siteStop is not null) return;
-            var valid = lines.Select(line => line.Id).Where(id => !excluded.Contains(id)).ToHashSet(StringComparer.Ordinal);
+            if (core is null || speedStop is not null || siteStop is not null)
+            {
+                Publish("测速通道正忙或节点不可用。");
+                return;
+            }
             var single = op == "benchmark" ? String(message, "mode") : null;
-            if (single is not null and not ("tcp" or "first" or "download" or "standard")) return;
+            if (op == "benchmark" && single is not ("tcp" or "first" or "download" or "standard"))
+            {
+                Publish("未知测速类型。");
+                return;
+            }
+            var eligible = lines.Where(line => !excluded.Contains(line.Id)).Select(line => line.Id)
+                .ToHashSet(StringComparer.Ordinal);
             var ids = single is not null
                 ? new[] { String(message, "id") ?? "" }
                 : message.TryGetProperty("ids", out var list) && list.ValueKind == JsonValueKind.Array
-                    ? list.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!).Distinct().ToArray()
-                    : valid.ToArray();
-            if (ids.Length == 0 || ids.Any(id => !valid.Contains(id))) return;
-            var kind = single == "download" ? SpeedTestMode.Smart
-                : single is not null || op == "rescan" || Bool(message, "quick") ? SpeedTestMode.Quick
-                : Bool(message, "smart") ? SpeedTestMode.Smart
-                : Bool(message, "baseline") ? SpeedTestMode.Baseline : SpeedTestMode.Deep;
-            var budget = kind == SpeedTestMode.Quick ? 0 : speedBudget;
+                    ? list.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String)
+                        .Select(item => item.GetString()!).Distinct(StringComparer.Ordinal).ToArray()
+                    : eligible.ToArray();
+            if (ids.Length == 0 || ids.Any(id => !eligible.Contains(id)))
+            {
+                Publish("请选择当前列表内的线路。");
+                return;
+            }
+            var quick = single is null && (op == "rescan" || Bool(message, "quick"));
+            var smart = single is null && !quick && Bool(message, "smart");
+            var baseline = single is null && !quick && !smart && Bool(message, "baseline");
+            var mode = single == "download" ? SpeedTestMode.Smart
+                : single is not null || quick ? SpeedTestMode.Quick
+                : smart ? SpeedTestMode.Smart
+                : baseline ? SpeedTestMode.Baseline : SpeedTestMode.Deep;
             var per = Int(message, "perMiB");
             per = per is 1 or 2 or 5 ? per : 0;
-            if (kind != SpeedTestMode.Quick)
+            var budget = Math.Clamp(speedBudget, 1, 32);
+            if (single is null && mode != SpeedTestMode.Quick)
             {
-                if (ids.Length > 1024 || (ids.Length > budget && Int(message, "onceMiB") != ids.Length))
+                if (ids.Length > SpeedMeasurement.MaxDownloadSelection)
                 {
-                    Publish("下载预算不足或超过单组 1024 条，请调整所选线路。");
+                    Publish("下载测速请分组进行，每组最多 1024 条。");
                     return;
                 }
-                budget = Math.Max(budget, ids.Length);
+                if (ids.Length > budget)
+                {
+                    if (Int(message, "onceMiB") != ids.Length)
+                    {
+                        Publish("下载预算不足，每条至少需 1 MiB，请减少所选线路或调整预算。");
+                        return;
+                    }
+                    budget = ids.Length;
+                }
                 if (per != 0) budget = Math.Min(budget, ids.Length * per);
             }
-            batch = new Batch(ids, kind, budget * MiB, per, single);
+            var bytes = single is not null ? budget * MiB : mode == SpeedTestMode.Quick ? 0 : budget * MiB;
+            batch = new Batch(ids, mode, bytes, per * MiB, single, false);
             speedStop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             Publish();
-            running = RunSpeedAsync(core, batch, ids, speedStop);
+            running = RunSpeedAsync(core, batch, speedStop);
         }
     }
 
@@ -84,140 +175,689 @@ public sealed partial class DesktopSession
     {
         lock (sync)
         {
+            if (batch is { } run) run.UserCancelled = true;
             speedStop?.Cancel();
-            Publish();
+            Report();
         }
     }
 
-    private async Task RunSpeedAsync(CoreProcess current, Batch run, string[] ids, CancellationTokenSource stop)
+    private void Report()
     {
-        var client = new CoreDelayClient(current.Control, probeTimeout * 1000);
+        var now = DateTime.UtcNow;
+        if (speedStop is not null && (now - lastReport).TotalMilliseconds < 120) return;
+        lastReport = now;
+        Publish();
+    }
+
+    private async Task RunSpeedAsync(CoreProcess current, Batch run, CancellationTokenSource stop)
+    {
+        var token = stop.Token;
+        var delay = new CoreDelayClient(current.Control, probeTimeout * 1000);
         try
         {
-            for (var index = 0; index < ids.Length; index++)
-            {
-                stop.Token.ThrowIfCancellationRequested();
-                var id = ids[index];
-                var limit = (run.Budget - run.Bytes) / (ids.Length - index);
-                if (run.Per > 0) limit = Math.Min(limit, run.Per * MiB);
-                var (url, name) = DownloadTarget(run.Mode, limit);
-                lock (sync)
-                {
-                    run.Active = id;
-                    run.Stages[id] = run.Single ?? (run.Mode == SpeedTestMode.Quick ? "测延迟" : "正在测速");
-                    Publish();
-                }
-                var reading = await MeasureAsync(current, client, run, id, limit, url, name, stop.Token).ConfigureAwait(false);
-                lock (sync)
-                {
-                    if (stop.IsCancellationRequested) break;
-                    var sample = reading.Result;
-                    run.Bytes += sample.Bytes;
-                    if (sample.Bytes > 0) run.DownloadDone++;
-                    run.Stages[id] = sample.Error is not null
-                        ? sample.Passed > 0 || sample.FirstMs.HasValue ? "部分成功" : "失败"
-                        : sample.LowConfidence ? "样本不足" : "完成";
-                    run.Results[id] = reading;
-                    if (run.Single is not ("tcp" or "first" or "download"))
-                        delays[id] = sample.DelayMs is { } delay ? (int)Math.Round(delay) : null;
-                    lastReadings[id] = reading;
-                    if (sample.Bytes > 0 || run.Single == "download") lastDownloads[id] = reading;
-                    if (sample.Attempts > 0 || sample.Speed.HasValue)
-                    {
-                        if (!speedHistory.TryGetValue(id, out var history)) speedHistory[id] = history = [];
-                        history.Add(reading);
-                        history.RemoveAll(row => row.At < DateTime.UtcNow.AddDays(-30));
-                        if (history.Count > 60) history.RemoveAt(0);
-                    }
-                    Publish();
-                }
-            }
+            if (run.Single is { } single) await RunSingleAsync(current, run, single, delay, token).ConfigureAwait(false);
+            else await RunQueueAsync(current, run, delay, stop, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-        catch (Exception error) when (error is IOException or HttpRequestException or JsonException or InvalidOperationException)
+        catch (Exception error) when (IsSpeedFailure(error) || error is OperationCanceledException)
         {
             run.Interrupted = true;
+            if (error is IOException) Publish(error.Message);
+        }
+        finally
+        {
+            string? summary;
+            lock (sync)
+            {
+                run.Cancelled = run.UserCancelled && stop.IsCancellationRequested;
+                run.Interrupted |= !run.Cancelled && run.Results.Count < run.Stages.Count;
+                foreach (var id in run.Ids.Where(id => run.Stages[id] is not ("完成" or "失败" or "部分成功" or "样本不足")))
+                    run.Stages[id] = run.Cancelled ? "已取消" : "中断";
+                run.Ended = DateTime.UtcNow;
+                run.Active = null;
+                run.Parallel = 0;
+                run.Quic = 0;
+                run.Downloading = false;
+                if (run.Automatic)
+                {
+                    var day = DateTime.UtcNow.Date;
+                    if (autoBudgetDay != day) { autoBudgetDay = day; autoUsedBytes = 0; }
+                    autoUsedBytes += run.Bytes;
+                }
+                speedStop = null;
+                summary = run.Automatic ? null : QueueSummary(run);
+            }
+            stop.Dispose();
+            SaveAndPublish(summary);
+        }
+    }
+
+    private static string QueueSummary(Batch run)
+    {
+        var partial = run.Stages.Values.Count(stage => stage == "部分成功");
+        var failed = run.Stages.Values.Count(stage => stage == "失败");
+        var insufficient = run.Stages.Values.Count(stage => stage == "样本不足");
+        var done = run.Results.Count + "/" + run.Stages.Count;
+        if (run.Interrupted) return "测速中断 · 已处理 " + done + " 条，可继续未完成项";
+        if (run.Cancelled) return "测速队列已取消 · 处理 " + done + " 条；部分成功 " + partial + " 条；失败 " + failed + " 条";
+        return "测速队列已完成 · " + done + " 条；样本不足 " + insufficient + " 条；部分成功 " + partial + " 条；失败 " + failed + " 条";
+    }
+
+    private async Task RunSingleAsync(CoreProcess current, Batch run, string mode, CoreDelayClient delay,
+        CancellationToken token)
+    {
+        var id = run.Ids[0];
+        var line = LineOf(id);
+        if (line is null)
+        {
+            lock (sync) Finish(run, id, null, "线路不可用，已跳过");
+            return;
+        }
+        lock (sync)
+        {
+            run.Active = id;
+            run.Stages[id] = mode is "tcp" or "first" or "download" ? "单项测速" : "测延迟";
+            Report();
+        }
+        SpeedMeasurementResult result;
+        int? tcp = null;
+        switch (mode)
+        {
+            case "tcp":
+                (tcp, result) = await TcpAsync(line, token).ConfigureAwait(false);
+                break;
+            case "first":
+                var (firstMs, firstError) = await FirstAsync(current, id, MeasurementTarget, token).ConfigureAwait(false);
+                result = new SpeedMeasurementResult(null, 0, 0, firstMs, null, false, 0, firstError);
+                break;
+            case "download":
+                result = await DownloadOnlyAsync(current, run, id, token).ConfigureAwait(false);
+                break;
+            default:
+                var sample = await SpeedMeasurement.DelayAsync(run.Mode, screen: false, line.Type, 0, probeTimeout,
+                    ct => delay.MeasureAsync(id, MeasurementTarget, ct), token).ConfigureAwait(false);
+                result = new SpeedMeasurementResult(sample.MedianMs, sample.Attempts, sample.Passed, null, null, false, 0,
+                    sample.Error)
+                { Note = sample.Note ?? "", DelayFailed = sample.DelayFailed };
+                break;
+        }
+        lock (sync)
+        {
+            RecordResult(run, id, result, tcp);
+            Finish(run, id, result, result.Error, downloaded: result.Speed is not null);
+            Report();
+        }
+    }
+
+    private async Task<(int? Ms, SpeedMeasurementResult Result)> TcpAsync(Line line, CancellationToken token)
+    {
+        if (!SpeedMeasurement.SupportsTcp(line.Type))
+            return (null, new SpeedMeasurementResult(null, 0, 0, null, null, false, 0, "该协议不适用 TCP 入口检测"));
+        if (core?.TunActive == true)
+            return (null, new SpeedMeasurementResult(null, 0, 0, null, null, false, 0, "TUN 可能改变入口路径，已跳过 TCP 直测"));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(6));
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            var ips = await Dns.GetHostAddressesAsync((string)line.Config["server"], deadline.Token).ConfigureAwait(false);
+            using var socket = new TcpClient();
+            watch.Restart();
+            await socket.ConnectAsync(ips,
+                Convert.ToInt32(line.Config["port"], CultureInfo.InvariantCulture), deadline.Token).ConfigureAwait(false);
+            return (Math.Max(1, (int)watch.ElapsedMilliseconds),
+                new SpeedMeasurementResult(null, 0, 0, null, null, false, 0, null));
+        }
+        catch (Exception error) when (error is IOException or SocketException or OperationCanceledException
+            or InvalidOperationException or FormatException or KeyNotFoundException)
+        {
+            token.ThrowIfCancellationRequested();
+            return (null, new SpeedMeasurementResult(null, 0, 0, null, null, false, 0, "TCP 连接未建立"));
+        }
+    }
+
+    private async Task<SpeedMeasurementResult> DownloadOnlyAsync(CoreProcess current, Batch run, string id,
+        CancellationToken token)
+    {
+        var (choice, custom) = DownloadChoice(run.Mode);
+        var reading = new DownloadReading();
+        double? speed = null;
+        string? error = null;
+        lock (sync)
+        {
+            run.Stages[id] = "测下载";
+            run.Downloading = true;
+            Report();
+        }
+        try
+        {
+            speed = await WithBenchmarkAsync(current, id, client => SpeedMeasurement.SampleAsync(client, reading,
+                run.Budget, new SpeedMeasurement.DownloadOptions(choice, custom), downloadLimits, token), token)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { error = "测速超时"; }
+        catch (Exception failure) when (IsSpeedFailure(failure))
+        {
+            token.ThrowIfCancellationRequested();
+            error = "测速失败 · " + Short(failure);
         }
         finally
         {
             lock (sync)
             {
-                run.Cancelled = stop.IsCancellationRequested;
-                foreach (var id in ids.Where(id => !run.Results.ContainsKey(id)))
-                    run.Stages[id] = run.Cancelled ? "已取消" : "中断";
-                run.Ended = DateTime.UtcNow;
-                run.Active = null;
-                if (run.Automatic) autoUsedBytes += run.Bytes;
-                speedStop = null;
-                stop.Dispose();
-                SaveAndPublish();
+                run.Downloading = false;
+                run.Bytes += Math.Max(reading.TotalBytes, 0);
             }
         }
+        return new SpeedMeasurementResult(null, 0, 0, null, speed, reading.LowConfidence, reading.TotalBytes, error)
+        {
+            Source = speed.HasValue ? SpeedMeasurement.Label(reading.Source, custom) : "",
+            Note = reading.Note,
+            DownloadFailed = !speed.HasValue
+        };
     }
 
-    private async Task<Reading> MeasureAsync(CoreProcess current, CoreDelayClient client, Batch run,
-        string id, int limit, Uri url, string source, CancellationToken token)
+    private async Task RunQueueAsync(CoreProcess current, Batch run, CoreDelayClient delay, CancellationTokenSource stop,
+        CancellationToken token)
     {
-        int? tcp = null;
-        SpeedMeasurementResult sample;
-        if (run.Single is "tcp" or "first")
+        var limit = Math.Clamp(probeParallel, 2, 24);
+        var budget = new SpeedMeasurement.ProbeBudget();
+        string[] order;
+        lock (sync) order = OrderQueue(run);
+        var pending = new PendingQueue(order);
+        var running = new List<(Task Task, bool Hysteria)>();
+        var deferred = new Queue<string>();
+        var quic = 0;
+        var checkedAt = 0;
+        try
         {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(TimeSpan.FromSeconds(6));
-            var time = Stopwatch.StartNew();
-            try
-            {
-                if (run.Single == "tcp")
-                {
-                    var line = lines.First(value => value.Id == id);
-                    using var socket = new TcpClient();
-                    await socket.ConnectAsync((string)line.Config["server"],
-                        Convert.ToInt32(line.Config["port"], CultureInfo.InvariantCulture), deadline.Token).ConfigureAwait(false);
-                    tcp = Math.Max(1, (int)time.ElapsedMilliseconds);
-                    sample = new(null, 0, 0, null, null, false, 0, null);
-                }
-                else
-                {
-                    using var routed = await current.OpenBenchmarkAsync(id, deadline.Token).ConfigureAwait(false);
-                    time.Restart();
-                    using var request = new HttpRequestMessage(HttpMethod.Head, target);
-                    using var reply = await routed.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
-                    reply.EnsureSuccessStatusCode();
-                    sample = new(null, 0, 0, Math.Max(1, time.Elapsed.TotalMilliseconds), null, false, 0, null);
-                }
-            }
-            catch (Exception error) when (error is IOException or SocketException or HttpRequestException or OperationCanceledException)
+            while (pending.Count > 0 || deferred.Count > 0 || running.Count > 0)
             {
                 token.ThrowIfCancellationRequested();
-                sample = new(null, 0, 0, null, null, false, 0, "探测未取得有效响应");
+                // A few offline routes must not shrink the whole queue down to two slots.
+                run.Parallel = Math.Max(Math.Min(4, limit), budget.Limit(limit));
+                while (running.Count < run.Parallel)
+                {
+                    // Cap concurrent QUIC handshakes without blocking other protocols behind them.
+                    if (quic >= 2)
+                        while (pending.Peek is { } head && IsHysteria(head)) deferred.Enqueue(pending.TakeFirst());
+                    string id;
+                    if (quic < 2 && deferred.Count > 0) id = deferred.Dequeue();
+                    else if (pending.Count > 0) id = quic >= 2 ? pending.TakeFirst() : pending.Take(Visible);
+                    else break;
+                    var hysteria = IsHysteria(id);
+                    if (hysteria) quic++;
+                    running.Add((DelayLineAsync(run, delay, id, budget, limit, token), hysteria));
+                }
+                run.Quic = quic;
+                if (running.Count == 0) continue;
+                token.ThrowIfCancellationRequested();
+                var finished = await Task.WhenAny(running.Select(item => item.Task)).ConfigureAwait(false);
+                var index = running.FindIndex(item => item.Task == finished);
+                quic -= running[index].Hysteria ? 1 : 0;
+                running.RemoveAt(index);
+                await finished.ConfigureAwait(false);
+                if (run.DelayDone - checkedAt >= 12)
+                {
+                    checkedAt = run.DelayDone;
+                    int missed;
+                    lock (sync) missed = run.Stages.Values.Count(stage => stage == "等待复核");
+                    if (missed * 3 >= checkedAt * 2)
+                        await VerifyNetworkPathAsync(current, token).ConfigureAwait(false);
+                }
             }
         }
-        else
+        finally
         {
-            Func<CancellationToken, Task<int>> delay = run.Single == "download"
-                ? _ => Task.FromResult(1)
-                : ct => client.MeasureAsync(id, target, ct);
-            sample = await SpeedMeasurement.RunAsync(run.Mode, delay,
-                ct => current.OpenBenchmarkAsync(id, ct), target, url, limit, token).ConfigureAwait(false);
-            if (run.Single == "download") sample = sample with { DelayMs = null, Attempts = 0, Passed = 0 };
+            run.Quic = 0;
+            if (running.Count > 0)
+            {
+                // Draining probes must not replace the original failure.
+                stop.Cancel();
+                try { await Task.WhenAll(running.Select(item => item.Task)).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            }
         }
-        return new Reading(DateTime.UtcNow, sample, sample.Bytes > 0 ? source : "", tcp);
+        token.ThrowIfCancellationRequested();
+        await ConfirmMissesAsync(run, delay, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        await DownloadAllAsync(current, run, token).ConfigureAwait(false);
     }
 
-    private (Uri Url, string Source) DownloadTarget(SpeedTestMode mode, int bytes)
+    private async Task DelayLineAsync(Batch run, CoreDelayClient delay, string id, SpeedMeasurement.ProbeBudget budget,
+        int limit, CancellationToken token)
     {
-        if (downloadFixture is not null) return (downloadFixture, "本地测试");
-        var source = speedSource == "自动" ? mode == SpeedTestMode.Baseline ? "OVHcloud" : "Cloudflare" : speedSource;
-        var url = source switch
+        var line = LineOf(id);
+        if (line is null)
         {
-            "Cloudflare" => $"https://speed.cloudflare.com/__down?bytes={bytes}",
-            "OVHcloud" => "https://lil1-rbx.speedtest.network.ovh.net/files/100Mb.dat",
-            "OVHcloud 新加坡" => "https://sin1-sgp.speedtest.network.ovh.net/files/100Mb.dat",
-            "Hetzner" => "https://fsn1-speed.hetzner.com/100MB.bin",
-            _ => customDownload
-        };
-        return (new Uri(url, UriKind.Absolute), source);
+            lock (sync) Finish(run, id, null, "线路不可用，已跳过");
+            return;
+        }
+        lock (sync)
+        {
+            run.Stages[id] = "测延迟";
+            Report();
+        }
+        var recent = RecentMedian(id);
+        DelaySample sample;
+        try
+        {
+            sample = await SpeedMeasurement.DelayAsync(run.Mode, screen: run.Mode is SpeedTestMode.Quick or SpeedTestMode.Smart, line.Type, recent, probeTimeout,
+                ct => delay.MeasureAsync(id, MeasurementTarget, ct), token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            sample = new DelaySample(1, [], "延迟测速超时", null);
+        }
+
+        var result = new SpeedMeasurementResult(sample.MedianMs, sample.Attempts, sample.Passed, null, null, false, 0,
+            sample.Error)
+        { Note = sample.Note ?? "", DelayFailed = sample.DelayFailed };
+        lock (sync)
+        {
+            budget.Observe(sample.Passed >= 2 && sample.Passed == sample.Attempts && sample.MedianMs is < 1_500, limit);
+            run.DelayDone++;
+            RecordResult(run, id, result);
+            if (sample.Passed == 0) run.Stages[id] = "等待复核";
+            else if (run.Mode == SpeedTestMode.Quick) Finish(run, id, result, result.Error);
+            else run.Stages[id] = "等待下载";
+            Report();
+        }
     }
+
+    private async Task ConfirmMissesAsync(Batch run, CoreDelayClient delay, CancellationToken token)
+    {
+        string[] misses;
+        lock (sync)
+        {
+            // Recheck complete misses once the competing delay probes have drained.
+            misses = run.Ids.Where(id => run.Stages[id] == "等待复核")
+                .OrderBy(id => IsHysteria(id) ? 1 : 0).ToArray();
+            run.ConfirmTotal = misses.Length;
+        }
+        if (misses.Length == 0) return;
+        var next = 0;
+        async Task Review()
+        {
+            while (true)
+            {
+                string id;
+                lock (sync)
+                {
+                    if (next >= misses.Length) return;
+                    id = misses[next++];
+                }
+                await ConfirmAsync(run, id, delay, token).ConfigureAwait(false);
+            }
+        }
+        // Two workers keep the next confirmation moving even when one route uses the full timeout.
+        await Task.WhenAll(Enumerable.Range(0, Math.Min(misses.Length, 2)).Select(_ => Review())).ConfigureAwait(false);
+    }
+
+    private async Task ConfirmAsync(Batch run, string id, CoreDelayClient delay, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var line = LineOf(id);
+        if (line is null)
+        {
+            lock (sync) Finish(run, id, null, "线路不可用，已跳过复核");
+            return;
+        }
+        lock (sync)
+        {
+            run.Stages[id] = "复核延迟";
+            Report();
+        }
+        if (line.Type == "hysteria2")
+        {
+            DateTime probed;
+            lock (sync) probed = lastReadings.TryGetValue(id, out var last) ? last.At : DateTime.UtcNow;
+            var rest = TimeSpan.FromSeconds(3) - (DateTime.UtcNow - probed);
+            if (rest > TimeSpan.Zero)
+                await Task.Delay(rest > TimeSpan.FromSeconds(3) ? TimeSpan.FromSeconds(3) : rest, token).ConfigureAwait(false);
+        }
+        var attempts = 0;
+        var milliseconds = 0;
+        do
+        {
+            attempts++;
+            milliseconds = await TryDelayAsync(delay, id, token).ConfigureAwait(false);
+        } while (milliseconds <= 0 && attempts < 4);
+        var result = new SpeedMeasurementResult(milliseconds > 0 ? milliseconds : null, attempts,
+            milliseconds > 0 ? 1 : 0, null, null, false, 0,
+            milliseconds > 0 ? "复核有响应，仅成功 1/" + attempts + " 次" : "复核后仍无响应")
+        { DelayFailed = milliseconds <= 0 };
+        if (milliseconds <= 0 && AlternateTarget() is { } alternate)
+        {
+            // Keep different targets out of the primary median and ranking.
+            var reachable = await TryMeasureAsync(delay, id, alternate, token).ConfigureAwait(false);
+            result = result with
+            {
+                AlternateMs = reachable,
+                Error = reachable > 0 ? "主测试地址无响应，备用地址可达" : "主、备用测试地址均未确认响应"
+            };
+        }
+        lock (sync)
+        {
+            run.ConfirmDone++;
+            RecordResult(run, id, result);
+            if (run.Mode == SpeedTestMode.Quick || run.Mode == SpeedTestMode.Smart && result.DelayFailed && result.AlternateMs == 0)
+                Finish(run, id, result, result.Error);
+            else run.Stages[id] = "等待下载";
+            Report();
+        }
+    }
+
+    private async Task DownloadAllAsync(CoreProcess current, Batch run, CancellationToken token)
+    {
+        string[] downloads;
+        lock (sync)
+        {
+            downloads = run.Ids.Where(id => run.Stages[id] == "等待下载")
+                .OrderBy(id => lastReadings.GetValueOrDefault(id)?.Result.DelayFailed == true ? 1 : 0).ToArray();
+            run.DownloadTotal = run.DownloadDone + run.Retries.Count + downloads.Length;
+        }
+        if (downloads.Length == 0) return;
+        var remaining = downloads.Length;
+        foreach (var id in downloads)
+            await MeasureDownloadAsync(current, run, id, remaining--, token).ConfigureAwait(false);
+        lock (sync) run.Retrying = true;
+        var spare = run.Budget - run.Bytes - run.Reserved;
+        PendingRetry[] retries;
+        lock (sync) retries = run.Retries.ToArray();
+        foreach (var item in retries)
+        {
+            token.ThrowIfCancellationRequested();
+            // Reclaim unused bytes from short partial reads before retrying.
+            var extra = Math.Min(spare, Math.Max(0, MiB - item.Remaining));
+            spare -= extra;
+            await MeasureDownloadAsync(current, run, item.Id, 0, token, item.Remaining + extra, item).ConfigureAwait(false);
+        }
+    }
+
+    private async Task MeasureDownloadAsync(CoreProcess current, Batch run, string id, int remaining,
+        CancellationToken token, int? shareOverride = null, PendingRetry? retry = null)
+    {
+        var line = LineOf(id);
+        if (line is null)
+        {
+            lock (sync) Finish(run, id, null, retry is null ? "线路不可用，已跳过剩余项目" : "线路不可用，已跳过重试");
+            return;
+        }
+        var share = shareOverride ?? Share(run, remaining);
+        if (run.Per > 0) share = Math.Min(share, run.Per);
+        if (share <= 0)
+        {
+            lock (sync) Finish(run, id, null, "下载预算不足");
+            return;
+        }
+        Reading? previous;
+        lock (sync) previous = lastReadings.GetValueOrDefault(id);
+        var delay = previous?.Result;
+        var error = delay?.Error;
+        double? firstMs = null;
+        var smart = run.Mode == SpeedTestMode.Smart;
+        lock (sync) run.Active = id;
+        if (!smart)
+        {
+            lock (sync)
+            {
+                run.Stages[id] = "测响应";
+                Report();
+            }
+            var (measured, failure) = await FirstAsync(current, id, MeasurementTarget, token).ConfigureAwait(false);
+            firstMs = measured;
+            if (failure is not null) error = Append(error, failure);
+        }
+        lock (sync)
+        {
+            run.Stages[id] = "测下载";
+            run.Downloading = true;
+            Report();
+        }
+        var reading = new DownloadReading();
+        var (choice, custom) = DownloadChoice(run.Mode);
+        double? speed = null;
+        string? failureText = null;
+        try
+        {
+            var adaptive = smart;
+            var options = new SpeedMeasurement.DownloadOptions(choice, custom, Preferred(id, retry), adaptive,
+                adaptive && run.DownloadTotal > 1 && !run.Retrying, adaptive && run.Retrying);
+            speed = await WithBenchmarkAsync(current, id, client => SpeedMeasurement.SampleAsync(client, reading, share,
+                options, downloadLimits, token), token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { failureText = "测速超时"; }
+        catch (Exception failure) when (IsSpeedFailure(failure))
+        {
+            token.ThrowIfCancellationRequested();
+            failureText = "测速失败 · " + Short(failure);
+        }
+        finally
+        {
+            lock (sync)
+            {
+                run.Downloading = false;
+                run.Bytes += Math.Max(reading.TotalBytes, 0);
+            }
+        }
+        var note = reading.Note;
+        lock (sync)
+        {
+            if (failureText is not null) error = Append(error, failureText);
+            if (retry is not null)
+                note = retry.Note + "；队尾重试" + (speed.HasValue ? "成功" : "失败") +
+                    (note.Length == 0 ? "" : "；" + note);
+            if (reading.Retry && smart && retry is null)
+            {
+                // Keep the unread remainder for the queue tail instead of spending it here.
+                var left = Math.Max(0, share - reading.TotalBytes);
+                run.Reserved += left;
+                run.Retries.Add(new PendingRetry(id, left, error, note,
+                    (Array.IndexOf(SpeedMeasurement.SourceNames, reading.Source) + 1) % SpeedMeasurement.AutomaticSources));
+                run.Stages[id] = "等待重试";
+                Report();
+                return;
+            }
+            var result = new SpeedMeasurementResult(delay?.DelayMs, delay?.Attempts ?? 0, delay?.Passed ?? 0, firstMs,
+                speed, reading.LowConfidence, reading.TotalBytes, error)
+            {
+                Source = speed.HasValue ? SpeedMeasurement.Label(reading.Source, custom) : "",
+                Note = note,
+                AlternateMs = delay?.AlternateMs ?? 0,
+                DelayFailed = delay?.DelayFailed ?? false,
+                DownloadFailed = !speed.HasValue
+            };
+            run.DownloadDone++;
+            if (speed.HasValue && !reading.LowConfidence) run.SuccessfulDownloads++;
+            RecordResult(run, id, result);
+            Finish(run, id, result, error, downloaded: speed.HasValue);
+            Report();
+        }
+    }
+
+    private static int Share(Batch run, int remaining)
+    {
+        if (remaining <= 0) return 0;
+        var left = run.Budget - run.Bytes - run.Reserved;
+        return left <= 0 ? 0 : left / remaining;
+    }
+
+    private Reading RecordResult(Batch run, string id, SpeedMeasurementResult result, int? tcp = null)
+    {
+        var reading = new Reading(DateTime.UtcNow, result, tcp);
+        lastReadings[id] = reading;
+        if (result.DelayMs is { } delay) delays[id] = (int)Math.Round(delay);
+        else if (result.Attempts > 0) delays[id] = null;
+        if (result.Speed is not null) lastDownloads[id] = reading;
+
+        return reading;
+    }
+
+    private void AddHistory(string id, Reading reading)
+    {
+        if (!speedHistory.TryGetValue(id, out var history)) speedHistory[id] = history = [];
+        history.Add(reading);
+        history.RemoveAll(row => row.At < DateTime.UtcNow.AddDays(-30));
+        if (history.Count > 60) history.RemoveAt(0);
+    }
+
+    private void Finish(Batch run, string id, SpeedMeasurementResult? result, string? error, bool downloaded = false)
+    {
+        var row = result ?? new SpeedMeasurementResult(null, 0, 0, null, null, false, 0, error);
+        var partial = !string.IsNullOrEmpty(error) &&
+            (row.Passed > 0 || row.AlternateMs > 0 || downloaded);
+        run.Stages[id] = partial ? "部分成功"
+            : !string.IsNullOrEmpty(error) ? "失败"
+            : downloaded && row.LowConfidence ? "样本不足"
+            : "完成";
+        var completed = new Reading(DateTime.UtcNow, row with { Error = error });
+        run.Results[id] = completed;
+        if (row.Attempts > 0 || row.Speed is not null) AddHistory(id, completed);
+        if (run.Ids.Length <= 8) Publish(); else Report();
+    }
+
+    private string[] OrderQueue(Batch run)
+    {
+        if (run.Mode == SpeedTestMode.Quick) return [.. run.Ids];
+        // Lines with a fresh good median start first, matching the 5.1.2 ordering.
+        return [.. run.Ids.OrderBy(id => FreshMedian(id) ?? double.MaxValue)];
+    }
+
+    private double? FreshMedian(string id) =>
+        lastReadings.TryGetValue(id, out var reading) && reading.Result.Passed >= 2 &&
+        reading.Result.DelayMs is { } median && DateTime.UtcNow - reading.At <= SpeedMeasurement.DelayFreshness
+            ? median : null;
+
+    private int RecentMedian(string id)
+    {
+        if (!routeQuality.TryGetValue(id, out var quality) || quality.ConsecutiveSuccesses < 2) return 0;
+        if (lastReadings.TryGetValue(id, out var reading) && reading.Result.DelayMs is { } median &&
+            DateTime.UtcNow - reading.At <= SpeedMeasurement.DelayFreshness) return (int)Math.Round(median);
+        return quality.LastMs > 0 ? quality.LastMs : 0;
+    }
+
+    private int Preferred(string id, PendingRetry? retry)
+    {
+        if (retry is not null) return retry.Origin;
+        if (!lastDownloads.TryGetValue(id, out var last) || last.Result.LowConfidence ||
+            last.Result.Source.Length == 0 || DateTime.UtcNow - last.At > SpeedMeasurement.SpeedFreshness) return 0;
+        var index = Array.IndexOf(SpeedMeasurement.SourceNames, last.Result.Source);
+        return index > 0 && index < SpeedMeasurement.AutomaticSources ? index : 0;
+    }
+
+    private (string Choice, string Custom) DownloadChoice(SpeedTestMode mode)
+    {
+        if (downloadFixture is { } fixture) return ("自定义", fixture.AbsoluteUri);
+        var source = speedSource == "自动" && mode == SpeedTestMode.Baseline ? "OVHcloud" : speedSource;
+        return (source, source == "自定义" ? customDownload : "");
+    }
+
+    private async Task<T> WithBenchmarkAsync<T>(CoreProcess current, string id, Func<HttpClient, Task<T>> action,
+        CancellationToken token)
+    {
+        // The Core benchmark group is shared, so every routed stage runs one at a time.
+        await benchmarkGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            using var client = await current.OpenBenchmarkAsync(id, token).ConfigureAwait(false);
+            return await action(client).ConfigureAwait(false);
+        }
+        finally { benchmarkGate.Release(); }
+    }
+
+    private async Task<(double? Ms, string? Error)> FirstAsync(CoreProcess current, string id, Uri uri,
+        CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        var watch = Stopwatch.StartNew();
+        try
+        {
+            var status = await WithBenchmarkAsync(current, id, async client =>
+            {
+                watch.Restart();
+                using var request = new HttpRequestMessage(HttpMethod.Head, uri);
+                using var reply = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
+                    deadline.Token).ConfigureAwait(false);
+                return reply.StatusCode;
+            }, token).ConfigureAwait(false);
+            return status == HttpStatusCode.NoContent
+                ? (Math.Max(1, watch.Elapsed.TotalMilliseconds), null)
+                : (null, "首次请求未返回 204（HTTP " + (int)status + "）");
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return (null, "首次响应超时"); }
+        catch (Exception failure) when (IsSpeedFailure(failure))
+        {
+            token.ThrowIfCancellationRequested();
+            return (null, "首次响应失败 · " + Short(failure));
+        }
+    }
+
+    private async Task<int> TryDelayAsync(CoreDelayClient client, string id, CancellationToken token)
+    {
+        try { return await client.MeasureAsync(id, MeasurementTarget, token).ConfigureAwait(false); }
+        catch (OperationCanceledException)
+        {
+            token.ThrowIfCancellationRequested();
+            return 0;
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or InvalidDataException)
+        {
+            token.ThrowIfCancellationRequested();
+            return 0;
+        }
+    }
+
+    private async Task<int> TryMeasureAsync(CoreDelayClient client, string id, Uri uri, CancellationToken token)
+    {
+        try { return await client.MeasureAsync(id, uri, token).ConfigureAwait(false); }
+        catch (OperationCanceledException)
+        {
+            token.ThrowIfCancellationRequested();
+            return 0;
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or InvalidDataException)
+        {
+            token.ThrowIfCancellationRequested();
+            return 0;
+        }
+    }
+
+    private Uri? AlternateTarget()
+    {
+        var text = strategy["AlternateUrl"]!.GetValue<string>();
+        if (text.Length == 0)
+        {
+            // A configured primary without an alternate keeps the primary-only verdict.
+            if (!allowMaintenance || strategy["TestUrl"]!.GetValue<string>().Length != 0) return null;
+            text = DefaultAlternate;
+        }
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var alternate)) return null;
+        var primary = MeasurementTarget;
+        return string.Equals(primary.IdnHost.TrimEnd('.'), alternate.IdnHost.TrimEnd('.'), StringComparison.OrdinalIgnoreCase)
+            ? null : alternate;
+    }
+
+    private bool IsHysteria(string id) => LineOf(id)?.Type == "hysteria2";
+
+    private Line? LineOf(string id) => Array.Find(lines, line => line.Id == id);
+
+    private static bool IsSpeedFailure(Exception error) =>
+        error is HttpRequestException or IOException or InvalidDataException or SocketException or JsonException
+            or InvalidOperationException or ObjectDisposedException or FormatException or OverflowException
+            or TimeoutException;
+
+    private static string Short(Exception error) => error switch
+    {
+        HttpRequestException { StatusCode: not null } http => "HTTP " + (int)http.StatusCode.Value,
+        _ when !string.IsNullOrWhiteSpace(error.Message) =>
+            error.Message.Length <= 160 ? error.Message : error.Message[..160],
+        _ => error.GetType().Name
+    };
+
+    private static string? Append(string? current, string next) =>
+        string.IsNullOrWhiteSpace(current) ? next : current + "；" + next;
 
     private void UpdateSpeedBudget(JsonElement message)
     {
@@ -256,12 +896,13 @@ public sealed partial class DesktopSession
 
     private JsonObject SpeedState() => new()
     {
-        ["parallel"] = speedStop is null ? 0 : 1, ["budgetMiB"] = speedBudget, ["minMiB"] = 1, ["maxMiB"] = 32,
+        ["source"] = speedSource, ["downloadUrl"] = customDownload,
+        ["latencyColors"] = Numbers(latencyColors), ["downloadColors"] = Numbers(downloadColors),
+        ["budgetMiB"] = Math.Clamp(speedBudget, 1, 32), ["minMiB"] = 1, ["maxMiB"] = 32,
+        ["maxSelection"] = lines.Length, ["maxDownloadSelection"] = SpeedMeasurement.MaxDownloadSelection,
         ["autoBudgetMiB"] = dailyBudget, ["autoCandidates"] = autoSpeedCandidates,
         ["autoUsedBytes"] = autoBudgetDay == DateTime.UtcNow.Date ? autoUsedBytes : 0,
-        ["maxSelection"] = int.MaxValue, ["maxDownloadSelection"] = 1024, ["source"] = speedSource,
-        ["downloadUrl"] = customDownload, ["latencyColors"] = Numbers(latencyColors), ["downloadColors"] = Numbers(downloadColors),
-        ["auto"] = new JsonObject(), ["queue"] = Queue()
+        ["parallel"] = batch?.Parallel ?? 0, ["queue"] = Queue()
     };
 
     private JsonNode? Queue()
@@ -272,16 +913,21 @@ public sealed partial class DesktopSession
         return new JsonObject
         {
             ["quick"] = run.Mode == SpeedTestMode.Quick, ["smart"] = run.Mode == SpeedTestMode.Smart,
-            ["baseline"] = run.Mode == SpeedTestMode.Baseline, ["running"] = speedStop is not null,
-            ["cancelled"] = run.Cancelled, ["interrupted"] = run.Interrupted, ["cancelling"] = speedStop?.IsCancellationRequested ?? false,
+            ["baseline"] = run.Mode == SpeedTestMode.Baseline, ["automatic"] = run.Automatic,
+            ["running"] = speedStop is not null, ["cancelling"] = speedStop?.IsCancellationRequested ?? false,
+            ["cancelled"] = run.Cancelled, ["interrupted"] = run.Interrupted,
             ["started"] = JsonValue.Create(run.Started), ["ended"] = JsonNodes.Value(run.Ended),
-            ["total"] = run.Stages.Count, ["done"] = run.Results.Count, ["delayDone"] = run.Results.Count, ["active"] = run.Active,
-            ["failed"] = run.Stages.Values.Count(stage => stage == "失败"), ["partial"] = run.Stages.Values.Count(stage => stage == "部分成功"),
-            ["insufficient"] = run.Stages.Values.Count(stage => stage == "样本不足"), ["bytes"] = run.Bytes,
-            ["downloadTotal"] = run.Mode == SpeedTestMode.Quick ? 0 : run.Stages.Count, ["downloadDone"] = run.DownloadDone,
-            ["successfulDownloads"] = run.Results.Values.Count(row => row.Result.Speed.HasValue && !row.Result.LowConfidence),
-            ["budget"] = run.Budget, ["per"] = run.Per, ["capacity"] = 1, ["limit"] = 1, ["stages"] = stages,
-            ["automatic"] = run.Automatic
+            ["total"] = run.Stages.Count, ["done"] = run.Results.Count,
+            ["delayDone"] = run.DelayDone, ["confirmTotal"] = run.ConfirmTotal, ["confirmDone"] = run.ConfirmDone,
+            ["downloadTotal"] = run.DownloadTotal, ["downloadDone"] = run.DownloadDone,
+            ["successfulDownloads"] = run.SuccessfulDownloads, ["active"] = run.Active,
+            ["failed"] = run.Stages.Values.Count(stage => stage == "失败"),
+            ["partial"] = run.Stages.Values.Count(stage => stage == "部分成功"),
+            ["insufficient"] = run.Stages.Values.Count(stage => stage == "样本不足"),
+            ["retrying"] = run.Retrying, ["hy2"] = run.Quic, ["parallel"] = run.Parallel,
+            ["capacity"] = run.Parallel, ["limit"] = Math.Clamp(probeParallel, 2, 24),
+            ["bytes"] = run.Bytes, ["budget"] = run.Budget, ["per"] = run.Per / MiB,
+            ["stages"] = stages
         };
     }
 
@@ -293,11 +939,18 @@ public sealed partial class DesktopSession
             var rows = new JsonObject();
             foreach (var pair in run.Results)
             {
-                var r = pair.Value;
-                rows[pair.Key] = new JsonObject { ["ms"] = r.Result.DelayMs, ["speed"] = r.Result.Speed, ["low"] = r.Result.LowConfidence,
-                    ["source"] = r.Source, ["error"] = r.Result.Error, ["at"] = JsonValue.Create(r.At) };
+                var r = pair.Value.Result;
+                rows[pair.Key] = new JsonObject
+                {
+                    ["ms"] = r.DelayMs, ["speed"] = r.Speed, ["low"] = r.LowConfidence,
+                    ["source"] = r.Source, ["error"] = r.Error, ["at"] = JsonValue.Create(pair.Value.At)
+                };
             }
-            Send(new JsonObject { ["kind"] = "speedResults", ["generation"] = generation, ["started"] = JsonValue.Create(run.Started), ["rows"] = rows });
+            Send(new JsonObject
+            {
+                ["kind"] = "speedResults", ["generation"] = generation,
+                ["started"] = JsonValue.Create(run.Started), ["rows"] = rows
+            });
         }
     }
 
@@ -308,7 +961,7 @@ public sealed partial class DesktopSession
         {
             if (message.TryGetProperty("ids", out var ids) && ids.ValueKind == JsonValueKind.Array)
                 foreach (var item in ids.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String).Take(8))
-                    foreach (var row in HistoryFor(item.GetString()!)) rows.Add(row);
+                    foreach (var row in HistoryFor(item.GetString()!)) rows.Add(row?.DeepClone());
             Send(new JsonObject { ["kind"] = "speedHistory", ["generation"] = generation, ["history"] = rows });
         }
     }
@@ -329,33 +982,48 @@ public sealed partial class DesktopSession
 
     private JsonArray LineRows()
     {
+        ranking.Strategy = (StrategyMode, StrategyNumber("OrdinarySeconds"));
         var rows = new JsonArray();
         var index = sources.Select((source, i) => (source, i)).ToDictionary(pair => pair.source.Key);
+        var visible = Visible;
         foreach (var line in lines)
         {
             var measured = delays.TryGetValue(line.Id, out var delay);
+            var quality = routeQuality.GetValueOrDefault(line.Id);
             lastReadings.TryGetValue(line.Id, out var current);
             lastDownloads.TryGetValue(line.Id, out var download);
             var result = current?.Result;
             var sampleAge = current is null ? 0 : Math.Max(0, (int)(DateTime.UtcNow - current.At).TotalSeconds);
             var speedAge = download is null ? int.MaxValue : Math.Max(0, (int)(DateTime.UtcNow - download.At).TotalSeconds);
             var (source, sourceIndex) = index[line.SourceKey];
+            var fresh = sampleAge <= (int)SpeedMeasurement.DelayFreshness.TotalSeconds;
+            // History stays with the active line, the line being measured and whatever the page shows.
+            var show = line.Id == active || batch?.Active == line.Id || visible?.Contains(line.Id) == true || lines.Length <= SpeedViewportLimit;
             rows.Add((JsonNode)new JsonObject
             {
-                ["id"] = line.Id, ["key"] = line.Id, ["name"] = line.Name, ["type"] = line.Type, ["region"] = line.Region, ["alias"] = line.Alias, ["excluded"] = excluded.Contains(line.Id),
+                ["id"] = line.Id, ["key"] = line.Id, ["name"] = line.Name, ["type"] = line.Type, ["region"] = line.Region,
+                ["rank"] = routeQuality.ContainsKey(line.Id) ? JsonNodes.Value(ranking.QualityRank(RankLine(line.Id, DateTime.UtcNow))) : null,
+                ["alias"] = line.Alias, ["excluded"] = excluded.Contains(line.Id),
                 ["source"] = source.Name, ["sourceIndex"] = sourceIndex, ["ms"] = delay ?? 0, ["ready"] = delay.HasValue,
-                ["favorite"] = favorites.Contains(line.Id), ["age"] = sampleAge, ["fail"] = measured && delay is null ? 1 : 0,
-                ["tcpSupported"] = line.Config.ContainsKey("server") && line.Config.ContainsKey("port"),
-                ["tcp"] = current?.Tcp, ["first"] = result?.FirstMs, ["firstAge"] = sampleAge,
-                ["speed"] = speedAge <= 21600 ? download?.Result.Speed : null, ["speedAge"] = speedAge,
+                ["favorite"] = favorites.Contains(line.Id), ["age"] = sampleAge, ["fail"] = quality?.Failures ?? (measured && delay is null ? 1 : 0),
+                ["confirmed"] = quality?.ConfirmedFailures ?? 0, ["testing"] = speedStop is not null && batch?.Stages.GetValueOrDefault(line.Id) == "测延迟",
+                ["tcpSupported"] = SpeedMeasurement.SupportsTcp(line.Type) && line.Config.ContainsKey("server") && line.Config.ContainsKey("port"),
+                ["tcp"] = current?.Tcp, ["first"] = fresh ? result?.FirstMs : null, ["firstAge"] = sampleAge,
+                ["speed"] = speedAge <= (int)SpeedMeasurement.SpeedFreshness.TotalSeconds ? download?.Result.Speed : null,
+                ["speedAge"] = speedAge,
                 ["speedTest"] = speedStop is not null && batch?.Active == line.Id ? batch.Single ?? "standard" : null,
                 ["speedError"] = result?.Error, ["downloadBytes"] = download?.Result.Bytes,
                 ["bench"] = new JsonObject
                 {
-                    ["attempts"] = result?.Attempts ?? (measured ? 1 : 0), ["passed"] = result?.Passed ?? (delay.HasValue ? 1 : 0),
-                    ["median"] = delay, ["age"] = sampleAge, ["delayFailed"] = measured && delay is null,
+                    ["attempts"] = result?.Attempts ?? (measured ? 1 : 0),
+                    ["passed"] = result?.Passed ?? (delay.HasValue ? 1 : 0),
+                    ["median"] = fresh ? delay : null, ["age"] = sampleAge,
+                    ["alternateMs"] = fresh ? result?.AlternateMs ?? 0 : 0,
+                    ["delayFailed"] = measured && delay is null,
                     ["lowConfidence"] = download?.Result.LowConfidence ?? false, ["lastSpeed"] = download?.Result.Speed,
-                    ["lastAge"] = speedAge, ["history"] = HistoryFor(line.Id, 12)
+                    ["sampleSource"] = download?.Result.Source ?? "", ["sampleNote"] = download?.Result.Note ?? "",
+                    ["failed"] = download?.Result.DownloadFailed ?? false, ["lastAge"] = speedAge,
+                    ["history"] = show ? HistoryFor(line.Id, 12) : new JsonArray()
                 }
             });
         }
@@ -377,12 +1045,18 @@ public sealed partial class DesktopSession
                 foreach (var row in recent.Where(row => row.At >= DateTime.UtcNow.AddDays(-30)))
                     history.Add((JsonNode)new JsonObject
                     {
-                        ["id"] = id, ["at"] = JsonValue.Create(row.At), ["ms"] = row.Result.DelayMs, ["speed"] = row.Result.Speed,
-                        ["low"] = row.Result.LowConfidence, ["attempts"] = row.Result.Attempts, ["passed"] = row.Result.Passed, ["source"] = row.Source
+                        ["id"] = id, ["at"] = JsonValue.Create(row.At), ["ms"] = row.Result.DelayMs,
+                        ["speed"] = row.Result.Speed, ["low"] = row.Result.LowConfidence,
+                        ["attempts"] = row.Result.Attempts, ["passed"] = row.Result.Passed, ["source"] = row.Result.Source
                     });
-        return new JsonObject { ["budget"] = speedBudget, ["daily"] = dailyBudget, ["source"] = speedSource,
-            ["autoCandidates"] = autoSpeedCandidates, ["autoDay"] = JsonValue.Create(autoBudgetDay), ["autoUsed"] = autoUsedBytes,
-            ["custom"] = customDownload, ["latencyColors"] = Numbers(latencyColors), ["downloadColors"] = Numbers(downloadColors), ["history"] = history };
+        return new JsonObject
+        {
+            ["budget"] = speedBudget, ["daily"] = dailyBudget, ["source"] = speedSource,
+            ["autoCandidates"] = autoSpeedCandidates, ["autoDay"] = JsonValue.Create(autoBudgetDay),
+            ["autoUsed"] = autoUsedBytes, ["custom"] = customDownload,
+            ["latencyColors"] = Numbers(latencyColors), ["downloadColors"] = Numbers(downloadColors),
+            ["history"] = history
+        };
     }
 
     private void RestoreSpeed(JsonNode? saved)
@@ -405,8 +1079,9 @@ public sealed partial class DesktopSession
             if (at < DateTime.UtcNow.AddDays(-30)) continue;
             if (!speedHistory.TryGetValue(id, out var history)) speedHistory[id] = history = [];
             var result = new SpeedMeasurementResult(row["ms"]?.GetValue<double>(), row["attempts"]!.GetValue<int>(),
-                row["passed"]!.GetValue<int>(), null, row["speed"]?.GetValue<double>(), row["low"]!.GetValue<bool>(), 0, null);
-            history.Add(new Reading(at, result, row["source"]!.GetValue<string>()));
+                row["passed"]!.GetValue<int>(), null, row["speed"]?.GetValue<double>(), row["low"]!.GetValue<bool>(), 0, null)
+            { Source = row["source"]!.GetValue<string>() };
+            history.Add(new Reading(at, result));
         }
     }
 
@@ -415,21 +1090,31 @@ public sealed partial class DesktopSession
         var interval = StrategyNumber("DownloadMinutes");
         lock (sync)
         {
-            if (interval == 0 || speedStop is not null || core is not { } current || routePaused ||
+            if (interval == 0 || !Connected || speedStop is not null || core is not { } current || routePaused ||
                 active is not { } primary || routeQuality.GetValueOrDefault(primary)?.Ready(now) != true) return;
+            // Automatic downloads are background work: they wait while the link carries live traffic.
+            if (ReduceProbes) return;
             if (nextScheduledDownload == default) { nextScheduledDownload = now.AddMinutes(interval); return; }
             if (now < nextScheduledDownload) return;
             nextScheduledDownload = now.AddMinutes(interval);
             if (autoBudgetDay != now.Date) { autoBudgetDay = now.Date; autoUsedBytes = 0; }
-            var budget = (int)Math.Min((long)speedBudget * MiB, (long)dailyBudget * MiB - autoUsedBytes);
-            if (budget < MiB) return;
+            var left = (long)dailyBudget * MiB - autoUsedBytes;
+            var budget = (int)Math.Min(8L * MiB, Math.Max(left, 0));
+            if (budget < MiB) { NotifyAutoBudget(now.Date); return; }
             var ids = new[] { primary }.Concat(autoSpeedCandidates
                 ? BackupOrder().Where(id => routeQuality.GetValueOrDefault(id)?.Ready(now) == true).Take(3)
                 : []).Take(Math.Min(4, budget / MiB)).ToArray();
             batch = new Batch(ids, SpeedTestMode.Smart, budget, 0, null, automatic: true);
             speedStop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             Publish();
-            running = RunSpeedAsync(current, batch, ids, speedStop);
+            running = RunSpeedAsync(current, batch, speedStop);
         }
+    }
+
+    private void NotifyAutoBudget(DateTime day)
+    {
+        if (autoBudgetNotice == day) return;
+        autoBudgetNotice = day;
+        Publish("今日自动下载测速字节预算已用尽 · 手动测速仍可使用。");
     }
 }

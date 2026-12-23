@@ -32,7 +32,9 @@ public sealed partial class CoreProcess : IAsyncDisposable
     {
         for (var attempt = 0; ; attempt++)
         {
-            var tcp = new TcpListener(IPAddress.Loopback, port);
+            // TCP's ephemeral range may overlap an entire UDP reservation. Spread retries across ports.
+            var requested = port == 0 && attempt > 0 ? RandomNumberGenerator.GetInt32(10240, 49152) : port;
+            var tcp = new TcpListener(IPAddress.Loopback, requested);
             try
             {
                 tcp.Start();
@@ -116,6 +118,7 @@ public sealed partial class CoreProcess : IAsyncDisposable
         });
         var config = new JsonObject
         {
+            ["unified-delay"] = true, ["find-process-mode"] = "strict",
             ["mixed-port"] = proxyPort,
             ["allow-lan"] = false,
             ["bind-address"] = "127.0.0.1",
@@ -123,7 +126,7 @@ public sealed partial class CoreProcess : IAsyncDisposable
             ["secret"] = secret,
             ["mode"] = "rule",
             ["log-level"] = "error",
-            ["profile"] = new JsonObject(),
+            ["profile"] = new JsonObject { ["store-selected"] = false },
             ["proxies"] = JsonNodes.FromMaps(nodes),
             ["proxy-groups"] = groups,
             ["listeners"] = listeners,
@@ -305,7 +308,10 @@ public sealed partial class CoreProcess : IAsyncDisposable
     {
         if (settings is null) return;
         foreach (var key in new[] { "rules", "dns", "ipv6", "tcp-concurrent", "keep-alive-interval", "keep-alive-idle" })
+        {
             if (settings.TryGetPropertyValue(key, out var value)) config[key] = value?.DeepClone();
+            else if (key is "keep-alive-interval" or "keep-alive-idle") config.Remove(key);
+        }
     }
 
     private async Task WaitForReadyAsync(IReadOnlyList<Dictionary<string, object>> nodes, CancellationToken token)

@@ -97,7 +97,7 @@ jobs:
           BUILD_ARCH: ${{ inputs.arch }}
         run: |
           set -euo pipefail
-          package="HiProx-macOS-5.1.2-build5-$BUILD_ARCH.dmg"
+          package="HiProx-macOS-5.1.2-build6-$BUILD_ARCH.dmg"
           test -f "macos/dist/$package"
           test -f "macos/dist/$package.sha256"
           stage=$(mktemp -d "$RUNNER_TEMP/hiprox-verify.XXXXXX")
@@ -115,10 +115,10 @@ jobs:
       # jobs pass.
       - uses: actions/upload-artifact@v6
         with:
-          name: HiProx-macOS-5.1.2-build5-${{ inputs.arch }}
+          name: HiProx-macOS-5.1.2-build6-${{ inputs.arch }}
           path: |
-            macos/dist/HiProx-macOS-5.1.2-build5-${{ inputs.arch }}.dmg
-            macos/dist/HiProx-macOS-5.1.2-build5-${{ inputs.arch }}.dmg.sha256
+            macos/dist/HiProx-macOS-5.1.2-build6-${{ inputs.arch }}.dmg
+            macos/dist/HiProx-macOS-5.1.2-build6-${{ inputs.arch }}.dmg.sha256
           if-no-files-found: error
           retention-days: 7
           compression-level: 0

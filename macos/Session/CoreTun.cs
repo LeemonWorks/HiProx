@@ -19,9 +19,10 @@ public sealed partial class CoreProcess
         tunDirectory = null;
     }
 
-    internal async Task EnableTunAsync(string executable, string selected, string stack, CancellationToken token)
+    internal async Task EnableTunAsync(string executable, string selected, string stack, int mtu, int udpTimeout, CancellationToken token)
     {
         if (!OperatingSystem.IsMacOS() || tunDirectory is null) throw new PlatformNotSupportedException();
+        if (mtu == 0) mtu = 1500;
         var helper = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(executable))!, "hiprox-tun");
         var digest = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(helper, token))).ToLowerInvariant();
         // Copy into a root-only staging directory and check the exact bytes before execution.
@@ -32,18 +33,19 @@ public sealed partial class CoreProcess
               set expected to quoted form of item 2 of args
               set endpoint to quoted form of item 3 of args
               set ownerPid to quoted form of item 4 of args
-              set setup to "set -eu; d=$(/usr/bin/mktemp -d /private/var/tmp/hiprox.XXXXXXXX); trap '/bin/rm -f \"$d/service\"; /bin/rmdir \"$d\"' EXIT; /usr/bin/install -m 500 " & src & " \"$d/service\"; actual=$(/usr/bin/shasum -a 256 \"$d/service\"); test \"${actual%% *}\" = " & expected & "; \"$d/service\" " & endpoint & " " & ownerPid
+              set linkMtu to quoted form of item 5 of args
+              set setup to "set -eu; d=$(/usr/bin/mktemp -d /private/var/tmp/hiprox.XXXXXXXX); trap '/bin/rm -f \"$d/service\"; /bin/rmdir \"$d\"' EXIT; /usr/bin/install -m 500 " & src & " \"$d/service\"; actual=$(/usr/bin/shasum -a 256 \"$d/service\"); test \"${actual%% *}\" = " & expected & "; \"$d/service\" " & endpoint & " " & ownerPid & " " & linkMtu
               do shell script setup with administrator privileges
             end run
             """;
         var start = new ProcessStartInfo("/usr/bin/osascript") { UseShellExecute = false, RedirectStandardError = true };
-        foreach (var arg in new[] { "-e", authorization, helper, digest, Path.Combine(tunDirectory, "tun"), ProcessId.ToString() })
+        foreach (var arg in new[] { "-e", authorization, helper, digest, Path.Combine(tunDirectory, "tun"), ProcessId.ToString(), mtu.ToString(System.Globalization.CultureInfo.InvariantCulture) })
             start.ArgumentList.Add(arg);
         using var service = Process.Start(start) ?? throw new IOException("无法启动 TUN 授权");
-        await CompleteTunAsync(service, selected, stack, token).ConfigureAwait(false);
+        await CompleteTunAsync(service, selected, stack, mtu, udpTimeout, token).ConfigureAwait(false);
     }
 
-    internal async Task CompleteTunAsync(Process service, string selected, string stack, CancellationToken token)
+    internal async Task CompleteTunAsync(Process service, string selected, string stack, int mtu, int udpTimeout, CancellationToken token)
     {
         if (tunDirectory is null) throw new IOException("TUN 尚未准备好");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -61,18 +63,22 @@ public sealed partial class CoreProcess
             var next = configuration.DeepClone().AsObject();
             next["tun"] = new JsonObject
             {
-                ["enable"] = true, ["file-descriptor"] = fd, ["mtu"] = 1500,
+                ["enable"] = true, ["file-descriptor"] = fd, ["mtu"] = mtu, ["strict-route"] = true,
                 ["stack"] = stack, ["auto-route"] = false, ["auto-detect-interface"] = true,
                 ["dns-mode"] = "hijack", ["dns-hijack"] = JsonNodes.FromStrings(["any:53", "tcp://any:53"]),
                 ["inet4-address"] = JsonNodes.FromStrings(["198.18.0.1/30"]),
                 ["inet6-address"] = JsonNodes.FromStrings(["fdfe:dcba:9876::1/126"])
             };
+            if (udpTimeout != 0) next["tun"]!["udp-timeout"] = udpTimeout;
             await PutConfigAsync(next, timeout.Token).ConfigureAwait(false);
             await SelectLineAsync(selected, timeout.Token).ConfigureAwait(false);
             using var state = JsonDocument.Parse(await Control.GetStringAsync("configs", timeout.Token));
             if (!state.RootElement.TryGetProperty("tun", out var tun) ||
                 !tun.TryGetProperty("enable", out var enabled) || enabled.ValueKind != JsonValueKind.True)
                 throw new IOException("Core 未确认 TUN 已启动");
+            if (tun.GetProperty("mtu").GetInt32() != mtu ||
+                (udpTimeout > 0 && tun.GetProperty("udp-timeout").GetInt32() != udpTimeout))
+                throw new IOException("Core 未确认 TUN 参数");
             await File.WriteAllTextAsync(Path.Combine(tunDirectory, "ready"), "1", timeout.Token);
             await service.WaitForExitAsync(timeout.Token);
             if (service.ExitCode != 0) throw new IOException("TUN 服务未能配置路由");

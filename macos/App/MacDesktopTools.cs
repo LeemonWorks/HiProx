@@ -13,6 +13,16 @@ internal sealed partial class MacDesktop
     private NSPanel? mini;
     private NSButton? miniButton;
     private int displayedGeneration;
+    private NSMenuItem? proxyMenu;
+    private NSMenu? routeMenu;
+    private string? listedRoute;
+    private int listedGeneration;
+
+    private void SendMenu(string operation, string? id = null)
+    {
+        if (session is null || terminating) return;
+        Receive(new JsonObject { ["op"] = operation, ["id"] = id, ["generation"] = displayedGeneration }.ToJsonString());
+    }
     private const string Project = "https://github.com/LeemonWorks/HiProx";
     private static readonly string[] Documents = ["CHANGELOG.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "PRIVACY.md", "TRADEMARK.md"];
 
@@ -42,13 +52,38 @@ internal sealed partial class MacDesktop
         var enabled = state.GetProperty("on").GetBoolean();
         var label = state.GetProperty("tun").GetBoolean() ? "TUN" : enabled ? "系统代理" : "未接管";
         bool Flag(string key) => ui.TryGetProperty(key, out var flag) && flag.ValueKind == JsonValueKind.True;
-        if (!Flag("Private") && state.GetProperty("active").GetString() is { } id)
-            foreach (var line in state.GetProperty("lines").EnumerateArray())
+        var selected = state.GetProperty("active").GetString();
+        if (proxyMenu is not null) proxyMenu.Title = state.GetProperty("system").GetBoolean() ? "关闭系统代理" : "开启系统代理";
+        if (state.TryGetProperty("lines", out var rows) && routeMenu is not null &&
+            (listedGeneration != displayedGeneration || listedRoute != selected))
+        {
+            listedGeneration = displayedGeneration;
+            listedRoute = selected;
+            routeMenu.RemoveAllItems();
+            routeMenu.AddItem(new NSMenuItem("恢复自动选线", (_, _) => SendMenu("auto")));
+            foreach (var row in rows.EnumerateArray().Where(item => !item.GetProperty("excluded").GetBoolean()).Take(30))
+            {
+                var key = row.GetProperty("id").GetString();
+                var name = row.GetProperty("name").GetString();
+                var title = key == selected ? "✓ " + name : name;
+                routeMenu.AddItem(new NSMenuItem(title ?? "", (_, _) =>
+                {
+                    if (listedGeneration == displayedGeneration) SendMenu("manual", key);
+                    else Open();
+                }));
+            }
+        }
+        if (!Flag("Private") && state.TryGetProperty("lineName", out var shortName) && shortName.GetString() is { } shortLabel)
+            label += " · " + shortLabel;
+        else if (!Flag("Private") && selected is { } id && rows.ValueKind == JsonValueKind.Array)
+            foreach (var line in rows.EnumerateArray())
                 if (line.GetProperty("id").GetString() == id)
                 {
                     label += " · " + line.GetProperty("name").GetString();
                     break;
                 }
+        if (enabled && Flag("TrayRate"))
+            label += $"  ↓ {state.GetProperty("down").GetString()}  ↑ {state.GetProperty("up").GetString()}";
         if (status?.Button is { } button) button.ToolTip = label;
         if (!Flag("Mini") || Flag("HideFull") && window?.StyleMask.HasFlag(NSWindowStyle.FullScreenWindow) == true)
         {

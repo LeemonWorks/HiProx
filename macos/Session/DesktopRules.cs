@@ -16,7 +16,7 @@ public sealed partial class DesktopSession
 
     private IEnumerable<MacUserRule> EnabledRemoteRules() => ruleSets.Where(set => set.Enabled).SelectMany(set => set.Rules);
 
-    private JsonObject CoreSettings(Line[]? nodes = null, HashSet<string>? rejected = null)
+    private JsonObject CoreSettings(Line[]? nodes = null, HashSet<string>? rejected = null, bool? tun = null)
     {
         nodes ??= lines;
         rejected ??= excluded;
@@ -25,11 +25,16 @@ public sealed partial class DesktopSession
             if (routingMode != MacRuleEngine.RuleMode || region.Length == 0) return null;
             return ServiceLine(region, nodes, rejected) ?? (traffic.Strict ? "REJECT" : null);
         }
-        var dns = new JsonObject { ["enable"] = true };
+        var useTun = tun ?? core?.TunActive == true;
+        var dns = new JsonObject { ["enable"] = true, ["cache-algorithm"] = "arc", ["ipv6"] = StrategyBool("IPv6"),
+            ["enhanced-mode"] = useTun ? "fake-ip" : "redir-host", ["fake-ip-range"] = "198.18.0.1/16" };
         var upstream = StrategyDns("Dns");
         var node = StrategyDns("NodeDns");
-        dns["nameserver"] = JsonNodes.FromStrings(upstream.Length == 0 ? ["system"] : upstream);
-        if (node.Length > 0) dns["proxy-server-nameserver"] = JsonNodes.FromStrings(node);
+        dns["nameserver"] = JsonNodes.FromStrings(upstream.Length > 0 ? upstream : useTun
+            ? ["https://1.1.1.1/dns-query", "https://1.0.0.1/dns-query"] : ["system"]);
+        if (node.Length > 0 || useTun || upstream.Length > 0)
+            dns["proxy-server-nameserver"] = JsonNodes.FromStrings(node.Length > 0 ? node :
+                upstream.Length > 0 ? upstream : ["1.1.1.1", "1.0.0.1"]);
         ConfigureSmartDns(dns);
         var result = new JsonObject
         {
@@ -40,12 +45,16 @@ public sealed partial class DesktopSession
             ["dns"] = dns, ["ipv6"] = StrategyBool("IPv6"), ["tcp-concurrent"] = StrategyBool("TcpConcurrent")
         };
         if (StrategyNumber("KeepAliveSeconds") > 0) result["keep-alive-interval"] = StrategyNumber("KeepAliveSeconds");
-        if (StrategyNumber("KeepAliveIdle") > 0) result["keep-alive-idle"] = StrategyNumber("KeepAliveIdle");
+        var idle = StrategyNumber("KeepAliveIdle");
+        if (idle == 0) idle = StrategyNumber("KeepAliveSeconds");
+        if (idle > 0) result["keep-alive-idle"] = idle;
         return result;
     }
 
     private string[] StrategyDns(string key) => strategy[key]!.GetValue<string>()
-        .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+        .Select(server => IPAddress.TryParse(server, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+            ? $"[{ip}]" : server).ToArray();
 
     private void RulePreview(JsonElement message)
     {

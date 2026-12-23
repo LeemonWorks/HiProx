@@ -74,7 +74,10 @@ static class Rules
 
     static void Compile()
     {
-        var rules = MacRuleEngine.Compile([Suffix, Exact], [Keyword], MacRuleEngine.RuleMode);
+        var rules = MacRuleEngine.Compile([Suffix, Exact], [Keyword], MacRuleEngine.RuleMode, "HiProx-Session");
+        var defaults = MacRuleEngine.Compile([], [], MacRuleEngine.RuleMode, geoIp: true);
+        Check("compile: no Google override without region", !defaults.Any(rule => rule.StartsWith("DOMAIN-SUFFIX,google.com,")) &&
+            defaults[^2] == "GEOIP,CN,DIRECT" && defaults.Contains("DOMAIN-SUFFIX,claude.ai,HiProx-Session"));
         Check("compile: local LAN first", rules.Take(8).SequenceEqual([
             "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve", "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
             "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve", "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
@@ -93,7 +96,7 @@ static class Rules
         var direct = MacRuleEngine.Compile([Suffix, Exact], [Keyword], MacRuleEngine.DirectMode);
         Check("compile: direct fallback", direct.Length == 9 && direct[^1] == "MATCH,DIRECT" && !direct.Any(rule => rule.EndsWith(",HiProx-Session", StringComparison.Ordinal)),
             string.Join(" | ", direct));
-        Check("compile: disabled rules skipped", MacRuleEngine.Compile([new MacUserRule("DOMAIN", "skip.test", "MAIN", false)], [], "rule").Length == 22);
+        Check("compile: disabled rules skipped", MacRuleEngine.Compile([new MacUserRule("DOMAIN", "skip.test", "MAIN", false)], [], "rule").SequenceEqual(MacRuleEngine.Compile([], [], "rule")));
         Check("compile: ip rule keeps no-resolve", MacRuleEngine.Compile([new MacUserRule("IP-CIDR", "203.0.113.0/24", "REJECT")], [], "rule")[8] == "IP-CIDR,203.0.113.0/24,REJECT,no-resolve");
         Check("compile: mode is case-insensitive", MacRuleEngine.Compile([Suffix], [], "RULE").SequenceEqual(MacRuleEngine.Compile([Suffix], [], "rule")));
         Invalid("compile: unknown mode", () => MacRuleEngine.Compile([Suffix], [], "fastest"), "分流模式无效");

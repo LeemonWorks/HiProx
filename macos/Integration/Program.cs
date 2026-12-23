@@ -25,13 +25,20 @@ if (args is ["--verify-isolated-tun", var corePath])
         start.ArgumentList.Add(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(corePath))!, "hiprox-tun"));
         start.ArgumentList.Add(current.TunSocket!);
         start.ArgumentList.Add(current.ProcessId.ToString());
+        start.ArgumentList.Add("1380");
         start.ArgumentList.Add("--isolated");
         using var service = Process.Start(start) ?? throw new IOException("service startup failed");
-        await current.CompleteTunAsync(service, "M1", "mixed", deadline.Token);
+        await current.CompleteTunAsync(service, "M1", "mixed", 1380, 75, deadline.Token);
         Check(current.TunActive, "Core accepted the utun descriptor");
         device = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
             .Single(n => n.Name.StartsWith("utun") && !existing.Contains(n.Name) &&
                 n.GetIPProperties().UnicastAddresses.Any(a => a.Address.ToString() == "198.18.0.1")).Name;
+        using var interfaceInfo = Process.Start(new ProcessStartInfo("/sbin/ifconfig", device)
+            { UseShellExecute = false, RedirectStandardOutput = true })!;
+        var info = await interfaceInfo.StandardOutput.ReadToEndAsync(deadline.Token);
+        await interfaceInfo.WaitForExitAsync(deadline.Token);
+        Check(interfaceInfo.ExitCode == 0 && info.Contains("mtu 1380"), "utun MTU differs from selected MTU");
+        Console.WriteLine("PASS: native utun MTU 1380, Core MTU 1380 and UDP timeout 75 verified.");
         Console.WriteLine($"PASS: privileged service passed {device} to the unprivileged Core without default routes.");
     }
     for (var i = 0; i < 50; i++)
@@ -60,6 +67,11 @@ if (args is ["--verify-startup-contract"])
     Check(state.GetProperty("lines").GetArrayLength() == 0, "initial state has no lines");
     Check(state.GetProperty("settings").GetProperty("LineView").GetString() == "list", "preserve frontend preference field casing");
     Check(state.GetProperty("ui").GetProperty("Layout").GetString() == "route sites mode health", "5.1.2 default home layout");
+    Check(state.GetProperty("strategy").GetProperty("Mode").GetString() == "stable" &&
+        state.GetProperty("settings").GetProperty("Auto").GetBoolean() &&
+        state.GetProperty("ui").GetProperty("Quota").GetInt32() == 15 &&
+        state.GetProperty("ui").GetProperty("Days").GetInt32() == 7 &&
+        state.GetProperty("ui").GetProperty("TrayRate").GetBoolean(), "Windows 5.1.2 defaults");
     Check(state.GetProperty("speed").GetProperty("queue").ValueKind == JsonValueKind.Null, "empty queue state");
     Console.WriteLine("PASS: initial state contract with the JSON reflection resolver disabled.");
     return;
@@ -68,7 +80,7 @@ if (args is ["--verify-startup-contract"])
 var packagedApp = args is ["--verify-packaged-app", var executable] ? executable : null;
 if (packagedApp is null && (args.Length is < 1 or > 2 || (args.Length == 2 && args[1] != "--bridge")))
     throw new ArgumentException("Pass a verified Core path, or use --verify-packaged-app with the bundled executable.");
-using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(packagedApp is null ? 45 : 110));
+using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(packagedApp is null ? 95 : 125));
 await using var first = new LocalProxy(false, timeout.Token);
 await using var slow = new LocalProxy(true, timeout.Token);
 await using var last = new LocalProxy(false, timeout.Token);
@@ -93,7 +105,9 @@ if (packagedApp is not null)
     return;
 }
 var proxyDriver = new TestSystemProxy();
-await using var desktop = new DesktopSession(args[0], new Uri("http://fixture.invalid/probe"), systemProxy: proxyDriver);
+var lowPower = false;
+await using var desktop = new DesktopSession(args[0], new Uri("http://fixture.invalid/probe"), systemProxy: proxyDriver)
+{ LowPowerMode = () => lowPower };
 if (args.Length == 2)
 {
     desktop.Message += Console.WriteLine;
@@ -123,21 +137,26 @@ var processId = desktop.CoreProcessId ?? throw new InvalidOperationException("Co
 using var process = Process.GetProcessById(processId);
 var mixedPort = committed.GetProperty("port").GetInt32();
 
+await Send(new { op = "settings", generation, interval = 15, parallel = 2, timeout = 5, auto = true, notify = true, warn = true });
 await Send(new { op = "speedQueue", generation, ids = new[] { "M1", "M2", "M3" }, quick = true });
 await first.Request.Task.WaitAsync(timeout.Token);
 await slow.Request.Task.WaitAsync(timeout.Token);
+await WaitFor(v => Queue(v, out var q) && q.GetProperty("running").GetBoolean() &&
+    q.GetProperty("done").GetInt32() == 2);
+Check(first.Reused > 0 && last.Reused > 0, "both quick probes reuse the connection");
 await Send(new { op = "speedCancel", generation });
 var stopped = await WaitFor(value => Queue(value, out var queue) && queue.GetProperty("cancelled").GetBoolean());
 var results = stopped.GetProperty("speed").GetProperty("queue");
 var stages = results.GetProperty("stages");
 Check(stages.GetProperty("M1").GetString() == "完成", "successful sample kept");
 Check(stages.GetProperty("M2").GetString() == "已取消", "in-flight sample cancelled");
-Check(stages.GetProperty("M3").GetString() == "已取消" && !last.Request.Task.IsCompleted, "next line never dispatched");
+Check(stages.GetProperty("M3").GetString() == "完成" && last.Request.Task.IsCompleted, "second worker passed blocked probe");
+Console.WriteLine("PASS: two simultaneous probe slots, completion beyond slow line, cancellation preserved both results.");
 Check(!process.HasExited && desktop.CoreProcessId == processId, "cancellation keeps proxy alive");
 
 await Send(new { op = "speedResults", generation });
 var response = await WaitFor(value => Kind(value, "speedResults"));
-Check(response.GetProperty("rows").GetProperty("M1").GetProperty("ms").GetInt32() > 0, "same-run numeric result");
+Check(response.GetProperty("rows").GetProperty("M1").GetProperty("ms").GetDouble() > 0, "same-run numeric result");
 Check(!response.GetProperty("rows").TryGetProperty("M2", out _), "no late sample");
 
 await Send(new { op = "desktop", generation, ui = new { Layout = "traffic route sites" } });
@@ -146,21 +165,142 @@ await WaitFor(value => value.TryGetProperty("ui", out var ui) && ui.GetProperty(
 await Send(new { op = "pin", generation, id = "M3" });
 var pinned = await WaitFor(value => RouteIs(value, "M3"));
 Check(pinned.GetProperty("pinned").GetString() == "M3", "pin reports the verified selected line");
+var beforeBrowsing = last.Requests;
 using (var browser = new HttpClient(new HttpClientHandler { Proxy = new WebProxy($"http://127.0.0.1:{mixedPort}") }))
 using (var request = new HttpRequestMessage(HttpMethod.Head, "http://fixture.invalid/probe"))
 using (var reply = await browser.SendAsync(request, timeout.Token))
 {
-    Check(reply.StatusCode == HttpStatusCode.NoContent && last.Requests == 2, "mixed proxy routes through the newly selected line");
+    Check(reply.StatusCode == HttpStatusCode.NoContent && last.Requests == beforeBrowsing + 1, "mixed proxy routes through the newly selected line");
 }
 await Send(new { op = "manual", generation, id = "M1" });
 var switched = await WaitFor(value => RouteIs(value, "M1"));
 Check(switched.GetProperty("pinned").ValueKind == JsonValueKind.Null, "switch clears the previous pin");
-Check(switched.GetProperty("strategy").GetProperty("Mode").GetString() == "manual", "switch preserves the Mac phase-one strategy");
+Check(switched.GetProperty("strategy").GetProperty("Mode").GetString() == "stable", "switch preserves the selected strategy");
+await Send(new { op = "speedHistory", generation, ids = new[] { "M1", "M3" } });
+var recent = await WaitFor(v => Kind(v, "speedHistory"));
+Check(recent.GetProperty("history").GetArrayLength() == 2, "history of both finished lines");
+await VerifyStrategyAsync();
+await VerifyUnifiedDelayAsync(args[0], timeout.Token);
+await CheckFailoverAsync(args[0], timeout.Token);
 
 await DesktopLifecycleCheck();
 Console.WriteLine("PASS: 3 imported lines, real delay and cancellation, home layout, verified pin and switch, process and loopback shutdown.");
 await CheckSubscriptionsAndSpeedAsync(args[0], fixture, first, last, timeout.Token);
 await CheckSubscriptionRedirectsAsync(fixture, timeout.Token);
+
+async Task VerifyStrategyAsync()
+{
+    var current = desktop.CurrentCore!;
+    var initial = JsonDocument.Parse(await current.Control.GetStringAsync("configs")).RootElement;
+    Check(initial.GetProperty("unified-delay").GetBoolean(), "unified-delay enabled at startup");
+    var original = JsonDocument.Parse(TestWire.Encode(new { Mode = "performance", ProtectionMinutes = 8, CooldownMinutes = 4,
+        RecoverySuccesses = 4, FailoverFailures = 2, MainTimeoutSeconds = 6, BackgroundParallel = 4, Backup1Seconds = 7,
+        Backup2Seconds = 13, OrdinarySeconds = 120, KeepAliveSeconds = 25, KeepAliveIdle = 0,
+        TcpConcurrent = false, IPv6 = false, SameRegion = true, StopOnExhaustion = true, DownloadMinutes = 60,
+        TestUrl = "http://fixture.invalid/probe", AlternateUrl = "https://alternate.invalid/probe",
+        Dns = "1.1.1.1", NodeDns = "8.8.8.8", TunStack = "gvisor", Mtu = 1380, UdpTimeout = 75 }));
+    await Send(new { op = "strategySave", generation, request = 41, strategy = original.RootElement });
+    var reply = await WaitFor(v => Kind(v, "strategyReply"));
+    Check(reply.GetProperty("saved").GetBoolean(), reply.GetProperty("error").GetString() ?? "strategy reload");
+    var saved = reply.GetProperty("strategy");
+    foreach (var field in original.RootElement.EnumerateObject())
+        Check(saved.GetProperty(field.Name).ToString() == field.Value.ToString(), $"strategy round trip {field.Name}");
+    Check(saved.GetProperty("Port").GetInt32() == 0, "dedicated port value preserved");
+    Console.WriteLine($"PASS: {saved.EnumerateObject().Count()} strategy fields round-tripped, including port.");
+    Check(!reply.GetProperty("strategy").GetProperty("IPv6").GetBoolean(), "IPv6 setting saved");
+    var config = JsonDocument.Parse(await current.Control.GetStringAsync("configs")).RootElement;
+    Check(config.GetProperty("unified-delay").GetBoolean() && !config.GetProperty("tcp-concurrent").GetBoolean() &&
+        !config.GetProperty("ipv6").GetBoolean() && config.GetProperty("keep-alive-interval").GetInt32() == 25 &&
+        config.GetProperty("keep-alive-idle").GetInt32() == 25, "runtime config after strategy save");
+    Check(desktop.ProbePeriod(0, 0) == 7 && desktop.ProbePeriod(1, 0) == 13 &&
+        desktop.ProbePeriod(2, 2) == 360, "independent backup periods and ordinary backoff");
+    Check(desktop.BackgroundLimit == 2, "background limit uses foreground cap");
+    lowPower = true;
+    Check(desktop.BackgroundLimit == 1 && desktop.ReduceProbes, "low power throttles background work");
+    lowPower = false;
+    await Send(new { op = "strategySave", generation, request = 42, strategy = new { Mode = "stable", KeepAliveIdle = 2 } });
+    Check(!(await WaitFor(v => Kind(v, "strategyReply"))).GetProperty("saved").GetBoolean(), "reject invalid idle");
+    await Send(new { op = "strategySave", generation, request = 43, strategy = new { Mode = "stable", KeepAliveSeconds = 0 } });
+    Check((await WaitFor(v => Kind(v, "strategyReply"))).GetProperty("saved").GetBoolean(), "reset strategy");
+    var reset = JsonDocument.Parse(await current.Control.GetStringAsync("configs")).RootElement;
+    Check(reset.GetProperty("keep-alive-idle").GetInt32() == initial.GetProperty("keep-alive-idle").GetInt32() &&
+        reset.GetProperty("tcp-concurrent").GetBoolean(), "restore original Core defaults");
+    Console.WriteLine("PASS: Core live strategy reload, keep-alive fallback/reset, two standby periods, backoff and low power cap.");
+}
+
+static async Task VerifyUnifiedDelayAsync(string executable, CancellationToken token)
+{
+    await using var fixture = new LocalProxy(false, token);
+    var nodes = new[] { new Dictionary<string, object> { ["name"] = "M1", ["type"] = "http",
+        ["server"] = "127.0.0.1", ["port"] = fixture.Port } };
+    await using var process = await CoreProcess.StartAsync(executable, nodes, token);
+    var client = new CoreDelayClient(process.Control);
+    var url = new Uri("http://fixture.invalid/probe");
+    var reused = await client.MeasureAsync("M1", url, token);
+    Check(fixture.Reused == 1, "unified delay requires a second HEAD");
+    var off = TestWire.Encode(new { proxies = nodes, rules = new[] { "MATCH,M1" } });
+    using var patch = new StringContent(TestWire.Encode(new { payload = off }), Encoding.UTF8, "application/json");
+    using var response = await process.Control.PutAsync("configs", patch, token);
+    response.EnsureSuccessStatusCode();
+    var cold = await client.MeasureAsync("M1", url, token);
+    Check(fixture.Reused == 1 && cold >= 95 && reused < cold, "cold vs reused response timing");
+    Console.WriteLine($"PASS: same Core and fixture with unified delay disabled measured {cold} ms.");
+    Console.WriteLine($"PASS: unified delay with 100 ms initial and 12 ms reused response measured {reused} ms.");
+}
+
+static async Task CheckFailoverAsync(string executable, CancellationToken token)
+{
+    await using var primary = new LocalProxy(false, token) { Reject = true };
+    await using var other = new LocalProxy(false, token);
+    await using var standby = new LocalProxy(false, token);
+    var yaml = $$"""
+        proxies:
+          - {name: 香港一, type: http, server: 127.0.0.1, port: {{primary.Port}} }
+          - {name: 日本一, type: http, server: 127.0.0.1, port: {{other.Port}} }
+          - {name: 香港二, type: http, server: 127.0.0.1, port: {{standby.Port}} }
+        """;
+    await using var session = new DesktopSession(executable, new Uri("http://fixture.invalid/probe"));
+    JsonElement state = default;
+    string? preview = null;
+    session.Message += raw =>
+    {
+        var value = TestWire.Parse(raw);
+        if (Kind(value, "intake") && value.GetProperty("data").TryGetProperty("token", out var ticket))
+            preview = ticket.GetString();
+        if (value.TryGetProperty("lines", out _)) state = value;
+    };
+    Task SendLocal(object command) => session.HandleAsync(TestWire.Encode(command));
+    await SendLocal(new { op = "ready" });
+    await SendLocal(new { op = "previewImport", generation = 1, request = 1, items = new[] { new { text = yaml } } });
+    Check(preview is not null, "failover fixture imported");
+    await SendLocal(new { op = "commitImport", generation = 1, request = 2, token = preview });
+    Check(!state.GetProperty("dead").GetBoolean(), "failover Core started");
+    var generation = state.GetProperty("generation").GetInt32();
+    await SendLocal(new { op = "strategySave", generation, request = 3, strategy = new {
+        Mode = "stable", SameRegion = true, StopOnExhaustion = true, FailoverFailures = 1,
+        RecoverySuccesses = 2, ProtectionMinutes = 0, CooldownMinutes = 1 } });
+    await SendLocal(new { op = "backup", generation, id = "M2" });
+    Check(state.GetProperty("preferred").ValueKind == JsonValueKind.Null, "reject different region backup");
+    var now = DateTime.UtcNow;
+    await session.MaintainRoutesAsync(now, token);
+    Check(state.GetProperty("paused").GetBoolean() && other.Requests == 0 && standby.Requests == 0, "pause on exhaustion");
+    primary.Reject = false;
+    await session.MaintainRoutesAsync(now.AddSeconds(6), token);
+    Check(state.GetProperty("paused").GetBoolean(), "wait for two recovery probes");
+    await session.MaintainRoutesAsync(now.AddSeconds(12), token);
+    Check(!state.GetProperty("paused").GetBoolean(), "original recovered");
+    await SendLocal(new { op = "backup", generation, id = "M3" });
+    primary.Reject = true;
+    await session.MaintainRoutesAsync(now.AddSeconds(30), token);
+    Check(state.GetProperty("active").GetString() == "M3" && other.Requests == 0 && standby.Reused >= 2,
+        "recheck primary and same-region backup before switching");
+    primary.Reject = false;
+    await session.MaintainRoutesAsync(now.AddSeconds(50), token);
+    Check(state.GetProperty("active").GetString() == "M3", "no automatic failback");
+    await session.NetworkChangedAsync(token);
+    Check(state.GetProperty("active").GetString() == "M3", "verify original selection after network change");
+    Console.WriteLine("PASS: strict same-region backup, exhaustion pause, consecutive recovery, verified failover and network-change retention.");
+}
 
 async Task DesktopLifecycleCheck()
 {
@@ -279,7 +419,7 @@ static async Task CheckPackagedApp(string executable, string yaml, LocalProxy sl
         foreach (var evidence in new[] { "empty home rendered", "imported three synthetic lines",
                      "cancelled an in-flight Core probe", "ran Smart download", "status menu reopened" })
             Check(output.Contains(evidence, StringComparison.Ordinal), "Missing packaged-app evidence: " + evidence);
-        Check(last.Requests == 0, "Unstarted line received a request after cancellation");
+        Check(last.Reused > 0, "packaged Core performed a second HEAD on the same connection");
         await CheckPackagedShutdownAsync(output, token);
         var restored = await RunPackagedProcessAsync(executable, "--verify-packaged-restore", fixture, token);
         Check(restored.Contains("restarted with three persisted lines and the saved favorite", StringComparison.Ordinal), "Missing packaged restart evidence");
@@ -573,7 +713,9 @@ sealed class LocalProxy : IAsyncDisposable
     private readonly CancellationTokenSource stop;
     private readonly Task run;
     private int requests;
-    private int downloadRequests;
+    private int downloadRequests, reused;
+    public volatile bool Reject;
+    public int Reused => Volatile.Read(ref reused);
     public int Port => ((IPEndPoint)server.LocalEndpoint).Port;
     public int Requests => Volatile.Read(ref requests);
     public int DownloadRequests => Volatile.Read(ref downloadRequests);
@@ -617,7 +759,21 @@ sealed class LocalProxy : IAsyncDisposable
                 Interlocked.Increment(ref requests);
                 Request.TrySetResult();
                 await Task.Delay(slow ? TimeSpan.FromSeconds(7) : TimeSpan.FromMilliseconds(100), stop.Token);
-                await stream.WriteAsync("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"u8.ToArray(), stop.Token);
+                try
+                {
+                    if (Reject)
+                    {
+                        await stream.WriteAsync("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"u8.ToArray(), stop.Token);
+                        continue;
+                    }
+                    await stream.WriteAsync("HTTP/1.1 204 No Content\r\nConnection: keep-alive\r\n\r\n"u8.ToArray(), stop.Token);
+                    if (await reader.ReadLineAsync(stop.Token) is not { } repeat || !repeat.StartsWith("HEAD /probe ")) continue;
+                    while (!string.IsNullOrEmpty(await reader.ReadLineAsync(stop.Token))) { }
+                    Interlocked.Increment(ref reused);
+                    await Task.Delay(12, stop.Token);
+                    await stream.WriteAsync("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"u8.ToArray(), stop.Token);
+                }
+                catch (IOException) { /* Single-request clients may close after the first HEAD. */ }
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }

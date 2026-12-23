@@ -17,7 +17,7 @@ public sealed partial class DesktopSession
     private static readonly string[] HealthFullHosts = ["status.claude.com", "chatgpt.com"];
 
     private int healthSeconds;
-    private bool healthReference = true, healthRunning, healthNoticeSent;
+    private bool healthReference, healthRunning, healthNoticeSent;
     private DateTime healthAt, healthFullAt, healthDue, nextHealthNotice;
     private readonly ExitBook exitBook = new() { Limit = ExitHistoryLimit };
     private readonly Dictionary<string, ExitProbe> healthSamples = new(StringComparer.Ordinal);
@@ -109,9 +109,14 @@ public sealed partial class DesktopSession
     {
         var line = lines.FirstOrDefault(item => item.Id == id);
         if (line is null) return "id:" + id;
-        var node = JsonNodes.FromMap(line.Config);
+        return line.Identity;
+    }
+
+    private static string NodeSignature(string type, Dictionary<string, object> config)
+    {
+        var node = JsonNodes.FromMap(config);
         node.Remove("name");
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(line.Type + "|" + node.ToJsonString()));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(type + "|" + node.ToJsonString()));
         return Convert.ToHexString(hash, 0, 16);
     }
 

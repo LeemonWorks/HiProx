@@ -77,22 +77,16 @@ public sealed partial class DesktopSession
         var filters = traffic.Exclude.ToHashSet();
         var words = traffic.Keywords.Split([',', '，', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var seen = new HashSet<string>();
-        var signatures = nodes.ToDictionary(line => line.Id, line =>
-        {
-            var node = JsonNodes.FromMap(line.Config);
-            node.Remove("name");
-            return node.ToJsonString();
-        });
-        var blocked = nodes.Where(line => filters.Contains("地区/" + line.Region)).Select(line => signatures[line.Id]).ToHashSet();
+        var blocked = nodes.Where(line => filters.Contains("地区/" + line.Region)).Select(line => line.Identity).ToHashSet();
         var names = origins.ToDictionary(source => source.Key, source => source.Name);
         var rejected = new HashSet<string>();
         foreach (var line in nodes)
         {
-            if (blocked.Contains(signatures[line.Id]) || filters.Contains("协议/" + line.Type) ||
+            if (blocked.Contains(line.Identity) || filters.Contains("协议/" + line.Type) ||
                 filters.Contains($"节点/{names[line.SourceKey]}/{line.Name}") ||
                 words.Any(word => line.Name.Contains(word, StringComparison.OrdinalIgnoreCase)) ||
                 filters.Contains("提示信息") && Regex.IsMatch(line.Name, "流量|重置|到期|更新订阅|剩余|过期|官网") ||
-                filters.Contains("重复节点") && !seen.Add(signatures[line.Id]))
+                filters.Contains("重复节点") && !seen.Add(line.Identity))
                 rejected.Add(line.Id);
         }
         return rejected;

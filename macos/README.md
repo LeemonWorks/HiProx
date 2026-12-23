@@ -29,7 +29,7 @@ node --test view-test.cjs rules-test.cjs udp-risk-test.cjs
 
 | 主机 | 命令 | 产物 |
 |---|---|---|
-| Apple Silicon | `bash macos/package.sh arm64` | `macos/dist/HiProx-macOS-5.1.2-build5-arm64.dmg` |
-| Intel | `bash macos/package.sh x64` | `macos/dist/HiProx-macOS-5.1.2-build5-x64.dmg` |
+| Apple Silicon | `bash macos/package.sh arm64` | `macos/dist/HiProx-macOS-5.1.2-build6-arm64.dmg` |
+| Intel | `bash macos/package.sh x64` | `macos/dist/HiProx-macOS-5.1.2-build6-x64.dmg` |
 
 这两条命令是内部构建入口。CI 挂载最终 DMG，检查安装入口和说明，再从镜像复制 App 运行。自动化驱动 WKWebView 完成导入、测速取消与智能下载，检查关窗、菜单栏重开和退出清理，并重启包内 App 验证加密配置恢复。自动化使用临时密钥测试配置加密与恢复，真实钥匙串提示还需对应 Mac 上验收。Apple Silicon 和 Intel 各运行一次。报告以运行器实际系统版本为准，最低部署版本不代表已通过该系统的兼容性测试。

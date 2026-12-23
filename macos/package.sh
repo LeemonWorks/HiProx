@@ -24,7 +24,7 @@ if [[ $(go env GOVERSION) != go1.26.12 ]]; then
     exit 2
 fi
 
-artifact="HiProx-macOS-5.1.2-build5-$1.dmg"
+artifact="HiProx-macOS-5.1.2-build6-$1.dmg"
 if [[ -e "$output/$artifact" || -e "$output/$artifact.sha256" ]]; then
     echo "Output already exists. Choose a new output directory." >&2
     exit 2
@@ -71,6 +71,13 @@ test "$(lipo -archs "$temp/hiprox-core")" = "$machine"
 
 unzip -p "$temp/inputs.zip" vendor/Country.mmdb > "$app/Contents/Resources/Country.mmdb"
 test -s "$app/Contents/Resources/Country.mmdb"
+icons="$temp/HiProx.iconset"
+mkdir "$icons"
+for size in 16 32 128 256 512; do
+    cp "$root/brand/$size.png" "$icons/icon_${size}x${size}.png"
+    cp "$root/brand/$((size * 2)).png" "$icons/icon_${size}x${size}@2x.png"
+done
+iconutil -c icns "$icons" -o "$app/Contents/Resources/HiProx.icns"
 mkdir -p "$app/Contents/Helpers"
 install -m 755 "$temp/hiprox-core" "$app/Contents/Helpers/hiprox-core"
 xcrun clang -arch "$machine" -mmacosx-version-min=15.0 -Wall -Werror -O2 \
@@ -82,8 +89,9 @@ codesign --verify --deep --strict "$app"
 
 image="$temp/image"
 mkdir "$image"
-ditto "$app" "$image/HiProx.Mac.app"
+ditto "$app" "$image/HiProx.app"
 ln -s /Applications "$image/Applications"
+cp "$root/macos/打不开？打开隐私与安全性.webloc" "$image/"
 cp "$root/macos/安装与使用说明.txt" "$image/安装与使用说明.txt"
-hdiutil create -srcfolder "$image" -volname "HiProx Mac" -fs HFS+ -format UDZO "$output/$artifact"
+hdiutil create -srcfolder "$image" -volname "将 HiProx 拖到 Applications" -fs HFS+ -format UDZO "$output/$artifact"
 (cd "$output" && shasum -a 256 "$artifact" > "$artifact.sha256")

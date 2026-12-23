@@ -253,7 +253,7 @@ public sealed partial class DesktopSession
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception error) when (IsProfileError(error) || error is HttpRequestException or OperationCanceledException or System.ComponentModel.Win32Exception)
         {
-            if (message.HasValue) IntakeError(message.Value, error is IOException && error.Message.StartsWith("HiProx Core", StringComparison.Ordinal)
+            if (message.HasValue) IntakeError(message.Value, error is IOException && (error.Message.StartsWith("HiProx Core", StringComparison.Ordinal) || error.InnerException is System.Net.Sockets.SocketException)
                 ? error.Message : "无法应用订阅或保存配置，旧缓存仍可使用。");
             else Publish("未能更新已保存的线路。");
         }

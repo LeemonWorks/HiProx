@@ -19,6 +19,7 @@ public sealed partial class DesktopSession
     private DateTime monitorAt;
     private JsonArray connectionRows = new();
     private long monitorUp, monitorDown;
+    private DateTime rateSampleAt;
 
     private async Task DiagnosticCommandAsync(string op, JsonElement message)
     {
@@ -122,6 +123,35 @@ public sealed partial class DesktopSession
         }
     }
 
+    private async Task VerifyNetworkPathAsync(CoreProcess current, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        if (current.TunActive || smartDns || StrategyDns("NodeDns").Length > 0)
+        {
+            var answer = await QueryDnsAsync(current, DnsProbe.Hosts[2], "node", timeout.Token).ConfigureAwait(false);
+            if (!DnsAnswered(answer)) throw new IOException("节点 DNS 实时复核失败，检查解析器后重试。");
+        }
+        if (!current.TunActive) return;
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, UseCookies = false, AllowAutoRedirect = false });
+        var fallback = AlternateTarget();
+        var targets = fallback is null ? new[] { MeasurementTarget } : new[] { MeasurementTarget, fallback };
+        foreach (var url in targets)
+        {
+            using var probe = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+            probe.CancelAfter(TimeSpan.FromSeconds(StrategyNumber("MainTimeoutSeconds")));
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Head, url);
+                using var result = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, probe.Token).ConfigureAwait(false);
+                if (result.StatusCode == HttpStatusCode.NoContent) return;
+            }
+            catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
+            { token.ThrowIfCancellationRequested(); }
+        }
+        throw new IOException("TUN 应用连通性复核失败，请检查 DNS 与路由。");
+    }
+
     private static bool DnsAnswered(JsonObject result) => result["Answer"] is JsonArray { Count: > 0 };
 
     private static async Task<JsonObject> QueryDnsAsync(CoreProcess process, string host, string? group, CancellationToken token)
@@ -140,7 +170,7 @@ public sealed partial class DesktopSession
         var policy = new JsonObject();
         foreach (var suffix in dnsSuffixes.Split(' ', StringSplitOptions.RemoveEmptyEntries)) policy["+." + suffix] = applied[0];
         foreach (var suffix in new[] { "lan", "local", "localhost", "home.arpa", "in-addr.arpa", "ip6.arpa" }) policy["+." + suffix] = "system";
-        dns["enhanced-mode"] = "redir-host";
+        dns["enhanced-mode"] ??= "redir-host";
         dns["cache-algorithm"] = "arc";
         dns["nameserver"] = JsonNodes.FromStrings([applied[1]]);
         dns["nameserver-policy"] = policy;
@@ -215,10 +245,12 @@ public sealed partial class DesktopSession
 
     private async Task RefreshMonitorAsync(CancellationToken token)
     {
-        if (!monitorVisible || monitorPaused || core is not { } current) { monitorFresh = false; return; }
+        if (core is not { } current) { monitorFresh = false; return; }
+        var details = !windowHidden && monitorVisible && !monitorPaused;
+        if (!details && !Connected) { monitorFresh = false; return; }
         try
         {
-            using var response = await current.Control.GetAsync("connections", token).ConfigureAwait(false);
+            using var response = await current.Control.GetAsync(details ? "connections" : "connections?summary=1", token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var data = JsonNode.Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false))!.AsObject();
             var next = new JsonArray();
@@ -239,20 +271,28 @@ public sealed partial class DesktopSession
             }
             lock (sync)
             {
-                connectionRows = next;
-                monitorAt = DateTime.UtcNow;
+                var instant = DateTime.UtcNow;
+                var elapsed = (instant - rateSampleAt).TotalSeconds;
+                rateSampleAt = instant;
+                if (details) { connectionRows = next; monitorAt = instant; }
                 var previousUp = monitorUp;
                 var previousDown = monitorDown;
                 monitorUp = data["uploadTotal"]?.GetValue<long>() ?? 0;
                 monitorDown = data["downloadTotal"]?.GetValue<long>() ?? 0;
+                if (elapsed > 0 && elapsed < 90)
+                {
+                    rateDown = Math.Max(0, monitorDown - previousDown) / elapsed;
+                    rateUp = Math.Max(0, monitorUp - previousUp) / elapsed;
+                    if (rateDown + rateUp >= 512 * 1024) quietUntil = instant.AddSeconds(8);
+                }
                 var stamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 3600 * 3600;
                 var last = trafficHistory.GetValueOrDefault(stamp);
                 trafficHistory[stamp] = (last.Down + Math.Max(0, monitorDown - previousDown),
                     last.Up + Math.Max(0, monitorUp - previousUp));
                 foreach (var expired in trafficHistory.Keys.Where(hour => hour < stamp - 30 * 86400).ToArray())
                     trafficHistory.Remove(expired);
-                monitorFresh = true;
-                monitorEpoch++;
+                monitorFresh = details;
+                if (details) monitorEpoch++;
             }
         }
         catch (Exception error) when (error is HttpRequestException or JsonException or InvalidOperationException) { monitorFresh = false; }
@@ -334,7 +374,7 @@ public sealed partial class DesktopSession
         dnsPicks = Strings(saved["picks"]);
         siteHosts = Strings(saved["sites"]);
         sitePins = Strings(saved["pins"]);
-        siteInterval = saved["siteInterval"]?.GetValue<int>() ?? 0;
+        siteInterval = saved["siteInterval"]?.GetValue<int>() ?? 30;
         siteTimeout = saved["siteTimeout"]?.GetValue<int>() ?? 6;
     }
 

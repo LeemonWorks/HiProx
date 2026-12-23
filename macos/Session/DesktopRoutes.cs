@@ -17,15 +17,18 @@ public sealed partial class DesktopSession
     private readonly Dictionary<string, Quality> routeQuality = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTime> coolingRoutes = new(StringComparer.Ordinal);
     private readonly Policy routePolicy = new();
+    private readonly Engine ranking = new();
+    private readonly HashSet<string> failedPrimaries = [];
+    private string? challenger;
     private JsonObject strategy = NewStrategy();
     private string? preferredBackup, secondaryBackup;
     private bool routePaused;
-    private DateTime lastHealthTick, nextRoutineProbe;
+    private DateTime lastHealthTick;
     private static JsonObject NewStrategy()
     {
         var settings = new JsonObject
         {
-            ["Mode"] = "manual", ["SameRegion"] = false, ["StopOnExhaustion"] = false, ["DownloadMinutes"] = 0,
+            ["Mode"] = "stable", ["SameRegion"] = false, ["StopOnExhaustion"] = false, ["DownloadMinutes"] = 0,
             ["TcpConcurrent"] = true, ["IPv6"] = true, ["TestUrl"] = "", ["AlternateUrl"] = "",
             ["Dns"] = "", ["NodeDns"] = "", ["TunStack"] = "mixed", ["Port"] = 0
         };
@@ -37,31 +40,62 @@ public sealed partial class DesktopSession
     private int StrategyNumber(string key) => strategy[key]!.GetValue<int>();
     private bool StrategyBool(string key) => strategy[key]!.GetValue<bool>();
 
-    private void StrategyCommand(JsonElement message, bool save)
+    private async Task StrategyCommandAsync(JsonElement message, bool save)
     {
         string? error = null;
         if (save)
         {
             var previous = strategy;
+            var applied = false;
+            var selection = routePaused ? "REJECT" : active;
             try
             {
                 if (!message.TryGetProperty("strategy", out var value) || value.ValueKind != JsonValueKind.Object)
                     throw new InvalidDataException("缺少线路策略设置");
-                strategy = ReadStrategy(value);
+                if (speedStop is not null || siteStop is not null)
+                    throw new InvalidDataException("请先结束测速或网站检测。");
+                var next = ReadStrategy(value);
+                bool Changed(string key) => !JsonNode.DeepEquals(previous[key], next[key]);
+                var tunChanged = Changed("TunStack") || Changed("Mtu") || Changed("UdpTimeout") || Changed("IPv6");
+                var reload = tunChanged || Changed("Dns") || Changed("NodeDns") || Changed("KeepAliveSeconds") ||
+                    Changed("KeepAliveIdle") || Changed("TcpConcurrent");
+                if (tunChanged && core?.TunActive == true)
+                    throw new InvalidDataException("更改虚拟网卡参数需要重新授权。请先关闭 TUN，保存后再开启。");
+                strategy = next;
                 strategy["Port"] = previous["Port"]!.DeepClone();
                 VaultSnapshotBeforeChange("routing");
+                if (reload && core is not null)
+                {
+                    await core.ReconfigureAsync(CoreSettings(), selection, lifetime.Token).ConfigureAwait(false);
+                    applied = true;
+                }
                 SaveProfile(sources, lines, active, pinned);
                 routePolicy.Selected(DateTime.UtcNow, StrategyNumber("ProtectionMinutes"));
-                nextRoutineProbe = default;
+                if (Changed("TestUrl") || Changed("AlternateUrl"))
+                {
+                    routeQuality.Clear();
+                    delays.Clear();
+                }
+                if (Changed("DownloadMinutes")) nextScheduledDownload = default;
+                lastHealthTick = default;
                 Publish("线路策略已保存。");
             }
-            catch (InvalidDataException failure) { strategy = previous; error = failure.Message; }
-            catch (Exception failure) when (IsProfileError(failure)) { strategy = previous; error = "线路策略未能保存。"; }
+            catch (Exception failure) when (IsProfileError(failure) || failure is HttpRequestException or OperationCanceledException)
+            {
+                strategy = previous;
+                error = failure is InvalidDataException ? failure.Message : "线路策略未能应用。";
+                if (applied && core is not null)
+                {
+                    try { await core.ReconfigureAsync(CoreSettings(), selection, lifetime.Token).ConfigureAwait(false); }
+                    catch (Exception rollback) when (rollback is HttpRequestException or OperationCanceledException)
+                    { error = "内核未确认恢复旧策略，请重新打开 HiProx。"; }
+                }
+            }
         }
         Send(new JsonObject
         {
             ["kind"] = "strategyReply", ["request"] = Int(message, "request"), ["error"] = error,
-            ["saved"] = save && error is null, ["strategy"] = strategy.DeepClone(), ["online"] = core is not null
+            ["saved"] = save && error is null, ["strategy"] = strategy.DeepClone(), ["online"] = core is null ? null : JsonValue.Create(System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable())
         });
     }
 
@@ -70,6 +104,9 @@ public sealed partial class DesktopSession
         var settings = NewStrategy();
         var port = Int(value, "Port");
         if (port is >= 1024 and <= 65535) settings["Port"] = port;
+        foreach (var field in new[] { "Mode", "TestUrl", "AlternateUrl", "Dns", "NodeDns", "TunStack" })
+            if (value.TryGetProperty(field, out var supplied) && supplied.ValueKind != JsonValueKind.String)
+                throw new InvalidDataException($"线路策略参数 {field} 格式无效");
         var mode = String(value, "Mode");
         if (mode is not null && !Modes.Contains(mode)) throw new InvalidDataException("无效的线路策略");
         if (mode is not null) settings["Mode"] = mode;
@@ -90,7 +127,7 @@ public sealed partial class DesktopSession
             settings[key] = input.GetBoolean();
         }
         var minutes = Int(value, "DownloadMinutes");
-        if (minutes >= 0)
+        if (value.TryGetProperty("DownloadMinutes", out _))
         {
             if (minutes is not (0 or 60 or 180 or 360)) throw new InvalidDataException("下载测速间隔无效");
             settings["DownloadMinutes"] = minutes;
@@ -101,7 +138,7 @@ public sealed partial class DesktopSession
             if (key is "Dns" or "NodeDns")
             {
                 var values = text.Split([',', '，', ' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
-                if (values.Length > 4 || values.Any(server => !IPAddress.TryParse(server, out _) && !ValidEndpoint(server, true)))
+                if (values.Length > 4 || values.Any(server => server.Length > 512 || !IPAddress.TryParse(server, out _) && !ValidEndpoint(server, true)))
                     throw new InvalidDataException("DNS 最多填写 4 个 IP 地址或 HTTPS DoH URL");
                 settings[key] = string.Join(", ", values);
             }
@@ -130,7 +167,7 @@ public sealed partial class DesktopSession
     private void ChangeBackup(JsonElement message, string op)
     {
         var id = String(message, "id");
-        if (op is "backup" or "backup2" && (id == active || !lines.Any(line => line.Id == id)))
+        if (op is "backup" or "backup2" && (id == active || !BackupOrder(false).Contains(id)))
         {
             Publish("请选择当前主线以外的备用线路。");
             return;
@@ -145,97 +182,167 @@ public sealed partial class DesktopSession
         SaveAndPublish("备用线路设置已保存。");
     }
 
-    private IEnumerable<string> BackupOrder() =>
-        new[] { preferredBackup, secondaryBackup }.OfType<string>()
-            .Concat(lines.OrderByDescending(line => routeQuality.GetValueOrDefault(line.Id)?.Score ?? 0).Select(line => line.Id))
-            .Where(id => id != active && !excluded.Contains(id) && lines.Any(line => line.Id == id &&
-                (!traffic.Strict || traffic.Region.Length == 0 || line.Region == traffic.Region)))
-            .Distinct(StringComparer.Ordinal);
+    private IEnumerable<string> BackupOrder(bool restrictToConfigured = true)
+    {
+        var original = lines.FirstOrDefault(line => line.Id == active);
+        var region = original?.Region;
+        var eligible = lines.Where(line => line.Id != active && !excluded.Contains(line.Id) &&
+            line.Identity != original?.Identity &&
+            (!restrictToConfigured || !StrategyBool("StopOnExhaustion") || line.Id == preferredBackup || line.Id == secondaryBackup) &&
+            (!traffic.Strict || traffic.Region.Length == 0 || line.Region == traffic.Region) &&
+            (!StrategyBool("SameRegion") || region is not (null or "其他") && region == line.Region));
+        return eligible.OrderByDescending(line => line.Id == preferredBackup)
+            .ThenByDescending(line => line.Id == secondaryBackup)
+            .ThenByDescending(line => line.Region == traffic.Region)
+            .ThenByDescending(line => routeQuality.GetValueOrDefault(line.Id)?.Score ?? 0)
+            .DistinctBy(line => line.Identity).Select(line => line.Id);
+    }
 
-    private async Task MaintainRoutesAsync(DateTime now, CancellationToken token)
+    internal int ProbePeriod(int slot, int failures)
+    {
+        if (slot >= 2) return Math.Min(3600, StrategyNumber("OrdinarySeconds") * (1 + Math.Min(3, failures)));
+        var seconds = StrategyNumber(slot == 0 ? "Backup1Seconds" : "Backup2Seconds");
+        return routePaused ? Math.Min(10, seconds) : Math.Min(120, seconds * Math.Clamp(failures, 1, 4));
+    }
+
+    internal int BackgroundLimit => ReduceProbes ? 1 : Math.Min(probeParallel, StrategyNumber("BackgroundParallel"));
+
+    internal async Task MaintainRoutesAsync(DateTime now, CancellationToken token)
     {
         if (core is not { } current || active is not { } main || speedStop is not null) return;
+        if (allowMaintenance && !System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()) return;
         if (lastHealthTick != default && now - lastHealthTick > TimeSpan.FromSeconds(70))
         {
             foreach (var quality in routeQuality.Values) quality.ResetFailureStreak();
             routePolicy.ResetImprovement();
         }
-        lastHealthTick = now;
-        var health = await ProbeRouteAsync(current, main, token).ConfigureAwait(false);
+        var failures = routeQuality.GetValueOrDefault(main)?.ConfirmedFailures ?? 0;
+        var tick = routePaused ? 5 : failures > 0 && pinned is null && StrategyMode != "manual"
+            ? Math.Min(15, failures + 2) : probeInterval;
+        var mainDue = now - lastHealthTick >= TimeSpan.FromSeconds(tick);
+        var standbyIds = BackupOrder().ToArray();
+        var background = ReduceProbes && failures == 0 ? Array.Empty<string>() : standbyIds;
+        var candidates = background.Select((id, slot) => (Id: id, Slot: slot, Quality: routeQuality.GetValueOrDefault(id)))
+            .Where(item => (!ReduceProbes || item.Slot < 2) && (item.Quality is null ||
+                now - item.Quality.LastAt >= TimeSpan.FromSeconds(ProbePeriod(item.Slot, item.Quality.Failures))))
+            .OrderBy(item => item.Slot < 2 ? item.Slot : 2)
+            .ThenBy(item => item.Quality?.LastAt ?? default)
+            .Take(BackgroundLimit).Select(item => item.Id).ToArray();
+        if (!mainDue && candidates.Length == 0) return;
+        if (mainDue) lastHealthTick = now;
+        var ids = mainDue ? candidates.Prepend(main).ToArray() : candidates;
+        var samples = await Task.WhenAll(ids.Select(async id =>
+            (Id: id, Delay: await RouteDelayAsync(current, id, token).ConfigureAwait(false)))).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        foreach (var sample in samples) RecordRoute(sample.Id, sample.Delay, now);
+        if (!routeQuality.TryGetValue(main, out var health)) return;
         if (routePaused && health.ConsecutiveSuccesses >= StrategyNumber("RecoverySuccesses"))
         {
             await SwitchVerifiedAsync(current, main, now, token).ConfigureAwait(false);
             return;
         }
         if (pinned is not null || StrategyMode == "manual") { Publish(); return; }
-        var limit = StrategyNumber("FailoverFailures");
-        if (health.Failed(DateTime.UtcNow, limit))
+        bool Available(string id) => !coolingRoutes.TryGetValue(id, out var until) || (until <= now &&
+            routeQuality.GetValueOrDefault(id)?.ConsecutiveSuccesses >= StrategyNumber("RecoverySuccesses"));
+        if (mainDue && health.Failed(now, StrategyNumber("FailoverFailures")))
         {
-            if (await ProbeRouteAsync(current, main, token).ConfigureAwait(false) is { LastMs: > 0 }) { Publish(); return; }
-            foreach (var id in BackupOrder().Where(id => coolingRoutes.GetValueOrDefault(id) <= now).Take(2))
+            if ((await ProbeRouteAsync(current, main, token).ConfigureAwait(false)).LastMs > 0) { Publish(); return; }
+            foreach (var id in standbyIds.Where(Available)
+                .Where(key => !routePaused || routeQuality.GetValueOrDefault(key)?.ConsecutiveSuccesses >= StrategyNumber("RecoverySuccesses"))
+                .OrderByDescending(id => routeQuality.GetValueOrDefault(id)?.Ready(now) == true).Take(2))
             {
                 var standby = await ProbeRouteAsync(current, id, token).ConfigureAwait(false);
                 if (standby.LastMs <= 0) continue;
                 await SwitchVerifiedAsync(current, id, now, token).ConfigureAwait(false);
-                coolingRoutes[main] = now.AddMinutes(StrategyNumber("CooldownMinutes"));
+                if (active == id)
+                {
+                    coolingRoutes[main] = now.AddMinutes(StrategyNumber("CooldownMinutes"));
+                    failedPrimaries.Add(main);
+                    if (preferredBackup == id) preferredBackup = main;
+                    if (secondaryBackup == id) secondaryBackup = main;
+                    SaveAndPublish();
+                }
                 return;
             }
             if (!routePaused && StrategyBool("StopOnExhaustion"))
             {
-                try { await current.SelectLineAsync("REJECT", token).ConfigureAwait(false); routePaused = true; }
-                catch (HttpRequestException) { Publish("内核未确认暂停失败线路。"); return; }
+                await current.SelectLineAsync("REJECT", token).ConfigureAwait(false);
+                routePaused = true;
             }
         }
-        else if (health.LastMs > 0 && !routePaused && StrategyMode is "performance" or "speed" or "latency" &&
-            routePolicy.CanOptimize(now) && now >= nextRoutineProbe)
+        else if (health.Ready(now) && !routePaused && StrategyMode is "performance" or "speed" or "latency" &&
+                 routePolicy.CanOptimize(now))
         {
-            nextRoutineProbe = now.AddSeconds(StrategyNumber("Backup1Seconds"));
-            var id = BackupOrder().FirstOrDefault(candidate => coolingRoutes.GetValueOrDefault(candidate) <= now);
-            if (id is not null)
+            ranking.Strategy = (StrategyMode, StrategyNumber("OrdinarySeconds"));
+            var origin = RankLine(main, now);
+            var winner = BackupOrder().Where(key => Available(key) && !failedPrimaries.Contains(key) &&
+                    routeQuality.GetValueOrDefault(key)?.Ready(now) == true)
+                .Select(key => (Id: key, Gain: ranking.Gain(origin, RankLine(key, now), now)))
+                .Where(item => item.Gain.HasValue)
+                .OrderByDescending(item => item.Id == challenger).ThenByDescending(item => item.Gain)
+                .ThenBy(item => item.Id, StringComparer.Ordinal).FirstOrDefault();
+            challenger = winner.Id;
+            if (challenger is null) routePolicy.ResetImprovement();
+            else if (routePolicy.Improved(health, routeQuality[challenger], now))
             {
-                var candidate = await ProbeRouteAsync(current, id, token).ConfigureAwait(false);
-                var better = candidate.LastMs > 0 && (StrategyMode switch
-                {
-                    "latency" => candidate.RecentLatency < health.RecentLatency * .8,
-                    "speed" => BetterDownload(main, id),
-                    _ => candidate.Score >= health.Score + 5
-                });
-                if (better && routePolicy.Improved(health, candidate, DateTime.UtcNow))
-                    await SwitchVerifiedAsync(current, id, now, token).ConfigureAwait(false);
-                else if (!better) routePolicy.ResetImprovement();
+                var id = challenger;
+                challenger = null;
+                routePolicy.ResetImprovement();
+                var verified = await ProbeRouteAsync(current, id, token).ConfigureAwait(false);
+                if (verified.LastMs > 0 && ranking.Gain(origin, RankLine(id, DateTime.UtcNow), DateTime.UtcNow).HasValue)
+                    await SwitchVerifiedAsync(current, id, DateTime.UtcNow, token).ConfigureAwait(false);
             }
         }
         Publish();
     }
 
-    private bool BetterDownload(string main, string candidate)
+    private Engine.Line RankLine(string id, DateTime now)
     {
-        if (!lastDownloads.TryGetValue(main, out var old) || !lastDownloads.TryGetValue(candidate, out var next) ||
-            old.Result.LowConfidence || next.Result.LowConfidence ||
-            DateTime.UtcNow - old.At > TimeSpan.FromHours(6) || DateTime.UtcNow - next.At > TimeSpan.FromHours(6) ||
-            old.Result.Speed is not { } speed || next.Result.Speed is not { } improved) return false;
-        return improved >= Math.Max(speed + .1, speed * 1.25);
+        var download = lastDownloads.GetValueOrDefault(id);
+        var speed = download is not null && !download.Result.LowConfidence && now - download.At <= SpeedMeasurement.SpeedFreshness
+            ? download.Result.Speed : null;
+        return new Engine.Line(routeQuality[id], JournalOf(id), speed);
+    }
+
+    private Uri MeasurementTarget => strategy["TestUrl"]!.GetValue<string>() is { Length: > 0 } custom ? new Uri(custom) : target;
+
+    private async Task<int> MeasureDelayAsync(CoreDelayClient client, string id, CancellationToken token)
+    {
+        var primary = MeasurementTarget;
+        var alternate = strategy["AlternateUrl"]!.GetValue<string>();
+        if (alternate.Length == 0 && strategy["TestUrl"]!.GetValue<string>().Length == 0 && allowMaintenance)
+            alternate = "https://cp.cloudflare.com/generate_204";
+        try { return await client.MeasureAsync(id, primary, token).ConfigureAwait(false); }
+        catch (ProbeFailedException)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!Uri.TryCreate(alternate, UriKind.Absolute, out var fallback) ||
+                fallback.IdnHost.Equals(primary.IdnHost, StringComparison.OrdinalIgnoreCase)) throw;
+            return await new CoreDelayClient(core!.Control, StrategyNumber("MainTimeoutSeconds") * 1000).MeasureAsync(id, fallback, token).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<int> RouteDelayAsync(CoreProcess current, string id, CancellationToken token)
+    {
+        var client = new CoreDelayClient(current.Control, (id == active ? StrategyNumber("MainTimeoutSeconds") : probeTimeout) * 1000);
+        try { return await MeasureDelayAsync(client, id, token).ConfigureAwait(false); }
+        catch (ProbeFailedException) { return 0; }
+    }
+
+    private Quality RecordRoute(string id, int delay, DateTime now)
+    {
+        if (!routeQuality.TryGetValue(id, out var quality)) routeQuality[id] = quality = new Quality();
+        quality.Add(delay, now, confirmed: true);
+        JournalOf(id).Sample(delay, now);
+        exitDirty = true;
+        delays[id] = delay == 0 ? null : delay;
+        return quality;
     }
 
     private async Task<Quality> ProbeRouteAsync(CoreProcess current, string id, CancellationToken token)
     {
-        if (!routeQuality.TryGetValue(id, out var quality)) routeQuality[id] = quality = new Quality();
-        var delay = 0;
-        var client = new CoreDelayClient(current.Control, (id == active ? StrategyNumber("MainTimeoutSeconds") : probeTimeout) * 1000);
-        var configured = strategy["TestUrl"]!.GetValue<string>();
-        var alternate = strategy["AlternateUrl"]!.GetValue<string>();
-        foreach (var url in new[] { configured.Length == 0 ? target : new Uri(configured),
-                    alternate.Length == 0 ? new Uri("https://cp.cloudflare.com/generate_204") : new Uri(alternate) }.Distinct())
-        {
-            try { delay = await client.MeasureAsync(id, url, token).ConfigureAwait(false); break; }
-            catch (Exception error) when (error is HttpRequestException or IOException or JsonException or InvalidDataException or OperationCanceledException)
-            { token.ThrowIfCancellationRequested(); }
-        }
-        quality.Add(delay, DateTime.UtcNow, confirmed: true);
-        JournalOf(id).Sample(delay, DateTime.UtcNow);
-        exitDirty = true;
-        delays[id] = delay == 0 ? null : delay;
-        return quality;
+        var delay = await RouteDelayAsync(current, id, token).ConfigureAwait(false);
+        return RecordRoute(id, delay, DateTime.UtcNow);
     }
 
     private async Task SwitchVerifiedAsync(CoreProcess current, string id, DateTime now, CancellationToken token)
@@ -253,6 +360,7 @@ public sealed partial class DesktopSession
 
     private JsonObject SaveRouting() => new()
     {
+        ["failedPrimaries"] = JsonNodes.FromStrings(failedPrimaries),
         ["strategy"] = strategy.DeepClone(), ["preferred"] = preferredBackup, ["secondary"] = secondaryBackup
     };
 
@@ -261,6 +369,8 @@ public sealed partial class DesktopSession
         if (saved["routing"] is not JsonObject routing) return;
         using var document = JsonDocument.Parse(routing["strategy"]!.ToJsonString());
         strategy = ReadStrategy(document.RootElement);
+        failedPrimaries.Clear();
+        failedPrimaries.UnionWith(Strings(routing["failedPrimaries"]));
         preferredBackup = routing["preferred"]?.GetValue<string>();
         secondaryBackup = routing["secondary"]?.GetValue<string>();
     }

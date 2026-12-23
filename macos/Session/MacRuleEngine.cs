@@ -91,6 +91,8 @@ public static class MacRuleEngine
         var rules = new List<string>();
         foreach (var entry in Ordered(user, remote, mode))
         {
+            if (entry.Source == ServiceSource && google is null && Array.IndexOf(ServiceSuffixes, entry.Rule.Value) < 6)
+                continue;
             var destination = entry.Source == ServiceSource
                 ? (Array.IndexOf(ServiceSuffixes, entry.Rule.Value) < 6 ? google : ai) : null;
             rules.Add(destination is null ? Entry(entry.Rule) : $"DOMAIN-SUFFIX,{entry.Rule.Value},{destination}");

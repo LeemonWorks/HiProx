@@ -320,6 +320,8 @@ public sealed partial class DesktopSession
         lastDownloads.Clear();
         routeQuality.Clear();
         coolingRoutes.Clear();
+        failedPrimaries.Clear();
+        failedPrimaries.UnionWith(Strings(plan.Profile["routing"]?["failedPrimaries"]));
         routePaused = false;
         speedHistory.Clear();
         RestoreSpeed(plan.Profile["speed"]);

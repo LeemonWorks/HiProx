@@ -9,8 +9,31 @@ public sealed partial class DesktopSession
     private int probeParallel = 12, probeTimeout = 3, probeInterval = 15;
     private bool connectOnStart, notifyExit = true, warnUsage = true;
     private JsonObject appearance = new() { ["Color"] = "#7652da", ["Density"] = "standard",
-        ["Quota"] = 10, ["Days"] = 3, ["History"] = 60, ["HideFull"] = true };
+        ["Quota"] = 15, ["Days"] = 7, ["Shortcut"] = "k", ["TrayRate"] = true, ["History"] = 60, ["HideFull"] = true };
     private string scene = "standard";
+    private string networkId = "", networkLabel = "未识别网络";
+    private JsonObject networkScenes = new();
+    public Func<bool>? LowPowerMode { get; init; }
+
+    private void IdentifyNetwork()
+    {
+        if (!allowMaintenance) return;
+        try
+        {
+            var network = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                .Where(item => item.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up &&
+                    item.NetworkInterfaceType is System.Net.NetworkInformation.NetworkInterfaceType.Ethernet
+                        or System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211)
+                .Select(item => (item.Name, Gateway: item.GetIPProperties().GatewayAddresses.FirstOrDefault()?.Address))
+                .FirstOrDefault(item => item.Gateway is not null);
+            if (network.Gateway is null) { networkId = ""; networkLabel = "未识别网络"; return; }
+            networkLabel = network.Name;
+            networkId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{network.Name}|{network.Gateway}")));
+        }
+        catch (Exception e) when (e is System.Net.NetworkInformation.NetworkInformationException or PlatformNotSupportedException)
+        { networkId = ""; networkLabel = "未识别网络"; }
+        finally { scene = networkScenes[networkId]?.GetValue<string>() ?? "standard"; }
+    }
     public Func<bool>? LoginEnabled { get; init; }
     public Action<bool>? SetLoginEnabled { get; init; }
 
@@ -25,7 +48,7 @@ public sealed partial class DesktopSession
 
     private JsonObject SavePreferences() => new()
     {
-        ["appearance"] = appearance.DeepClone(), ["scene"] = scene,
+        ["appearance"] = appearance.DeepClone(), ["scene"] = scene, ["networks"] = networkScenes.DeepClone(),
         ["parallel"] = probeParallel, ["timeout"] = probeTimeout, ["interval"] = probeInterval,
         ["autoUpdates"] = automaticUpdates, ["connect"] = connectOnStart, ["notify"] = notifyExit, ["warn"] = warnUsage
     };
@@ -33,7 +56,10 @@ public sealed partial class DesktopSession
     private void RestorePreferences(JsonObject profile)
     {
         if (profile["preferences"] is not JsonObject saved) return;
-        if (saved["appearance"] is JsonObject prefs) appearance = prefs.DeepClone().AsObject();
+        if (saved["appearance"] is JsonObject prefs)
+            foreach (var option in prefs) appearance[option.Key] = option.Value?.DeepClone();
+        exitBook.Limit = Math.Clamp(appearance["History"]!.GetValue<int>(), 1, 500);
+        networkScenes = saved["networks"]?.DeepClone().AsObject() ?? new JsonObject();
         scene = saved["scene"]?.GetValue<string>() ?? "standard";
         probeParallel = Math.Clamp(saved["parallel"]?.GetValue<int>() ?? 12, 2, 24);
         probeTimeout = Math.Clamp(saved["timeout"]?.GetValue<int>() ?? 3, 2, 8);
@@ -59,6 +85,9 @@ public sealed partial class DesktopSession
                 updated[index] = updated[index] with { Hours = value };
             }
         }
+        foreach (var (field, min, max) in new[] { ("Quota", 0, 100), ("Days", 0, 365), ("History", 1, 500) })
+            if (ui.TryGetProperty(field, out _) && (Int(ui, field) < min || Int(ui, field) > max))
+            { Publish("请检查流量、到期或历史条数设置。"); return; }
         VaultSnapshotBeforeChange("settings");
         if (String(ui, "Theme") is "system" or "light" or "dark") theme = String(ui, "Theme")!;
         if (String(ui, "Language") is "zh" or "tw" or "en") language = String(ui, "Language")!;
@@ -71,7 +100,13 @@ public sealed partial class DesktopSession
             if (ui.TryGetProperty(field, out _)) appearance[field] = Bool(ui, field);
         foreach (var field in new[] { "Quota", "Days", "History" })
             if (Int(ui, field) is >= 0 and <= 10000) appearance[field] = Int(ui, field);
-        if (String(message, "scene") is "standard" or "pause" or "metered") scene = String(message, "scene")!;
+        exitBook.Limit = appearance["History"]!.GetValue<int>();
+        if (String(message, "scene") is "standard" or "pause" or "metered")
+        {
+            scene = String(message, "scene")!;
+            if (scene == "standard") networkScenes.Remove(networkId);
+            else if (networkId != "") networkScenes[networkId] = scene;
+        }
         sources = updated;
         pending = null;
         nextSourceAttempt.Clear();

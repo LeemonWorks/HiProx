@@ -33,7 +33,7 @@ static int run(char *const args[]) {
            WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
-static int provision(int peer, int isolated) {
+static int provision(int peer, int isolated, char *mtu) {
     int fd = socket(PF_SYSTEM, SOCK_DGRAM, SYSPROTO_CONTROL);
     struct ctl_info info = {0};
     strlcpy(info.ctl_name, UTUN_CONTROL_NAME, sizeof(info.ctl_name));
@@ -48,7 +48,7 @@ static int provision(int peer, int isolated) {
     if (getsockopt(fd, SYSPROTO_CONTROL, UTUN_OPT_IFNAME, name, &length) < 0 ||
         strncmp(name, "utun", 4) != 0) return 1;
     if (!run((char *[]){"/sbin/ifconfig", name, "inet", "198.18.0.1", "198.18.0.2",
-                        "netmask", "255.255.255.252", "mtu", "1500", "up", NULL}) ||
+                        "netmask", "255.255.255.252", "mtu", mtu, "up", NULL}) ||
         !run((char *[]){"/sbin/ifconfig", name, "inet6", "fdfe:dcba:9876::1",
                         "prefixlen", "126", "alias", NULL})) return 1;
 
@@ -76,9 +76,12 @@ static int provision(int peer, int isolated) {
 }
 
 int main(int argc, char **argv) {
-    int isolated = argc == 4 && strcmp(argv[3], "--isolated") == 0;
-    if ((!isolated && argc != 3) || geteuid() != 0 || strncmp(argv[1], "/private/tmp/hiprox-", 20) != 0)
+    int isolated = argc == 5 && strcmp(argv[4], "--isolated") == 0;
+    if ((!isolated && argc != 4) || geteuid() != 0 || strncmp(argv[1], "/private/tmp/hiprox-", 20) != 0)
         return 2;
+    char *end;
+    long mtu = strtol(argv[3], &end, 10);
+    if (*end || mtu < 1280 || mtu > 9000 || strspn(argv[3], "0123456789") != strlen(argv[3])) return 2;
     alarm(30);
     struct sockaddr_un addr = {.sun_family = AF_UNIX, .sun_len = sizeof(addr)};
     if (strlcpy(addr.sun_path, argv[1], sizeof(addr.sun_path)) >= sizeof(addr.sun_path)) return 2;
@@ -88,5 +91,5 @@ int main(int argc, char **argv) {
     socklen_t len = sizeof(pid);
     if (getsockopt(peer, SOL_LOCAL, LOCAL_PEERPID, &pid, &len) < 0 ||
         pid <= 1 || pid != atoi(argv[2])) return 1;
-    return provision(peer, isolated);
+    return provision(peer, isolated, argv[3]);
 }

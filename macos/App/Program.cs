@@ -52,6 +52,16 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
         """;
     private const string MacControls = """
         (() => {
+          const hero = window.clayHero;
+          window.clayHero = function(...args) {
+            return hero(...args)
+              .replace('添加来源', '导入订阅')
+              .replace('支持订阅链接、本地 YAML 和单个节点。', '粘贴 HTTPS 订阅链接，或选择本地配置文件。')
+              .replace('等待线路验证', '选一条线路')
+              .replace('导入后会自动探测候选线路，可在线路页查看结果。', '在「线路」查看延迟，选择可用的主线路。')
+              .replace('开启流量接管', '打开系统代理')
+              .replace('线路就绪后，在首页手动开启系统代理，或按需开启 TUN。', '回到首页点电源按钮，按 macOS 提示确认即可。');
+          };
           const originalUpdate = window.appUpdateEntry;
           window.appUpdateEntry = () => originalUpdate().replace('自行下载 HiProx-Setup.exe，退出 HiProx 后运行安装包，可升级或修复同版本。','选择与芯片匹配的 DMG，退出 HiProx 后拖入「应用程序」替换旧版。');
           window.uninstallPrompt = () => panel('卸载 HiProx', '<p>先退出 HiProx，再把「应用程序」中的 HiProx 移入废纸篓。本机配置与快照会保留。</p>' + btn('退出并恢复网络','exitPanel()', 'solid block') + btn('取消','hide()','outline block'));
@@ -139,6 +149,10 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
     {
         if (verifyInitialState) MacSystemProxy.VerifyFields();
         var resources = NSBundle.MainBundle.ResourcePath!;
+        var icon = new NSImage(Path.Combine(resources, "HiProx.icns"));
+        if (icon is null || !icon.IsValid) throw new IOException("无法加载 HiProx 图标");
+        NSApplication.SharedApplication.ApplicationIconImage = icon;
+        if (verifyInitialState) Console.WriteLine("PASS: AppKit loaded the HiProx application icon.");
         var view = NSUrl.FromFilename(Path.Combine(resources, "app.html"));
         IProfileStore? storage = verificationFixture is { } fixture
             ? new EncryptedProfileStore(fixture + ".profile", _ => File.ReadAllBytes(fixture + ".key"))
@@ -150,6 +164,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             systemProxy: verifyInitialState ? null : new MacSystemProxy(MacProfile.Open("proxy-session.bin")))
         {
             VaultFiles = verifyInitialState ? null : new MacVaultFiles(),
+            LowPowerMode = () => NSProcessInfo.ProcessInfo.LowPowerModeEnabled,
             LoginEnabled = verifyInitialState ? null : () => SMAppService.MainApp.Status == SMAppServiceStatus.Enabled,
             SetLoginEnabled = enabled =>
             {
@@ -179,7 +194,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             ContentView = web,
             MinSize = new CGSize(700, 510)
         };
-        windowClose = new WindowClose(window);
+        windowClose = new WindowClose(window, session);
         window.Delegate = windowClose;
         window.Center();
         AddMenus();
@@ -220,9 +235,24 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
         NSApplication.SharedApplication.MainMenu = main;
 
         status = NSStatusBar.SystemStatusBar.CreateStatusItem(NSStatusItemLength.Variable);
-        if (status.Button is { } button) button.Title = "HiProx";
+        if (status.Button is { } button)
+        {
+            var image = new NSImage(Path.Combine(NSBundle.MainBundle.ResourcePath!, "HiProx.icns"));
+            if (image is not null)
+            {
+                image.Size = new CGSize(18, 18);
+                button.Image = image;
+                button.ToolTip = "HiProx";
+            }
+            else button.Title = "HiProx";
+        }
         var statusMenu = new NSMenu("HiProx");
         statusMenu.AddItem(new NSMenuItem("打开 HiProx", (_, _) => Open()));
+        statusMenu.AddItem(NSMenuItem.SeparatorItem);
+        proxyMenu = new NSMenuItem("开启系统代理", (_, _) => SendMenu("power"));
+        statusMenu.AddItem(proxyMenu);
+        routeMenu = new NSMenu("切换线路");
+        statusMenu.AddItem(new NSMenuItem("切换线路") { Submenu = routeMenu });
         statusMenu.AddItem(NSMenuItem.SeparatorItem);
         statusMenu.AddItem(new NSMenuItem("退出 HiProx", (_, _) => Quit()));
         status.Menu = statusMenu;
@@ -231,6 +261,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
     private void Open()
     {
         if (terminating) return;
+        session?.SetWindowVisible(true);
         window?.MakeKeyAndOrderFront(this);
         NSApplication.SharedApplication.Activate();
     }
@@ -256,6 +287,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             if (terminating || web is null) return;
             if (!verifyInitialState && json.Contains("\"generation\"", StringComparison.Ordinal))
                 UpdateDesktopStatus(json);
+            if (json.StartsWith("{\"kind\":\"menuStatus\"", StringComparison.Ordinal)) return;
             var script = $"window.hiproxReceive({json});";
             if (verifyInitialState && !startupVerified)
             {
@@ -379,10 +411,11 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
         }
     }
 
-    private sealed class WindowClose(NSWindow owner) : NSWindowDelegate
+    private sealed class WindowClose(NSWindow owner, DesktopSession desktop) : NSWindowDelegate
     {
         public override bool WindowShouldClose(NSObject sender)
         {
+            desktop.SetWindowVisible(false);
             owner.OrderOut(sender);
             return false;
         }

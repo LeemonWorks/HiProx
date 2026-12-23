@@ -289,7 +289,7 @@ public sealed partial class DesktopSession
             exitPeriod = period is 0 or 30 or 60 or 120 or 300 ? period : 0;
             var monitor = Number(saved["monitor"]);
             healthSeconds = monitor is 0 or 15 or 30 or 60 or 120 ? monitor : 30;
-            healthReference = saved["reference"]?.GetValue<bool>() ?? true;
+            healthReference = saved["reference"]?.GetValue<bool>() ?? false;
             if (saved["book"] is JsonObject book)
             {
                 var limit = Number(book["limit"]);

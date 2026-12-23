@@ -12,6 +12,7 @@ public sealed partial class DesktopSession : IAsyncDisposable
     private sealed record Line(string Id, string Name, string Type, Dictionary<string, object> Config, string SourceKey, string Alias = "")
     {
         public string Region { get; } = RegionOf(Name);
+        public string Identity { get; } = NodeSignature(Type, Config);
     }
     private readonly string executable;
     private readonly Uri target;
@@ -42,6 +43,7 @@ public sealed partial class DesktopSession : IAsyncDisposable
     private readonly Dictionary<string, int?> delays = new();
     public event Action<string>? Message;
     public event Action<string>? CopyRequested;
+    internal CoreProcess? CurrentCore => core;
     public int? CoreProcessId { get { lock (sync) return core?.ProcessId; } }
 
     public DesktopSession(string executable, Uri? target = null, IProfileStore? profileStore = null,
@@ -146,7 +148,7 @@ public sealed partial class DesktopSession : IAsyncDisposable
                     break;
                 case "strategyStatus":
                 case "strategySave":
-                    StrategyCommand(message, op == "strategySave");
+                    await StrategyCommandAsync(message, op == "strategySave").ConfigureAwait(false);
                     break;
                 case "previewImport":
                     await PreviewAsync(message).ConfigureAwait(false);
@@ -254,6 +256,8 @@ public sealed partial class DesktopSession : IAsyncDisposable
                     await Task.Run(() => VaultCommandAsync(vaultOp, message)).ConfigureAwait(false);
                     break;
                 case "speedViewport":
+                    SetSpeedViewport(message);
+                    break;
                 case "error":
                     break;
                 default:
@@ -261,6 +265,8 @@ public sealed partial class DesktopSession : IAsyncDisposable
                     break;
             }
         }
+        catch (Exception error) when (error is HttpRequestException or IOException or UnauthorizedAccessException or OperationCanceledException)
+        { Publish(error is IOException ? error.Message : "本次操作未完成，请检查网络与系统授权。"); }
         finally { commands.Release(); }
     }
 
@@ -282,10 +288,14 @@ public sealed partial class DesktopSession : IAsyncDisposable
         }
         try
         {
-            var delay = await new CoreDelayClient(current.Control, probeTimeout * 1000).MeasureAsync(id, target, lifetime.Token).ConfigureAwait(false);
+            var delay = await MeasureDelayAsync(new CoreDelayClient(current.Control, StrategyNumber("MainTimeoutSeconds") * 1000), id, lifetime.Token).ConfigureAwait(false);
             await current.SelectLineAsync(id, lifetime.Token).ConfigureAwait(false);
             active = id;
+            failedPrimaries.Clear();
+            coolingRoutes.Remove(id);
             pinned = pin ? id : null;
+            routePaused = false;
+            routePolicy.Selected(DateTime.UtcNow, StrategyNumber("ProtectionMinutes"));
             delays[id] = delay;
             SaveAndPublish(pin ? "主线路已固定。" : "主线路已切换。");
         }
@@ -297,6 +307,16 @@ public sealed partial class DesktopSession : IAsyncDisposable
     }
 
     private readonly Queue<string> events = new();
+    private bool windowHidden;
+    public void SetWindowVisible(bool visible)
+    {
+        lock (sync)
+        {
+            if (disposed || windowHidden == !visible) return;
+            windowHidden = !visible;
+            if (visible) Publish();
+        }
+    }
 
     private void Publish(string? notice = null)
     {
@@ -306,6 +326,19 @@ public sealed partial class DesktopSession : IAsyncDisposable
             {
                 events.Enqueue($"{DateTime.Now:HH:mm:ss} · {notice}");
                 while (events.Count > 160) events.Dequeue();
+            }
+            if (!Connected) { startedCapture = default; rateDown = rateUp = 0; }
+            else if (startedCapture == default) startedCapture = DateTime.UtcNow;
+            if (windowHidden)
+            {
+                var selected = lines.FirstOrDefault(line => line.Id == active);
+                Send(new JsonObject
+                {
+                    ["kind"] = "menuStatus", ["generation"] = generation, ["ui"] = UiPreferences(),
+                    ["on"] = Connected, ["system"] = ownedSystemProxy, ["tun"] = core?.TunActive == true,
+                    ["active"] = active, ["lineName"] = selected?.Name, ["down"] = Rate(rateDown), ["up"] = Rate(rateUp)
+                });
+                return;
             }
             var state = new JsonObject
             {
@@ -325,7 +358,10 @@ public sealed partial class DesktopSession : IAsyncDisposable
                 ["pinned"] = pinned,
                 ["googleLine"] = ServiceLine(traffic.Google, lines, excluded),
                 ["aiLine"] = ServiceLine(traffic.AI, lines, excluded),
-                ["networkLabel"] = "本机代理",
+                ["networkLabel"] = networkLabel,
+                ["rateDown"] = rateDown, ["rateUp"] = rateUp,
+                ["down"] = Rate(rateDown), ["up"] = Rate(rateUp),
+                ["seconds"] = Connected ? (int)(DateTime.UtcNow - startedCapture).TotalSeconds : 0,
                 ["port"] = JsonNodes.Value(core?.ProxyPort),
                 ["supportUrl"] = SupportAddress,
                 ["legacyBuild"] = true, ["updateVersion"] = availableVersion, ["releaseNotes"] = updateNotes,
@@ -429,14 +465,17 @@ public sealed partial class DesktopSession : IAsyncDisposable
         Publish();
         try
         {
-            var settings = CoreSettings();
+            var settings = CoreSettings(tun: enable);
             settings["mixed-port"] = 0;
             candidate = await CoreProcess.StartAsync(executable, lines.Select(line => line.Config).ToArray(),
                 lifetime.Token, settings, prepareTun: enable).ConfigureAwait(false);
             var selection = routePaused ? "REJECT" : active;
             await candidate.SelectLineAsync(selection, lifetime.Token).ConfigureAwait(false);
             if (enable)
-                await candidate.EnableTunAsync(executable, selection, strategy["TunStack"]!.GetValue<string>(), lifetime.Token).ConfigureAwait(false);
+            {
+                await candidate.EnableTunAsync(executable, selection, strategy["TunStack"]!.GetValue<string>(), StrategyNumber("Mtu"), StrategyNumber("UdpTimeout"), lifetime.Token).ConfigureAwait(false);
+                await VerifyNetworkPathAsync(candidate, lifetime.Token).ConfigureAwait(false);
+            }
             if (ownedSystemProxy && systemProxy is not null)
                 await systemProxy.SetAsync(candidate.ProxyPort).ConfigureAwait(false);
             lock (sync)
@@ -446,6 +485,7 @@ public sealed partial class DesktopSession : IAsyncDisposable
                 generation++;
             }
             await previous.DisposeAsync().ConfigureAwait(false);
+            ResetNetworkMeasurements();
             if (StrategyNumber("Port") != 0)
                 await SetRuntimePortAsync(StrategyNumber("Port")).ConfigureAwait(false);
             notice = enable ? "TUN 虚拟网卡已开启。" : "TUN 已关闭。";

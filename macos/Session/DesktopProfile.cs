@@ -56,7 +56,7 @@ public sealed partial class DesktopSession
             homeLayout = saved["home"]?.GetValue<string>() ?? homeLayout;
             theme = saved["theme"]?.GetValue<string>() ?? theme;
             language = saved["language"]?.GetValue<string>() ?? language;
-            autoRefresh = saved["autoRefresh"]?.GetValue<bool>() ?? false;
+            autoRefresh = saved["autoRefresh"]?.GetValue<bool>() ?? true;
             foreach (var id in saved["favorites"]!.AsArray().Select(value => value!.GetValue<string>()))
                 if (restoredLines.Any(line => line.Id == id)) favorites.Add(id);
             lineNumber = restoredLines.Select(line => int.TryParse(line.Id.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : 0)

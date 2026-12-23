@@ -3,6 +3,8 @@ using System.Net.Http;
 
 namespace HiProx.PhaseOne;
 
+public sealed class ProbeFailedException(HttpStatusCode code) : HttpRequestException("线路探测未通过", null, code);
+
 // Calls the authenticated loopback core API. The injected client already owns the
 // loopback base address and auth headers; a failed probe throws instead of returning an old sample.
 public sealed class CoreDelayClient(HttpClient client, int timeoutMs = 3000)
@@ -20,6 +22,19 @@ public sealed class CoreDelayClient(HttpClient client, int timeoutMs = 3000)
             + "&timeout=" + timeoutMs + "&strict=1&expected=204";
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        if (response.StatusCode is HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)
+        {
+            try
+            {
+                using var error = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
+                if (error.RootElement.ValueKind == JsonValueKind.Object && error.RootElement.TryGetProperty("message", out var message) &&
+                    message.ValueKind == JsonValueKind.String && (response.StatusCode, message.GetString()) is
+                    (HttpStatusCode.ServiceUnavailable, "An error occurred in the delay test") or
+                    (HttpStatusCode.GatewayTimeout, "Timeout"))
+                    throw new ProbeFailedException(response.StatusCode);
+            }
+            catch (JsonException error) { throw new HttpRequestException("内核探测接口返回无效内容", error, response.StatusCode); }
+        }
         if (response.StatusCode != HttpStatusCode.OK)
             throw new HttpRequestException("core delay probe failed: HTTP " + (int)response.StatusCode, null, response.StatusCode);
 

@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../QualityRanking.cs" Link="QualityRanking.cs" />
     <Compile Include="../../engine/Policy.cs" Link="Policy.cs" />
     <Compile Include="../../engine/SiteCatalog.cs" Link="SiteCatalog.cs" />
     <Compile Include="../../DnsProbe.cs" Link="DnsProbe.cs" />
@@ -17,6 +18,7 @@
     <PackageDownload Include="QRCoder" Version="[1.9.0]" />
     <Reference Include="QRCoder"><HintPath>$(NuGetPackageRoot)/qrcoder/1.9.0/lib/netstandard1.3/QRCoder.dll</HintPath></Reference>
     <InternalsVisibleTo Include="HiProx.PhaseOne.Integration" />
+    <InternalsVisibleTo Include="HiProx.Mac" />
     <ProjectReference Include="../Shared/HiProx.PhaseOne.csproj" />
   </ItemGroup>
 </Project>
