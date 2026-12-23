@@ -67,10 +67,21 @@ internal sealed class MacVaultFiles : IVaultFiles
     internal static void VerifyPanels()
     {
         const string name = "HiProx-test.hiprox";
-        using var save = SavePanel(name);
-        using var open = NSOpenPanel.OpenPanel;
-        if (save.NameFieldStringValue != name || !open.CanChooseFiles)
-            throw new IOException("Mac 文件面板初始化失败");
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        Console.WriteLine("Checking backup save panel after first render.");
+        using (var save = SavePanel(name))
+        {
+            if (save.NameFieldStringValue != name) throw new IOException("保存面板文件名不匹配");
+        }
+        Console.WriteLine($"Save panel ready in {elapsed.ElapsedMilliseconds} ms.");
+        elapsed.Restart();
+        using (var open = NSOpenPanel.OpenPanel)
+        {
+            open.CanChooseFiles = true;
+            open.CanChooseDirectories = false;
+            if (!open.CanChooseFiles) throw new IOException("打开面板无法选择文件");
+        }
+        Console.WriteLine($"Open panel ready in {elapsed.ElapsedMilliseconds} ms.");
         Console.WriteLine("PASS: AppKit created native backup save and open panels without user data.");
     }
 

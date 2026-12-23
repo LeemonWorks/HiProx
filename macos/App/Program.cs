@@ -14,11 +14,12 @@ internal static class Program
         var restore = args is ["--verify-packaged-restore", _];
         var fixture = args is ["--verify-packaged-flow" or "--verify-packaged-restore", var path] ? Path.GetFullPath(path) : null;
         var verifyInitialState = fixture is not null || args is ["--verify-initial-state"];
-        if (verifyInitialState) _ = MacDesktop.WatchInitialStateAsync();
+
         NSApplication.Init();
         var application = NSApplication.SharedApplication;
         application.ActivationPolicy = NSApplicationActivationPolicy.Regular;
         using var desktop = new MacDesktop(verifyInitialState, fixture, restore);
+        if (verifyInitialState) _ = desktop.WatchInitialStateAsync();
         application.Delegate = desktop;
         application.Run();
     }
@@ -120,22 +121,23 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
     private DesktopSession? session;
     private bool terminating;
     private bool shutdownComplete;
-    private bool startupVerified;
+    private volatile bool startupVerified;
 
-    internal static async Task WatchInitialStateAsync()
+    internal async Task WatchInitialStateAsync()
     {
         await Task.Delay(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
-        Console.Error.WriteLine("FAIL: packaged application verification exceeded 60 seconds.");
+        if (startupVerified && verificationFixture is null)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+            Console.Error.WriteLine("FAIL: native file panel verification timed out after startup.");
+        }
+        else Console.Error.WriteLine("FAIL: packaged application verification exceeded 60 seconds.");
         Environment.Exit(1);
     }
 
     public override void DidFinishLaunching(NSNotification notification)
     {
-        if (verifyInitialState)
-        {
-            MacSystemProxy.VerifyFields();
-            if (verificationFixture is null) MacVaultFiles.VerifyPanels();
-        }
+        if (verifyInitialState) MacSystemProxy.VerifyFields();
         var resources = NSBundle.MainBundle.ResourcePath!;
         var view = NSUrl.FromFilename(Path.Combine(resources, "app.html"));
         IProfileStore? storage = verificationFixture is { } fixture
@@ -277,7 +279,22 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
                             return;
                         }
                         Console.WriteLine("PASS: packaged AppKit/WKWebView ready, initial state received and empty home rendered.");
-                        if (verificationFixture is null) Environment.Exit(0);
+                        if (verificationFixture is null)
+                        {
+                            BeginInvokeOnMainThread(() =>
+                            {
+                                try
+                                {
+                                    MacVaultFiles.VerifyPanels();
+                                    Environment.Exit(0);
+                                }
+                                catch (Exception failure)
+                                {
+                                    Console.Error.WriteLine("FAIL: native panels: " + failure);
+                                    Environment.Exit(1);
+                                }
+                            });
+                        }
                         else _ = VerifyPackagedFlowAsync(verificationFixture);
                         return;
                     }
