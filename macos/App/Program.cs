@@ -131,7 +131,11 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
 
     public override void DidFinishLaunching(NSNotification notification)
     {
-        if (verifyInitialState) MacSystemProxy.VerifyFields();
+        if (verifyInitialState)
+        {
+            MacSystemProxy.VerifyFields();
+            if (verificationFixture is null) MacVaultFiles.VerifyPanels();
+        }
         var resources = NSBundle.MainBundle.ResourcePath!;
         var view = NSUrl.FromFilename(Path.Combine(resources, "app.html"));
         IProfileStore? storage = verificationFixture is { } fixture

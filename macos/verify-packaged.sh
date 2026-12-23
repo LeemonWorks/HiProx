@@ -72,6 +72,9 @@ done
 [[ -s $app/Contents/Resources/app.html ]] || { echo "Bundle has no rendered UI resource." >&2; exit 1; }
 
 "$app/Contents/MacOS/$executable" --verify-initial-state 2>&1 | tee "$verification/startup.txt"
+if [[ $package == *.dmg ]]; then
+    grep -F 'AppKit created native backup save and open panels' "$verification/startup.txt" >/dev/null
+fi
 grep -F 'initial state received and empty home rendered' "$verification/startup.txt" >/dev/null
 
 cd "$root"

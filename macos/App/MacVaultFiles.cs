@@ -55,14 +55,28 @@ internal sealed class MacVaultFiles : IVaultFiles
         }
     }
 
+    private static NSSavePanel SavePanel(string suggestedName)
+    {
+        var panel = NSSavePanel.SavePanel;
+        panel.Title = suggestedName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ? "导出网络诊断报告" : "导出 HiProx 密码加密备份";
+        panel.NameFieldStringValue = suggestedName;
+        panel.CanCreateDirectories = true;
+        return panel;
+    }
+
+    internal static void VerifyPanels()
+    {
+        const string name = "HiProx-test.hiprox";
+        using var save = SavePanel(name);
+        using var open = NSOpenPanel.OpenPanel;
+        if (save.NameFieldStringValue != name || !open.CanChooseFiles)
+            throw new IOException("Mac 文件面板初始化失败");
+        Console.WriteLine("PASS: AppKit created native backup save and open panels without user data.");
+    }
+
     public string? ChooseSave(string suggestedName) => OnMain(() =>
     {
-        using var panel = new NSSavePanel
-        {
-            Title = suggestedName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ? "导出网络诊断报告" : "导出 HiProx 密码加密备份",
-            NameFieldStringValue = suggestedName,
-            CanCreateDirectories = true
-        };
+        using var panel = SavePanel(suggestedName);
         return panel.RunModal() == (nint)NSModalResponse.OK ? panel.Url?.Path : null;
     });
 
