@@ -30,6 +30,11 @@ if [[ -e "$output/$artifact" || -e "$output/$artifact.sha256" ]]; then
     exit 2
 fi
 
+# Use the same pinned Country.mmdb input as the 5.1.2 desktop build.
+curl --fail --silent --show-error --location --retry 6 --retry-all-errors --connect-timeout 15 --max-time 120 --retry-max-time 240 -o "$temp/inputs.zip" \
+    https://github.com/LeemonWorks/HiProx/releases/download/v4.1.0/HiProx-4.1.0-inputs.zip
+echo "07060a5639fa319a44151181ae3c84cb82c25b2bf1f93080555a0931838b4fd1  $temp/inputs.zip" | shasum -a 256 -c -
+
 (
     cd "$root"
     node -e 'require("node:fs").writeFileSync(process.argv[1], require("./bundle.cjs")().replaceAll("Windows x64", "macOS " + process.argv[2]).replaceAll("Windows 账户", "Mac 用户").replaceAll("仅当前 Mac 用户可恢复加密备份。","本机快照由钥匙串保护，密码备份可在 Mac 之间恢复。").replaceAll("仅当前 Mac 用户","密码保护"))' "$temp/app.html" "$machine"
@@ -64,10 +69,6 @@ test "$(lipo -archs "$app/Contents/MacOS/$executable")" = "$machine"
 test "$(lipo -archs "$temp/hiprox-core")" = "$machine"
 "$temp/hiprox-core" -v
 
-# Use the same pinned Country.mmdb input as the 5.1.2 desktop build.
-curl --fail --silent --show-error --location --retry 3 -o "$temp/inputs.zip" \
-    https://github.com/LeemonWorks/HiProx/releases/download/v4.1.0/HiProx-4.1.0-inputs.zip
-echo "07060a5639fa319a44151181ae3c84cb82c25b2bf1f93080555a0931838b4fd1  $temp/inputs.zip" | shasum -a 256 -c -
 unzip -p "$temp/inputs.zip" vendor/Country.mmdb > "$app/Contents/Resources/Country.mmdb"
 test -s "$app/Contents/Resources/Country.mmdb"
 mkdir -p "$app/Contents/Helpers"
