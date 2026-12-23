@@ -78,7 +78,24 @@ for binary in "$app/Contents/MacOS/$executable" "$app/Contents/Helpers/hiprox-co
 done
 [[ -s $app/Contents/Resources/app.html ]] || { echo "Bundle has no rendered UI resource." >&2; exit 1; }
 
-"$app/Contents/MacOS/$executable" --verify-initial-state 2>&1 | tee "$verification/startup.txt"
+"$app/Contents/MacOS/$executable" --verify-initial-state > "$verification/startup.txt" 2>&1 &
+startup_pid=$!
+(
+    sleep 45
+    if kill -0 "$startup_pid" 2>/dev/null; then
+        /usr/bin/sample "$startup_pid" 2 -file "$verification/startup-sample.txt"
+    fi
+) &
+sampler=$!
+startup_result=0
+wait "$startup_pid" || startup_result=$?
+kill "$sampler" 2>/dev/null || true
+wait "$sampler" 2>/dev/null || true
+cat "$verification/startup.txt"
+if ((startup_result != 0)); then
+    if [[ -f "$verification/startup-sample.txt" ]]; then head -n 65 "$verification/startup-sample.txt"; fi
+    exit "$startup_result"
+fi
 if [[ $package == *.dmg ]]; then
     grep -F 'AppKit backup save and open controls with a temporary file round trip' "$verification/startup.txt" >/dev/null
 fi

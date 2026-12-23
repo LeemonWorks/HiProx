@@ -17,11 +17,10 @@ jobs:
     uses: ./.github/workflows/macos-phase1-build.yml
     with:
       arch: arm64
-      runner: xcode-27
+      runner: macos-latest
       machine: arm64
-      developer-dir: /Applications/Xcode_27.3.app/Contents/Developer
-      sdk: 10.0.405
-      workload: 10.0.405.2
+      developer-dir: /Applications/Xcode_26.6.app/Contents/Developer
+      sdk: 10.0.401
 
   mac-intel:
     name: Intel native

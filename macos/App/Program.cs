@@ -313,19 +313,18 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
                         Console.WriteLine("PASS: packaged AppKit/WKWebView ready, initial state received and empty home rendered.");
                         if (verificationFixture is null)
                         {
-                            BeginInvokeOnMainThread(() =>
+                            try
                             {
-                                try
-                                {
-                                    MacVaultFiles.VerifyPanels();
-                                    Environment.Exit(0);
-                                }
-                                catch (Exception failure)
-                                {
-                                    Console.Error.WriteLine("FAIL: native panels: " + failure);
-                                    Environment.Exit(1);
-                                }
-                            });
+                                if (!NSThread.IsMain) throw new InvalidOperationException("WebKit callback is not on the AppKit thread");
+                                Console.WriteLine("Checking backup controls on the AppKit thread.");
+                                MacVaultFiles.VerifyPanels();
+                                Environment.Exit(0);
+                            }
+                            catch (Exception failure)
+                            {
+                                Console.Error.WriteLine("FAIL: native panels: " + failure);
+                                Environment.Exit(1);
+                            }
                         }
                         else _ = VerifyPackagedFlowAsync(verificationFixture);
                         return;

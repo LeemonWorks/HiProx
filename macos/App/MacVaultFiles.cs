@@ -150,8 +150,10 @@ internal sealed class MacVaultFiles : IVaultFiles
         try
         {
             var fixture = RandomNumberGenerator.GetBytes(256);
+            Console.WriteLine($"Backup temporary folder ready in {elapsed.ElapsedMilliseconds} ms.");
             using (var save = PathDialog("保存备份", path, true))
             {
+                Console.WriteLine($"Backup path dialog created in {elapsed.ElapsedMilliseconds} ms.");
                 if (save.Buttons.Length != 3 || save.Buttons[0].Title != "保存") throw new IOException("保存入口异常");
                 files.WriteFile(CheckedPath(save, true), fixture);
             }
