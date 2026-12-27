@@ -7,6 +7,7 @@
   <ItemGroup>
     <Compile Include="../../QualityRanking.cs" Link="QualityRanking.cs" />
     <Compile Include="../../engine/Policy.cs" Link="Policy.cs" />
+    <Compile Include="../../engine/SiteTransport.cs" Link="SiteTransport.cs" />
     <Compile Include="../../engine/SiteCatalog.cs" Link="SiteCatalog.cs" />
     <Compile Include="../../DnsProbe.cs" Link="DnsProbe.cs" />
     <Using Include="System.Diagnostics" />

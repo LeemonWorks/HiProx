@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 
 namespace HiProx.PhaseOne;
 
@@ -85,7 +84,7 @@ public sealed partial class DesktopSession
             if (blocked.Contains(line.Identity) || filters.Contains("协议/" + line.Type) ||
                 filters.Contains($"节点/{names[line.SourceKey]}/{line.Name}") ||
                 words.Any(word => line.Name.Contains(word, StringComparison.OrdinalIgnoreCase)) ||
-                filters.Contains("提示信息") && Regex.IsMatch(line.Name, "流量|重置|到期|更新订阅|剩余|过期|官网") ||
+                filters.Contains("提示信息") && line.IsNotice ||
                 filters.Contains("重复节点") && !seen.Add(line.Identity))
                 rejected.Add(line.Id);
         }
@@ -103,8 +102,58 @@ public sealed partial class DesktopSession
         return available.FirstOrDefault(line => line.Id == current)?.Id ?? available.FirstOrDefault()?.Id;
     }
 
-    private string? ServiceLine(string region, Line[] nodes, HashSet<string> rejected) =>
-        region.Length == 0 || routingMode != MacRuleEngine.RuleMode ? null : RegionalLine(nodes, rejected, region, null);
+    private readonly Dictionary<string, string> serviceSelections = new();
+
+    private string? ServiceLine(string region, Line[] nodes, HashSet<string> rejected)
+    {
+        if (region.Length == 0 || routingMode != MacRuleEngine.RuleMode) return null;
+        var selected = serviceSelections.GetValueOrDefault(region);
+        var eligible = nodes.Where(line => !rejected.Contains(line.Id) && !line.IsNotice &&
+            (!traffic.Strict || line.Region == region));
+        return eligible.FirstOrDefault(line => line.Id == selected)?.Id ??
+            eligible.FirstOrDefault(line => line.Region == region)?.Id ?? eligible.FirstOrDefault()?.Id;
+    }
+
+    private IEnumerable<string> ServiceRegions() => new[] { traffic.Google, traffic.AI }
+        .Where(region => region.Length > 0 && routingMode == MacRuleEngine.RuleMode).Distinct();
+
+    private async Task MaintainServicesAsync(CoreProcess current, DateTime now, CancellationToken token)
+    {
+        if (StrategyMode == "manual") return;
+        foreach (var region in ServiceRegions())
+        {
+            var id = ServiceLine(region, lines, excluded);
+            if (id is null || routeQuality.GetValueOrDefault(id) is not { } quality ||
+                !quality.Failed(now, StrategyNumber("FailoverFailures"))) continue;
+            if ((await ProbeRouteAsync(current, id, token).ConfigureAwait(false)).LastMs > 0) continue;
+            var signature = SignatureOf(id);
+            var candidates = lines.Where(line => !line.IsNotice && !excluded.Contains(line.Id) && line.Identity != signature &&
+                (!traffic.Strict || line.Region == region) && Recovered(line.Id, now))
+                .OrderByDescending(line => line.Region == region)
+                .ThenByDescending(line => routeQuality.GetValueOrDefault(line.Id)?.Score ?? 0)
+                .DistinctBy(line => line.Identity).Take(2);
+            foreach (var candidate in candidates)
+            {
+                if ((await ProbeRouteAsync(current, candidate.Id, token).ConfigureAwait(false)).LastMs <= 0) continue;
+                var previous = serviceSelections.GetValueOrDefault(region);
+                serviceSelections[region] = candidate.Id;
+                try
+                {
+                    await current.ReconfigureAsync(CoreSettings(), routePaused ? "REJECT" : active, token).ConfigureAwait(false);
+                }
+                catch
+                {
+                    if (previous is null) serviceSelections.Remove(region);
+                    else serviceSelections[region] = previous;
+                    throw;
+                }
+                Quarantine(id, now);
+                ResetSites();
+                SaveAndPublish("服务线路已验证并切换。");
+                break;
+            }
+        }
+    }
 
     private async Task TrafficCommandAsync(string op, JsonElement message)
     {
@@ -138,6 +187,7 @@ public sealed partial class DesktopSession
             active = choice;
             SaveProfile(sources, lines, active, pinned);
             duplicateRevision = 0;
+            ResetSites();
             Publish("选路与排除设置已应用。");
         }
         catch (Exception error) when (IsProfileError(error) || error is HttpRequestException or OperationCanceledException)

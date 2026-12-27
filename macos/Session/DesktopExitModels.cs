@@ -93,6 +93,10 @@ internal sealed class StabilityRecord
     public List<ExitObservation> Exits { get; set; } = new();
     public List<DateTime> Changes { get; set; } = new();
     public DateTime LastSeen { get; set; }
+    public DateTime LastFailure { get; set; }
+    internal bool Recovered(DateTime now, int minutes, int successes) => LastFailure == default ||
+        now - LastFailure >= TimeSpan.FromMinutes(minutes) && RecoveredCount >= successes;
+
     public int RecoveredCount { get; set; }
     public int? Score { get; private set; }
     public int Attempts { get; private set; }
@@ -146,7 +150,7 @@ internal sealed class StabilityRecord
             if (previous > 0) { day.Delta += Math.Abs(ms - previous); day.Pairs++; }
         }
         previous = ms;
-        RecoveredCount = ms > 0 ? Math.Min(10, RecoveredCount + 1) : 0;
+        if (LastFailure != default) RecoveredCount = ms > 0 ? Math.Min(10, RecoveredCount + 1) : 0;
         Refresh(at);
     }
 

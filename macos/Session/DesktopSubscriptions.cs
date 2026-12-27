@@ -75,11 +75,13 @@ public sealed partial class DesktopSession
             if (preview.Count != 0)
                 pending = new Pending(Guid.NewGuid().ToString("N"), nextSources.ToArray(), nextLines.ToArray(), protectedDrop);
             var rows = new JsonArray();
+            var rejected = ExcludedNodes(nextLines.ToArray(), nextSources.ToArray());
+            var seen = nextLines.Except(preview).Select(line => line.Identity).ToHashSet();
             foreach (var line in preview)
                 rows.Add((JsonNode)new JsonObject
                 {
                     ["id"] = line.Id, ["name"] = line.Name, ["type"] = line.Type, ["origin"] = nextSources.First(source => source.Key == line.SourceKey).Name,
-                    ["region"] = line.Region, ["duplicate"] = false, ["filtered"] = false
+                    ["region"] = line.Region, ["duplicate"] = !seen.Add(line.Identity), ["filtered"] = rejected.Contains(line.Id)
                 });
             Intake(message, new JsonObject
             {
@@ -104,19 +106,34 @@ public sealed partial class DesktopSession
     {
         var parsed = SubscriptionImport.Parse(body);
         errors.AddRange(parsed.Errors);
-        var ids = previous.GroupBy(line => (line.Name, line.Type, Server: line.Config.GetValueOrDefault("server")?.ToString(),
-                Port: line.Config.GetValueOrDefault("port")?.ToString()))
-            .Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.First().Id);
-        var aliases = previous.ToDictionary(line => line.Id, line => line.Alias);
-        var used = new HashSet<string>(StringComparer.Ordinal);
-        return parsed.Lines.Select(definition =>
+        var next = parsed.Lines.Select(definition =>
         {
             var name = definition["name"].ToString()!;
             var type = definition["type"].ToString()!;
-            var key = (name, type, definition.GetValueOrDefault("server")?.ToString(), definition.GetValueOrDefault("port")?.ToString());
-            var id = ids.TryGetValue(key, out var existing) && used.Add(existing) ? existing : $"M{++lineNumber}";
-            return new Line(id, name, type, new(definition) { ["name"] = id }, source.Key, aliases.GetValueOrDefault(id, ""));
+            var config = new Dictionary<string, object>(definition);
+            if (type == "hysteria2") config.TryAdd("handshake-timeout", 10);
+            return new Line("", name, type, config, source.Key);
         }).ToArray();
+        var before = previous.ToLookup(line => line.Identity);
+        var after = next.ToLookup(line => line.Identity);
+        var priorNames = previous.ToLookup(line => line.Name);
+        var nextNames = next.ToLookup(line => line.Name);
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        for (int index = 0; index < next.Length; index++)
+        {
+            var line = next[index];
+            var original = before[line.Identity].FirstOrDefault(item => item.Name == line.Name && !used.Contains(item.Id));
+            if (original is null && before[line.Identity].Count() == 1 && after[line.Identity].Count() == 1)
+            {
+                var single = before[line.Identity].First();
+                if (priorNames[single.Name].Count() == 1 && nextNames[line.Name].Count() == 1) original = single;
+            }
+            var id = original?.Id ?? $"M{++lineNumber}";
+            used.Add(id);
+            line.Config["name"] = id;
+            next[index] = line with { Id = id, Alias = original?.Alias ?? "" };
+        }
+        return next;
     }
 
     private async Task PreviewUpdateAsync(JsonElement message, bool single)
@@ -149,15 +166,15 @@ public sealed partial class DesktopSession
                     nextLines.RemoveAll(line => line.SourceKey == source.Key);
                     nextLines.AddRange(replacement);
                     nextSources[index] = updated;
-                    var oldIds = old.Select(line => line.Id).ToHashSet();
-                    var newIds = replacement.Select(line => line.Id).ToHashSet();
+                    var oldIds = old.Where(line => !line.IsNotice).Select(line => line.Identity).ToHashSet();
+                    var newIds = replacement.Where(line => !line.IsNotice).Select(line => line.Identity).ToHashSet();
                     report["nextName"] = updated.Name;
                     report["issues"] = JsonNodes.FromStrings(issues);
                     report["stats"] = new JsonObject
                     {
                         ["Before"] = old.Length, ["Accepted"] = replacement.Length, ["Rejected"] = issues.Count,
                         ["PreviousUnique"] = oldIds.Count, ["CurrentUnique"] = newIds.Count, ["Added"] = newIds.Except(oldIds).Count(),
-                        ["Removed"] = oldIds.Except(newIds).Count(), ["Duplicates"] = 0, ["Notices"] = 0, ["Protected"] = drops
+                        ["Removed"] = oldIds.Except(newIds).Count(), ["Duplicates"] = replacement.Count(line => !line.IsNotice) - newIds.Count, ["Notices"] = replacement.Count(line => line.IsNotice), ["Protected"] = drops
                     };
                 }
                 catch (InvalidDataException error)
@@ -180,10 +197,17 @@ public sealed partial class DesktopSession
         finally { importing = false; Publish(); }
     }
 
-    private bool NeedsConfirmation(Line[] before, Line[] next) =>
-        before.Length > 0 && (next.Length * 2 <= before.Length ||
-            before.Any(line => (line.Id == active || line.Id == pinned) && next.All(candidate => candidate.Id != line.Id)) ||
-            !before.Select(line => line.Type).Intersect(next.Select(line => line.Type)).Any());
+    private bool NeedsConfirmation(Line[] before, Line[] next)
+    {
+        var previous = before.Where(line => !line.IsNotice).ToArray();
+        var usable = next.Where(line => !line.IsNotice).ToArray();
+        var current = usable.Select(line => line.Identity).ToHashSet();
+        var important = new[] { active, pinned, preferredBackup, secondaryBackup,
+            ServiceLine(traffic.Google, lines, excluded), ServiceLine(traffic.AI, lines, excluded) };
+        return previous.Length > 0 && (current.Count * 2 <= previous.Select(line => line.Identity).Distinct().Count() ||
+            previous.Any(line => important.Contains(line.Id) && !current.Contains(line.Identity)) ||
+            !previous.Select(line => line.Type).Intersect(usable.Select(line => line.Type)).Any());
+    }
 
     private async Task CommitAsync(JsonElement message)
     {
@@ -194,14 +218,38 @@ public sealed partial class DesktopSession
         await ApplySourcesAsync(stage.Sources, stage.Lines, message).ConfigureAwait(false);
     }
 
+    private TrafficOptions UpdatedFilters(Source[] origins, Line[] nodes)
+    {
+        if (!traffic.Exclude.Any(label => label.StartsWith("节点/", StringComparison.Ordinal))) return traffic;
+        var oldNames = sources.ToDictionary(source => source.Key, source => source.Name);
+        var newNames = origins.ToDictionary(source => source.Key, source => source.Name);
+        var byId = nodes.ToDictionary(line => line.Id);
+        var oldLabels = lines.ToLookup(line => $"节点/{oldNames[line.SourceKey]}/{line.Name}");
+        string Label(Line line) => $"节点/{newNames[line.SourceKey]}/{line.Name}";
+        var newLabels = nodes.ToLookup(Label);
+        var filters = new HashSet<string>();
+        foreach (var label in traffic.Exclude)
+        {
+            if (!label.StartsWith("节点/", StringComparison.Ordinal)) { filters.Add(label); continue; }
+            foreach (var old in oldLabels[label])
+                if (byId.TryGetValue(old.Id, out var line) && old.Identity == line.Identity &&
+                    newLabels[Label(line)].All(other => oldLabels[label].Any(before => before.Id == other.Id && before.Identity == other.Identity)))
+                    filters.Add(Label(line));
+        }
+        return traffic with { Exclude = filters.ToArray() };
+    }
+
     private async Task ApplySourcesAsync(Source[] nextSources, Line[] nextLines, JsonElement? message)
     {
         if (speedStop is not null || siteStop is not null) { Publish("请先结束测速或站点检测。"); return; }
         importing = true;
         Publish();
         CoreProcess? candidate = null;
+        var oldTraffic = traffic;
+        var applied = false;
         try
         {
+            traffic = UpdatedFilters(nextSources, nextLines);
             var nextExcluded = ExcludedNodes(nextLines, nextSources);
             var nextActive = RegionalLine(nextLines, nextExcluded, traffic.Region, active);
             if (nextActive is null && nextLines.Length > 0) throw new InvalidDataException("没有可用候选，请减少过滤条件。");
@@ -229,6 +277,7 @@ public sealed partial class DesktopSession
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or HttpRequestException or OperationCanceledException)
             {
+                traffic = oldTraffic;
                 lock (sync) SaveProfile(sources, lines, active, pinned);
                 throw;
             }
@@ -242,6 +291,8 @@ public sealed partial class DesktopSession
                 sources = nextSources;
                 excluded = nextExcluded;
                 lines = nextLines;
+                applied = true;
+                ResetSites();
                 active = nextActive;
                 pinned = nextPinned;
                 batch = null;
@@ -259,6 +310,7 @@ public sealed partial class DesktopSession
         }
         finally
         {
+            if (!applied) traffic = oldTraffic;
             if (candidate is not null) await candidate.DisposeAsync().ConfigureAwait(false);
             importing = false;
             Publish();
@@ -285,6 +337,7 @@ public sealed partial class DesktopSession
             {
                 SaveProfile(next, lines, active, pinned);
                 sources = next;
+                pending = null;
             }
             Intake(message, new JsonObject { ["done"] = true });
         }
@@ -306,6 +359,7 @@ public sealed partial class DesktopSession
             {
                 SaveProfile(next, lines, active, pinned);
                 sources = next;
+                pending = null;
             }
             Publish("订阅备注已保存。");
         }

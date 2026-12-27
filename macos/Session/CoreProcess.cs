@@ -25,7 +25,7 @@ public sealed partial class CoreProcess : IAsyncDisposable
     {
         if (args.Data is not { } data) return;
         if (data.Contains("Start Mixed(http+socks) server error:") || data.Contains("External controller listen error:") ||
-            data.Contains("Listener hiprox-benchmark listen err:")) bindFailed = true;
+            data.Contains("Listener hiprox-site listen err:") || data.Contains("Listener hiprox-benchmark listen err:")) bindFailed = true;
     }
 
     internal static (TcpListener Tcp, UdpClient Udp) ReserveMixedPort(int port)
@@ -51,7 +51,10 @@ public sealed partial class CoreProcess : IAsyncDisposable
     public HttpClient Control { get; }
     public int ProxyPort { get; private set; }
     private int BenchmarkPort { get; }
+    private const string SiteGroup = "HiProx-Site";
+    private SiteProxy siteProxy = null!;
     public int ProcessId => process.Id;
+    internal bool Dead => stopped || process.HasExited;
 
     private CoreProcess(Process process, DirectoryInfo directory, HttpClient control, int proxyPort, int benchmarkPort, JsonObject configuration)
     {
@@ -93,6 +96,10 @@ public sealed partial class CoreProcess : IAsyncDisposable
         using var udp = pair.Udp;
         using var controller = new TcpListener(IPAddress.Loopback, 0);
         using var benchmark = new TcpListener(IPAddress.Loopback, 0);
+        using var site = new TcpListener(IPAddress.Loopback, 0);
+        site.Start();
+        var sitePort = ((IPEndPoint)site.LocalEndpoint).Port;
+        var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
         controller.Start();
         benchmark.Start();
         var proxyPort = ((IPEndPoint)proxy.LocalEndpoint).Port;
@@ -110,11 +117,18 @@ public sealed partial class CoreProcess : IAsyncDisposable
         var groups = new JsonArray();
         groups.Add((JsonNode?)Group(MainGroup));
         groups.Add((JsonNode?)Group(BenchmarkGroup));
+        groups.Add((JsonNode?)Group(SiteGroup));
         var listeners = new JsonArray();
         listeners.Add((JsonNode?)new JsonObject
         {
             ["name"] = "hiprox-benchmark", ["type"] = "http", ["listen"] = "127.0.0.1",
             ["port"] = benchmarkPort.ToString(System.Globalization.CultureInfo.InvariantCulture), ["proxy"] = BenchmarkGroup
+        });
+        listeners.Add((JsonNode)new JsonObject
+        {
+            ["name"] = "hiprox-site", ["type"] = "http", ["listen"] = "127.0.0.1",
+            ["port"] = sitePort.ToString(System.Globalization.CultureInfo.InvariantCulture), ["proxy"] = SiteGroup,
+            ["users"] = new JsonArray(new JsonObject { ["username"] = "site", ["password"] = password })
         });
         var config = new JsonObject
         {
@@ -160,6 +174,7 @@ public sealed partial class CoreProcess : IAsyncDisposable
         };
         control.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
         var core = new CoreProcess(process, directory, control, proxyPort, benchmarkPort, config);
+        core.siteProxy = new SiteProxy(sitePort, Convert.ToBase64String(Encoding.ASCII.GetBytes("site:" + password)));
         var started = false;
         try
         {
@@ -176,6 +191,7 @@ public sealed partial class CoreProcess : IAsyncDisposable
             proxy.Stop();
             controller.Stop();
             benchmark.Stop();
+            site.Stop();
             started = process.Start();
             if (!started) throw new IOException("无法启动 HiProx Core");
 
@@ -205,7 +221,7 @@ public sealed partial class CoreProcess : IAsyncDisposable
             {
                 control.Dispose();
                 process.Dispose();
-                directory.Delete(true);
+                await DeleteRuntimeDirectoryAsync(directory).ConfigureAwait(false);
                 core.RemoveTunDirectory();
             }
             throw;
@@ -213,6 +229,15 @@ public sealed partial class CoreProcess : IAsyncDisposable
     }
 
     public Task SelectLineAsync(string id, CancellationToken token) => SelectAsync(MainGroup, id, token);
+
+    internal async Task<SiteProxy> BindSiteAsync(string id, CancellationToken token)
+    {
+        await SelectAsync(SiteGroup, id, token).ConfigureAwait(false);
+        return siteProxy;
+    }
+
+    internal string SitePolicy(string host) => SiteProbe.Policy(configuration["rules"]!.AsArray()
+        .Select(row => row!.GetValue<string>()), host, Path.GetFileName(Environment.ProcessPath) ?? "");
 
     public async Task<HttpClient> OpenBenchmarkAsync(string id, CancellationToken token)
     {
@@ -338,6 +363,9 @@ public sealed partial class CoreProcess : IAsyncDisposable
                         readiness = "测速端口";
                         using var test = new TcpClient();
                         await test.ConnectAsync(IPAddress.Loopback, BenchmarkPort, token).ConfigureAwait(false);
+                        readiness = "网站检测端口";
+                        using var site = new TcpClient();
+                        await site.ConnectAsync(IPAddress.Loopback, siteProxy.Port, token).ConfigureAwait(false);
                         return;
                     }
                 }
@@ -364,7 +392,21 @@ public sealed partial class CoreProcess : IAsyncDisposable
             stopped = true;
         }
         RemoveTunDirectory();
-        directory.Refresh();
-        if (directory.Exists) directory.Delete(true);
+        await DeleteRuntimeDirectoryAsync(directory).ConfigureAwait(false);
+    }
+
+    private static async Task DeleteRuntimeDirectoryAsync(DirectoryInfo directory)
+    {
+        // File mappings can outlive process exit briefly on the Windows test host.
+        for (int attempt = 0; ; attempt++)
+        {
+            directory.Refresh();
+            if (!directory.Exists) return;
+            try { directory.Delete(true); return; }
+            catch (IOException) when (OperatingSystem.IsWindows() && attempt < 5)
+            {
+                await Task.Delay(40 << attempt).ConfigureAwait(false);
+            }
+        }
     }
 }

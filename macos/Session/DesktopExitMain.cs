@@ -61,9 +61,10 @@ public sealed partial class DesktopSession
     {
         var seconds = Int(message, "seconds");
         if (seconds is not (0 or 30 or 60 or 120 or 300)) { Publish("主线路出口检测间隔无效。"); return; }
+        var previous = exitPeriod;
         exitPeriod = seconds;
         ResetMainExit();
-        SaveAndPublish(seconds == 0 ? "主线路出口已改为手动检测。" : "主线路出口自动检测已启用。");
+        SaveAndPublish(seconds == 0 ? "主线路出口已改为手动检测。" : "主线路出口自动检测已启用。", () => exitPeriod = previous);
     }
 
     private async Task ProbeMainExitAsync(CancellationToken token)
@@ -192,10 +193,11 @@ public sealed partial class DesktopSession
     private void FlushExits(DateTime now)
     {
         exitSavedAt = now;
+        SaveQuality();
         PruneExits(now);
         if (!exitDirty) return;
         exitDirty = false;
-        SaveAndPublish();
+        SaveAndPublish(rollback: () => exitDirty = true);
     }
 
     private void PruneExits(DateTime now)
@@ -254,7 +256,7 @@ public sealed partial class DesktopSession
         return changes;
     }
 
-    private static JsonObject ExitRecord(StabilityRecord record)
+    internal static JsonObject ExitRecord(StabilityRecord record)
     {
         var days = new JsonArray();
         foreach (var day in record.Days)
@@ -276,7 +278,7 @@ public sealed partial class DesktopSession
         return new JsonObject
         {
             ["days"] = days, ["exits"] = exits, ["changes"] = changes,
-            ["seen"] = JsonValue.Create(record.LastSeen), ["recover"] = record.RecoveredCount
+            ["seen"] = JsonValue.Create(record.LastSeen), ["recover"] = record.RecoveredCount, ["failure"] = JsonValue.Create(record.LastFailure)
         };
     }
 
@@ -326,7 +328,7 @@ public sealed partial class DesktopSession
         }
     }
 
-    private static StabilityRecord ReadRecord(JsonObject row)
+    internal static StabilityRecord ReadRecord(JsonObject row)
     {
         var record = new StabilityRecord();
         if (row["days"] is JsonArray days)
@@ -348,6 +350,7 @@ public sealed partial class DesktopSession
                 if (item is JsonValue value && value.TryGetValue<DateTime>(out var change)) record.Changes.Add(change);
         record.LastSeen = Date(row["seen"]);
         record.RecoveredCount = Count(row["recover"]);
+        record.LastFailure = Date(row["failure"]);
         record.Refresh(record.LastSeen == default ? DateTime.UtcNow : record.LastSeen);
         return record;
     }

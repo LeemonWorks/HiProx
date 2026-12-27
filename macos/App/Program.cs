@@ -11,6 +11,18 @@ internal static class Program
 {
     private static void Main(string[] args)
     {
+        if (args is ["--verify-update-image", var image])
+        {
+            var arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture ==
+                System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x64";
+            var package = new DesktopSession.MacPackage(Version.Parse(DesktopSession.MacVersion), DesktopSession.MacBuild,
+                $"HiProx-macOS-{DesktopSession.MacVersion}-build{DesktopSession.MacBuild}-{arch}.dmg", "", 0, "", null);
+            if (Path.GetFileName(image) != package.Name) throw new InvalidDataException("Unexpected update filename");
+            var testFolder = Directory.CreateTempSubdirectory("HiProx-rollback-").FullName;
+            MacDesktop.CheckUpdateAsync(Path.GetFullPath(image), package, testFolder).GetAwaiter().GetResult();
+            Console.WriteLine("PASS: updater verified mounted version, build, architecture, signature and rollback app copy.");
+            return;
+        }
         var restore = args is ["--verify-packaged-restore", _];
         var fixture = args is ["--verify-packaged-flow" or "--verify-packaged-restore", var path] ? Path.GetFullPath(path) : null;
         var verifyInitialState = fixture is not null || args is ["--verify-initial-state"];
@@ -40,10 +52,6 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             removeEventListener: (...arguments_) => channel.removeEventListener(...arguments_)
           };
           window.hiproxReceive = data => {
-            if (data.kind === 'macRelease') {
-              window.webkit.messageHandlers.hiprox.postMessage(JSON.stringify({op:'appUpdateManual',generation:d.generation}));
-              return;
-            }
             if (data.kind === 'localPortReply') return window.localPortReply?.(data);
             if (data.kind === 'strategyReply') return window.strategyReply?.(data);
             channel.dispatchEvent(new MessageEvent('message', {data}));
@@ -62,8 +70,6 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
               .replace('开启流量接管', '打开系统代理')
               .replace('线路就绪后，在首页手动开启系统代理，或按需开启 TUN。', '回到首页点电源按钮，按 macOS 提示确认即可。');
           };
-          const originalUpdate = window.appUpdateEntry;
-          window.appUpdateEntry = () => originalUpdate().replace('自行下载 HiProx-Setup.exe，退出 HiProx 后运行安装包，可升级或修复同版本。','选择与芯片匹配的 DMG，退出 HiProx 后拖入「应用程序」替换旧版。');
           window.uninstallPrompt = () => panel('卸载 HiProx', '<p>先退出 HiProx，再把「应用程序」中的 HiProx 移入废纸篓。本机配置与快照会保留。</p>' + btn('退出并恢复网络','exitPanel()', 'solid block') + btn('取消','hide()','outline block'));
           window.legacyPrompt = () => go('vault');
           const wrap = window.previewIntake;
@@ -107,9 +113,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
           window.vaultSend = (op, args) => originalVaultSend(op,
             op === 'vaultUpload' ? {...args, overwrite:confirmedUpload} : args);
           const originalVault = window.vaultPage;
-          window.vaultPage = () => originalVault().replaceAll('Windows 账户', 'Mac 用户').replace('密码备份可跨设备使用', '密码备份可在 Mac 之间使用');
-          const originalSubs = window.subs;
-          window.subs = () => originalSubs().replace('由当前 Windows 账户加密保存', '使用此 Mac 的钥匙串密钥加密保存');
+          window.vaultPage = () => originalVault().replaceAll('Windows 账户', 'Mac 用户').replace('密码备份可跨设备使用', '密码备份可与 Windows 5.1.2 互导');
           const originalSpeedBudgetPanel = window.speedBudgetPanel;
           window.speedBudgetPanel = () => {
             originalSpeedBudgetPanel();
@@ -163,6 +167,10 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             downloadFixture: verificationFixture is null ? null : new Uri("http://fixture.invalid/download"),
             systemProxy: verifyInitialState ? null : new MacSystemProxy(MacProfile.Open("proxy-session.bin")))
         {
+            PrepareUpdate = PrepareMacUpdateAsync,
+            OpenOnExit = path => BeginInvokeOnMainThread(() => { pendingDmg = path; Quit(); }),
+            QualityStore = verifyInitialState ? null : MacProfile.Open("monitor-quality.bin"),
+            BudgetStore = verifyInitialState ? null : MacProfile.Open("speed-budget.bin"),
             VaultFiles = verifyInitialState ? null : new MacVaultFiles(),
             LowPowerMode = () => NSProcessInfo.ProcessInfo.LowPowerModeEnabled,
             LoginEnabled = verifyInitialState ? null : () => SMAppService.MainApp.Status == SMAppServiceStatus.Enabled,
@@ -221,6 +229,8 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
         main.AddItem(entry);
         var edit = new NSMenuItem("编辑");
         var editMenu = new NSMenu("编辑");
+        editMenu.AddItem(new NSMenuItem("撤销", new Selector("undo:"), "z"));
+        editMenu.AddItem(NSMenuItem.SeparatorItem);
         editMenu.AddItem(new NSMenuItem("剪切", new Selector("cut:"), "x"));
         editMenu.AddItem(new NSMenuItem("复制", new Selector("copy:"), "c"));
         editMenu.AddItem(new NSMenuItem("粘贴", new Selector("paste:"), "v"));
@@ -395,6 +405,11 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
                 resumeDelay?.Cancel();
                 mini?.OrderOut(this);
                 shutdownComplete = true;
+                if (pendingDmg != null && !NSWorkspace.SharedWorkspace.OpenUrl(NSUrl.FromFilename(pendingDmg)))
+                {
+                    using var alert = new NSAlert { MessageText = "请手动打开更新包", InformativeText = pendingDmg };
+                    alert.RunModal();
+                }
                 application.ReplyToApplicationShouldTerminate(true);
             });
         }
@@ -402,6 +417,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
         {
             BeginInvokeOnMainThread(() =>
             {
+                pendingDmg = null;
                 terminating = false;
                 application.ReplyToApplicationShouldTerminate(false);
                 using var alert = new NSAlert { MessageText = "HiProx 未能完成退出清理", InformativeText = "应用仍在运行。请检查网络设置和系统授权，再次尝试退出。" };

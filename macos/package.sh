@@ -24,7 +24,7 @@ if [[ $(go env GOVERSION) != go1.26.12 ]]; then
     exit 2
 fi
 
-artifact="HiProx-macOS-5.1.2-build6-$1.dmg"
+artifact="HiProx-macOS-5.1.2-build7-$1.dmg"
 if [[ -e "$output/$artifact" || -e "$output/$artifact.sha256" ]]; then
     echo "Output already exists. Choose a new output directory." >&2
     exit 2
@@ -37,7 +37,7 @@ echo "07060a5639fa319a44151181ae3c84cb82c25b2bf1f93080555a0931838b4fd1  $temp/in
 
 (
     cd "$root"
-    node -e 'require("node:fs").writeFileSync(process.argv[1], require("./bundle.cjs")().replaceAll("Windows x64", "macOS " + process.argv[2]).replaceAll("Windows 账户", "Mac 用户").replaceAll("仅当前 Mac 用户可恢复加密备份。","本机快照由钥匙串保护，密码备份可在 Mac 之间恢复。").replaceAll("仅当前 Mac 用户","密码保护"))' "$temp/app.html" "$machine"
+    node macos/bundle.cjs "$temp/app.html" "$machine"
 )
 app="$root/macos/App/bin/Release/net10.0-macos/$rid/HiProx.Mac.app"
 dotnet build "$root/macos/App/HiProx.Mac.csproj" -c Release -r "$rid" -p:HiProxView="$temp/app.html"

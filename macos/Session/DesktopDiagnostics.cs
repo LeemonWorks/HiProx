@@ -243,20 +243,62 @@ public sealed partial class DesktopSession
         Publish();
     }
 
+    private CoreProcess? monitorCore;
+    private bool processDetails;
+    private DateTime retryProcessDetails;
+    private string processError = "";
+
     private async Task RefreshMonitorAsync(CancellationToken token)
     {
         if (core is not { } current) { monitorFresh = false; return; }
+        if (monitorCore != current)
+        {
+            monitorCore = current;
+            monitorEpoch++;
+            monitorFresh = processDetails = false;
+            connectionRows = new();
+            monitorAt = retryProcessDetails = rateSampleAt = default;
+            monitorUp = monitorDown = controlFailures = 0;
+            processError = "";
+        }
         var details = !windowHidden && monitorVisible && !monitorPaused;
-        if (!details && !Connected) { monitorFresh = false; return; }
+        if (details != processDetails && DateTime.UtcNow >= retryProcessDetails)
+        {
+            try
+            {
+                using var body = new StringContent(new JsonObject { ["find-process-mode"] = details ? "always" : "strict" }.ToJsonString(),
+                    System.Text.Encoding.UTF8, "application/json");
+                using var patch = await current.Control.PatchAsync("configs", body, token).ConfigureAwait(false);
+                patch.EnsureSuccessStatusCode();
+                processDetails = details;
+                processError = "";
+            }
+            catch (Exception error) when (error is HttpRequestException or OperationCanceledException && !token.IsCancellationRequested)
+            {
+                processError = "进程查询模式切换失败。";
+                retryProcessDetails = DateTime.UtcNow.AddSeconds(30);
+            }
+        }
+        if (!details && !Connected) { controlFailures = 0; monitorFresh = false; return; }
         try
         {
             using var response = await current.Control.GetAsync(details ? "connections" : "connections?summary=1", token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var data = JsonNode.Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false))!.AsObject();
+            controlFailures = 0;
             var next = new JsonArray();
+            var previous = connectionRows.OfType<JsonObject>().ToDictionary(item => item["id"]!.ToString());
+            var seconds = (DateTime.UtcNow - monitorAt).TotalSeconds;
             foreach (var row in (data["connections"]?.AsArray() ?? new JsonArray()).Take(1000))
             {
                 if (row is not JsonObject item || item["id"] is null || item["metadata"] is not JsonObject info) continue;
+                previous.TryGetValue(item["id"]!.ToString(), out var before);
+                long? RateOf(string field, string key)
+                {
+                    if (seconds <= 0 || seconds > 90 || before?[key] is not { } old || item[field] is not { } value) return null;
+                    long difference = value.GetValue<long>() - old.GetValue<long>();
+                    return difference >= 0 ? (long)(difference / seconds) : null;
+                }
                 var chain = string.Join(" → ", (item["chains"]?.AsArray() ?? new JsonArray()).Select(part => part?.ToString()));
                 next.Add((JsonNode)new JsonObject
                 {
@@ -266,6 +308,7 @@ public sealed partial class DesktopSession
                     ["process"] = info["process"]?.ToString(), ["path"] = info["processPath"]?.ToString(),
                     ["line"] = chain, ["chain"] = chain, ["rule"] = item["rule"]?.ToString(), ["rulePayload"] = item["rulePayload"]?.ToString(),
                     ["up"] = item["upload"]?.DeepClone() ?? JsonValue.Create(0), ["down"] = item["download"]?.DeepClone() ?? JsonValue.Create(0),
+                    ["upRate"] = RateOf("upload", "up"), ["downRate"] = RateOf("download", "down"),
                     ["start"] = item["start"]?.DeepClone()
                 });
             }
@@ -295,7 +338,11 @@ public sealed partial class DesktopSession
                 if (details) monitorEpoch++;
             }
         }
-        catch (Exception error) when (error is HttpRequestException or JsonException or InvalidOperationException) { monitorFresh = false; }
+        catch (Exception error) when (error is HttpRequestException or JsonException or InvalidOperationException or OperationCanceledException && !token.IsCancellationRequested)
+        {
+            controlFailures++;
+            monitorFresh = false;
+        }
     }
 
     private int statsDays = 1, statsRequest;
@@ -310,47 +357,9 @@ public sealed partial class DesktopSession
         return rows;
     }
 
-    private JsonObject MonitorStats()
-    {
-        var hours = statsDays switch { 1 => 1, 7 => 6, _ => 24 };
-        var count = statsDays * 24 / hours;
-        var width = hours * 3600;
-        var last = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / width;
-        var groups = speedHistory.Where(item => statsKey.Length == 0 || item.Key == statsKey)
-            .SelectMany(item => item.Value).Where(item => item.Result.Attempts > 0)
-            .ToLookup(item => new DateTimeOffset(item.At).ToUnixTimeSeconds() / width);
-        var points = new JsonArray();
-        var catalog = new JsonArray();
-        foreach (var line in lines)
-            catalog.Add((JsonNode)new JsonObject { ["key"] = line.Id, ["name"] = line.Name });
-        var readings = new List<double>();
-        for (var slot = last - count + 1; slot <= last; slot++)
-        {
-            var samples = groups[slot];
-            var delays = samples.Select(row => row.Result.DelayMs).OfType<double>().ToArray();
-            readings.AddRange(delays);
-            points.Add((JsonNode)new JsonObject
-            {
-                ["time"] = slot * width, ["total"] = samples.Count(), ["ok"] = delays.Length,
-                ["sum"] = delays.Sum(), ["min"] = delays.DefaultIfEmpty().Min(), ["max"] = delays.DefaultIfEmpty().Max()
-            });
-        }
-        var jitter = statsKey.Length > 0 && readings.Count > 1
-            ? JsonValue.Create(readings.Zip(readings.Skip(1), (a, b) => Math.Abs(a - b)).Average()) : null;
-        readings.Sort();
-        JsonNode? Percentile(double ratio) => readings.Count == 0 ? null :
-            JsonValue.Create(readings[(int)Math.Ceiling(ratio * readings.Count) - 1]);
-        return new JsonObject
-        {
-            ["request"] = statsRequest, ["key"] = statsKey, ["days"] = statsDays, ["hours"] = hours,
-            ["points"] = points, ["lines"] = catalog, ["catalog"] = generation,
-            ["p50"] = Percentile(.5), ["p95"] = Percentile(.95), ["jitter"] = jitter
-        };
-    }
-
     private JsonObject MonitorState() => new()
     {
-        ["available"] = core is not null, ["fresh"] = monitorFresh, ["paused"] = monitorPaused, ["epoch"] = monitorEpoch,
+        ["available"] = core is { Dead: false }, ["processError"] = processError, ["fresh"] = monitorFresh, ["paused"] = monitorPaused, ["epoch"] = monitorEpoch,
         ["asOf"] = monitorAt == default ? null : JsonValue.Create(monitorAt), ["rows"] = connectionRows.DeepClone(),
         ["upTotal"] = monitorUp, ["downTotal"] = monitorDown, ["traffic"] = TrafficHistory(),
         ["stats"] = monitorVisible ? MonitorStats() : null

@@ -10,6 +10,7 @@ namespace HiProx.PhaseOne;
 public sealed partial class DesktopSession
 {
     private sealed record RuleSet(string Id, string Name, string Url, string Action, bool Enabled, DateTime Updated, MacUserRule[] Rules);
+    private const int MaxRemoteRules = 2000;
     private List<MacUserRule> userRules = [];
     private List<RuleSet> ruleSets = [];
     private string routingMode = MacRuleEngine.RuleMode;
@@ -84,6 +85,7 @@ public sealed partial class DesktopSession
         var previousRules = userRules;
         var previousSets = ruleSets;
         var previousMode = routingMode;
+        var oldRules = CoreSettings()["rules"];
         importing = true;
         Publish();
         var applied = false;
@@ -94,13 +96,20 @@ public sealed partial class DesktopSession
             else if (action == "remoteRules") ruleSets = await ChangeRuleSetAsync(message).ConfigureAwait(false);
             else routingMode = Bool(message, "direct") ? MacRuleEngine.DirectMode :
                 Bool(message, "enable") ? MacRuleEngine.GlobalMode : MacRuleEngine.RuleMode;
-            if (core is not null)
+            var settings = CoreSettings();
+            if (core is not null && !JsonNode.DeepEquals(oldRules, settings["rules"]))
             {
-                await core.ReconfigureAsync(CoreSettings(), routePaused ? "REJECT" : active, lifetime.Token).ConfigureAwait(false);
+                await core.ReconfigureAsync(settings, routePaused ? "REJECT" : active, lifetime.Token).ConfigureAwait(false);
                 applied = true;
             }
             VaultSnapshotBeforeChange("rules");
             SaveProfile(sources, lines, active, pinned);
+            if (applied) ResetSites();
+            if (action == "remoteRules")
+            {
+                if (String(message, "id") is { } id) retryRule.Remove(id);
+                nextRuleCheck = default;
+            }
             if (action == "saveRules") Send(new JsonObject { ["kind"] = "rulesSaved", ["rows"] = MacRuleEngine.Write(userRules) });
             notice = "分流设置已应用。";
         }
@@ -132,7 +141,7 @@ public sealed partial class DesktopSession
                 var url = (String(message, "url") ?? "").Trim();
                 var action = String(message, "action") ?? "";
                 if (name.Length is < 1 or > 80 || name.Any(char.IsControl) || !ValidEndpoint(url, true) ||
-                    action is not ("MAIN" or "DIRECT" or "REJECT") || list.Count >= 16 || list.Any(set => set.Url == url))
+                    action is not ("MAIN" or "DIRECT" or "REJECT") || list.Count >= 16 || list.Any(set => new Uri(set.Url).AbsoluteUri == new Uri(url).AbsoluteUri))
                     throw new InvalidDataException("请填写有效、唯一的 HTTPS 规则集与名称");
                 list.Add(await FetchRuleSetAsync(new RuleSet(Guid.NewGuid().ToString("N"), name, url, action, true, default, [])).ConfigureAwait(false));
                 break;
@@ -183,15 +192,15 @@ public sealed partial class DesktopSession
         catch (HttpRequestException) { throw new InvalidDataException("规则集下载失败，沿用缓存。"); }
     }
 
-    private static MacUserRule[] ParseRemoteRules(string text, string action)
+    internal static MacUserRule[] ParseRemoteRules(string text, string action)
     {
         var rows = new JsonArray();
         void Add(string line)
         {
+            if (rows.Count >= MaxRemoteRules) throw new InvalidDataException("规则集最多 2000 条");
             var items = line.Split(',', StringSplitOptions.TrimEntries);
             if (items.Length != 2 && !(items.Length == 3 && items[0] is ("IP-CIDR" or "IP-CIDR6") && items[2] == "no-resolve"))
                 throw new InvalidDataException("规则集需要 类型,目标 格式");
-            if (rows.Count == MacRuleEngine.MaxUserRules) throw new InvalidDataException("规则集超过可用条数");
             rows.Add((JsonNode)new JsonObject { ["Type"] = items[0], ["Value"] = items[1], ["Action"] = action, ["Enabled"] = true });
         }
         var visible = text.Split('\n').Select(line => line.Trim()).Where(line => line.Length != 0 && !line.StartsWith('#')).ToArray();

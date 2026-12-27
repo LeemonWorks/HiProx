@@ -12,6 +12,7 @@ public sealed partial class DesktopSession : IAsyncDisposable
     private sealed record Line(string Id, string Name, string Type, Dictionary<string, object> Config, string SourceKey, string Alias = "")
     {
         public string Region { get; } = RegionOf(Name);
+        public bool IsNotice { get; } = System.Text.RegularExpressions.Regex.IsMatch(Name, "流量|重置|到期|更新订阅|剩余|过期|官网");
         public string Identity { get; } = NodeSignature(Type, Config);
     }
     private readonly string executable;
@@ -82,6 +83,7 @@ public sealed partial class DesktopSession : IAsyncDisposable
                 case "ready":
                     var initial = !profileRestored;
                     await RestoreProfileAsync().ConfigureAwait(false);
+                    if (initial) { LoadAutoBudget(); LoadQuality(); }
                     if (initial && allowMaintenance && connectOnStart && !ownedSystemProxy && core is not null && active is not null &&
                         (await ProbeRouteAsync(core, active, lifetime.Token).ConfigureAwait(false)).LastMs > 0)
                         await ToggleSystemProxyAsync().ConfigureAwait(false);
@@ -90,7 +92,13 @@ public sealed partial class DesktopSession : IAsyncDisposable
                 case "toggleUpdates":
                     automaticUpdates = !automaticUpdates;
                     nextUpdate = default;
-                    SaveAndPublish();
+                    SaveAndPublish(rollback: () => automaticUpdates = !automaticUpdates);
+                    break;
+                case "appUpdateCancel":
+                    updateStop?.Cancel();
+                    break;
+                case "appUpdateInstall":
+                    await InstallUpdateAsync(message).ConfigureAwait(false);
                     break;
                 case "appUpdatePick":
                     await CheckMacUpdateAsync(true, lifetime.Token).ConfigureAwait(false);
@@ -187,9 +195,10 @@ public sealed partial class DesktopSession : IAsyncDisposable
                     await ConfirmRemovalAsync(message).ConfigureAwait(false);
                     break;
                 case "compact":
+                    var oldLayout = layout;
                     var view = String(message, "view");
                     if (view is "list" or "dense" or "cards") layout = view;
-                    SaveAndPublish();
+                    SaveAndPublish(rollback: () => layout = oldLayout);
                     break;
                 case "desktop":
                     SaveDesktop(message);
@@ -199,8 +208,9 @@ public sealed partial class DesktopSession : IAsyncDisposable
                     await SwitchAsync(String(message, "id"), String(message, "op") == "pin").ConfigureAwait(false);
                     break;
                 case "auto":
+                    var oldPin = pinned;
                     pinned = null;
-                    SaveAndPublish("已解除主线固定。");
+                    SaveAndPublish("已解除主线固定。", () => pinned = oldPin);
                     break;
                 case "backup":
                 case "backup2":
@@ -214,9 +224,14 @@ public sealed partial class DesktopSession : IAsyncDisposable
                         var id = String(message, "id");
                         if (id is not null && lines.Any(line => line.Id == id))
                         {
-                            if (!favorites.Add(id)) favorites.Remove(id);
+                            var added = favorites.Add(id);
+                            if (!added) favorites.Remove(id);
+                            SaveAndPublish(rollback: () =>
+                            {
+                                if (added) favorites.Remove(id);
+                                else favorites.Add(id);
+                            });
                         }
-                        SaveAndPublish();
                     }
                     break;
                 case "rescan":
@@ -292,11 +307,11 @@ public sealed partial class DesktopSession : IAsyncDisposable
             await current.SelectLineAsync(id, lifetime.Token).ConfigureAwait(false);
             active = id;
             failedPrimaries.Clear();
-            coolingRoutes.Remove(id);
+            JournalOf(id).LastFailure = default;
             pinned = pin ? id : null;
             routePaused = false;
             routePolicy.Selected(DateTime.UtcNow, StrategyNumber("ProtectionMinutes"));
-            delays[id] = delay;
+            RecordRoute(id, delay, DateTime.UtcNow);
             SaveAndPublish(pin ? "主线路已固定。" : "主线路已切换。");
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -346,7 +361,7 @@ public sealed partial class DesktopSession : IAsyncDisposable
                 ["lineSession"] = "macos-phase1-" + generation,
                 ["notice"] = notice,
                 ["on"] = ownedSystemProxy || core?.TunActive == true,
-                ["dead"] = core is null,
+                ["dead"] = core is null || core.Dead,
                 ["system"] = ownedSystemProxy,
                 ["tun"] = core?.TunActive == true,
                 ["tunService"] = core?.TunActive == true ? "运行中" : "按需授权",
@@ -364,9 +379,9 @@ public sealed partial class DesktopSession : IAsyncDisposable
                 ["seconds"] = Connected ? (int)(DateTime.UtcNow - startedCapture).TotalSeconds : 0,
                 ["port"] = JsonNodes.Value(core?.ProxyPort),
                 ["supportUrl"] = SupportAddress,
-                ["legacyBuild"] = true, ["updateVersion"] = availableVersion, ["releaseNotes"] = updateNotes,
+                ["legacyBuild"] = false, ["downloading"] = updateStop != null, ["updateVersion"] = availableVersion, ["releaseNotes"] = updateNotes,
                 ["updateStatus"] = updateStatus, ["updateFailed"] = updateFailed,
-                ["updateReady"] = availableVersion is not null, ["autoUpdates"] = automaticUpdates,
+                ["updateReady"] = updatePath != null, ["autoUpdates"] = automaticUpdates,
                 ["runtime"] = new JsonObject
                 {
                     ["os"] = "HiProx Mac 开发版",
@@ -439,8 +454,11 @@ public sealed partial class DesktopSession : IAsyncDisposable
                 ownedSystemProxy = false;
             }
             if (exitDirty && !disposed && !profileBlocked) FlushExits(DateTime.UtcNow);
+            SaveQuality();
             disposed = true;
             lifetime.Cancel();
+            if (updateJob != null) await updateJob.ConfigureAwait(false);
+            if (updatePath != null) RemoveDownload(updatePath);
             if (maintenance is not null) await maintenance.ConfigureAwait(false);
             if (running is not null) await running.ConfigureAwait(false);
             if (siteJob is not null) await siteJob.ConfigureAwait(false);
@@ -512,8 +530,9 @@ public sealed partial class DesktopSession : IAsyncDisposable
             {
                 await systemProxy.RestoreAsync().ConfigureAwait(false);
                 ownedSystemProxy = false;
+                if (!Connected && batch?.Automatic == true) CancelSpeed();
             }
-            else if (core is { } runningCore)
+            else if (core is { Dead: false } runningCore)
             {
                 await systemProxy.SetAsync(runningCore.ProxyPort).ConfigureAwait(false);
                 ownedSystemProxy = true;

@@ -98,6 +98,12 @@ public sealed partial class DesktopSession
             var name = definition["name"].ToString()!;
             var type = definition["type"].ToString()!;
             next[index] = new Line(id, name, type, new(definition) { ["name"] = id }, lines[index].SourceKey, lines[index].Alias);
+            if (next[index].Identity != lines[index].Identity)
+            {
+                id = $"M{++lineNumber}";
+                next[index].Config["name"] = id;
+                next[index] = next[index] with { Id = id, Alias = "" };
+            }
             pending = new Pending(Guid.NewGuid().ToString("N"), sources, next, false);
             var row = new JsonObject { ["id"] = id, ["name"] = name, ["type"] = type, ["region"] = next[index].Region };
             Intake(message, new JsonObject { ["token"] = pending.Token, ["rows"] = new JsonArray(row), ["errors"] = new JsonArray() });

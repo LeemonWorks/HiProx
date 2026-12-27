@@ -19,7 +19,6 @@ public sealed partial class DesktopSession
         }
         profileRestored = true;
         string? notice = null;
-        CoreProcess? candidate = null;
         try
         {
             if (systemProxy is not null)
@@ -41,17 +40,13 @@ public sealed partial class DesktopSession
             if (sourceKeys.Count != restoredSources.Length || restoredLines.Any(line => !sourceKeys.Contains(line.SourceKey)) ||
                 restoredLines.Select(line => line.Id).Distinct().Count() != restoredLines.Length)
                 throw new InvalidDataException("配置中的来源和线路不一致");
+            MigrateExitKeys(restoredLines);
             RestoreTraffic(saved, restoredLines, restoredSources);
             var restoredActive = saved["active"]?.GetValue<string>();
             var restoredPinned = saved["pinned"]?.GetValue<string>();
             if (!restoredLines.Any(line => line.Id == restoredActive)) restoredActive = restoredLines.FirstOrDefault()?.Id;
             if (!restoredLines.Any(line => line.Id == restoredPinned)) restoredPinned = null;
-            if (restoredActive is not null)
-            {
-                candidate = await CoreProcess.StartAsync(executable, restoredLines.Select(line => line.Config).ToArray(), lifetime.Token, CoreSettings(restoredLines, excluded)).ConfigureAwait(false);
-                await candidate.SelectLineAsync(restoredActive, lifetime.Token).ConfigureAwait(false);
-            }
-            RestoreSpeed(saved["speed"]);
+            RestoreSpeed(saved["speed"], restoredLines);
             layout = saved["layout"]?.GetValue<string>() ?? layout;
             homeLayout = saved["home"]?.GetValue<string>() ?? homeLayout;
             theme = saved["theme"]?.GetValue<string>() ?? theme;
@@ -65,8 +60,8 @@ public sealed partial class DesktopSession
             lines = restoredLines;
             active = restoredActive;
             pinned = restoredPinned;
-            core = candidate;
-            candidate = null;
+            if (active is not null && !await StartCachedCoreAsync(DateTime.UtcNow, lifetime.Token).ConfigureAwait(false))
+                notice = "配置已加载，内核暂时无法启动。请检查端口或内核文件，稍后将自动重试。";
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception error) when (IsProfileError(error) || error is HttpRequestException or System.ComponentModel.Win32Exception or
@@ -77,9 +72,31 @@ public sealed partial class DesktopSession
         }
         finally
         {
-            if (candidate is not null) await candidate.DisposeAsync().ConfigureAwait(false);
             Publish(notice);
         }
+    }
+
+    private DateTime nextCachedStart;
+
+    internal async Task<bool> StartCachedCoreAsync(DateTime now, CancellationToken token)
+    {
+        if (core is not null || active is null || profileBlocked || now < nextCachedStart) return false;
+        nextCachedStart = now.AddMinutes(1);
+        CoreProcess? candidate = null;
+        try
+        {
+            candidate = await CoreProcess.StartAsync(executable, lines.Select(line => line.Config).ToArray(),
+                token, CoreSettings()).ConfigureAwait(false);
+            await candidate.SelectLineAsync(routePaused ? "REJECT" : active, token).ConfigureAwait(false);
+            RecoveryUntil = DateTime.UtcNow.AddSeconds(15);
+            core = candidate;
+            candidate = null;
+            return true;
+        }
+        catch (Exception error) when (error is IOException or HttpRequestException or UnauthorizedAccessException or
+            System.ComponentModel.Win32Exception or OperationCanceledException && !token.IsCancellationRequested)
+        { return false; }
+        finally { if (candidate is not null) await candidate.DisposeAsync().ConfigureAwait(false); }
     }
 
     private void SaveProfile(Source[] nextSources, Line[] nextLines, string? nextActive, string? nextPinned)
@@ -114,16 +131,19 @@ public sealed partial class DesktopSession
             ["rules"] = SaveRules(),
             ["diagnostics"] = SaveDiagnostics(),
             ["favorites"] = JsonNodes.FromStrings(favorites.Where(ids.Contains)),
-            ["speed"] = SaveSpeed(ids)
+            ["speed"] = SaveSpeed(nextLines)
         });
     }
 
-    private void SaveAndPublish(string? notice = null)
+    private void SaveAndPublish(string? notice = null, Action? rollback = null)
     {
         lock (sync)
         {
             try { SaveProfile(sources, lines, active, pinned); }
-            catch (Exception error) when (IsProfileError(error)) { notice = "本机配置未保存，已有配置文件保持原状。"; }
+            catch (Exception error) when (IsProfileError(error)) {
+                rollback?.Invoke();
+                notice = "本机配置未保存，已有配置文件保持原状。";
+            }
             Publish(notice);
         }
     }

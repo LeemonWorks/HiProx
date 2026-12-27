@@ -40,6 +40,7 @@ public sealed partial class DesktopSession
     private JsonObject UiPreferences()
     {
         var result = appearance.DeepClone().AsObject();
+        result["WebTimeout"] = siteTimeout;
         result["Theme"] = theme;
         result["Language"] = language;
         result["Layout"] = homeLayout;
@@ -89,6 +90,9 @@ public sealed partial class DesktopSession
             if (ui.TryGetProperty(field, out _) && (Int(ui, field) < min || Int(ui, field) > max))
             { Publish("请检查流量、到期或历史条数设置。"); return; }
         VaultSnapshotBeforeChange("settings");
+        var previous = (theme, language, homeLayout, scene, sources, appearance, networkScenes, exitBook.Limit);
+        appearance = appearance.DeepClone().AsObject();
+        networkScenes = networkScenes.DeepClone().AsObject();
         if (String(ui, "Theme") is "system" or "light" or "dark") theme = String(ui, "Theme")!;
         if (String(ui, "Language") is "zh" or "tw" or "en") language = String(ui, "Language")!;
         if (String(ui, "Layout") is { Length: <= 140 } requested)
@@ -99,7 +103,7 @@ public sealed partial class DesktopSession
         foreach (var field in new[] { "Mini", "HideFull", "Private", "TrayRate", "Narrow", "LayoutChosen" })
             if (ui.TryGetProperty(field, out _)) appearance[field] = Bool(ui, field);
         foreach (var field in new[] { "Quota", "Days", "History" })
-            if (Int(ui, field) is >= 0 and <= 10000) appearance[field] = Int(ui, field);
+            if (ui.TryGetProperty(field, out _)) appearance[field] = Int(ui, field);
         exitBook.Limit = appearance["History"]!.GetValue<int>();
         if (String(message, "scene") is "standard" or "pause" or "metered")
         {
@@ -108,8 +112,16 @@ public sealed partial class DesktopSession
             else if (networkId != "") networkScenes[networkId] = scene;
         }
         sources = updated;
+        try { lock (sync) SaveProfile(sources, lines, active, pinned); }
+        catch (Exception error) when (IsProfileError(error))
+        {
+            (theme, language, homeLayout, scene, sources, appearance, networkScenes, exitBook.Limit) = previous;
+            Publish("外观和计划未能保存，已恢复此前设置。");
+            return;
+        }
+        if (scene != "standard" && batch?.Automatic == true) CancelSpeed();
         pending = null;
         nextSourceAttempt.Clear();
-        SaveAndPublish();
+        Publish();
     }
 }

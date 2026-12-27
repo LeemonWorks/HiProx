@@ -8,6 +8,11 @@ using System.Text.Json.Serialization.Metadata;
 using System.Threading.Channels;
 using HiProx.PhaseOne;
 
+if (args is ["--windows-vault", var assembly])
+{
+    PortableChecks.Windows(assembly);
+    return;
+}
 AppContext.SetSwitch("System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault", false);
 if (args is ["--verify-isolated-tun", var corePath])
 {
@@ -104,6 +109,8 @@ if (packagedApp is not null)
     await CheckPackagedApp(packagedApp, fixture, slow, last, timeout.Token);
     return;
 }
+await UpdateChecks.Run();
+await ParityChecks.Run();
 var proxyDriver = new TestSystemProxy();
 var lowPower = false;
 await using var desktop = new DesktopSession(args[0], new Uri("http://fixture.invalid/probe"), systemProxy: proxyDriver)
@@ -259,7 +266,12 @@ static async Task CheckFailoverAsync(string executable, CancellationToken token)
           - {name: 日本一, type: http, server: 127.0.0.1, port: {{other.Port}} }
           - {name: 香港二, type: http, server: 127.0.0.1, port: {{standby.Port}} }
         """;
-    await using var session = new DesktopSession(executable, new Uri("http://fixture.invalid/probe"));
+    var proxy = new TestSystemProxy();
+    var ledger = new MemoryStore();
+    var powerSaving = false;
+    await using var session = new DesktopSession(executable, new Uri("http://fixture.invalid/probe"),
+        downloadFixture: new Uri("http://fixture.invalid/download"), systemProxy: proxy)
+        { BudgetStore = ledger, LowPowerMode = () => powerSaving };
     JsonElement state = default;
     string? preview = null;
     session.Message += raw =>
@@ -297,8 +309,58 @@ static async Task CheckFailoverAsync(string executable, CancellationToken token)
     primary.Reject = false;
     await session.MaintainRoutesAsync(now.AddSeconds(50), token);
     Check(state.GetProperty("active").GetString() == "M3", "no automatic failback");
+    var resetAt = DateTime.UtcNow;
     await session.NetworkChangedAsync(token);
+    Check(session.RecoveryUntil >= resetAt.AddSeconds(15) && session.RecoveryUntil <= DateTime.UtcNow.AddSeconds(15),
+        "15 second network recovery grace");
     Check(state.GetProperty("active").GetString() == "M3", "verify original selection after network change");
+    await SendLocal(new { op = "routing", generation = state.GetProperty("generation").GetInt32(),
+        region = "", google = "香港", ai = "香港", strict = true });
+    var lost = session.CurrentCore!;
+    Check(lost.SitePolicy("www.google.com") == "M1" && lost.SitePolicy("chatgpt.com") == "M1", "services use explicit region");
+    primary.Reject = true;
+    await session.MaintainRoutesAsync(DateTime.UtcNow.AddMinutes(2), token);
+    Check(lost.SitePolicy("www.google.com") == "M3" && lost.SitePolicy("chatgpt.com") == "M3" &&
+        state.GetProperty("aiLine").GetString() == "M3" && state.GetProperty("googleLine").GetString() == "M3",
+        "service failover must update Core and displayed selectors");
+    Console.WriteLine("PASS: Google and AI service failover retained strict region and matched displayed selectors.");
+    await SendLocal(new { op = "power", generation = state.GetProperty("generation").GetInt32() });
+    Check(proxy.Port == lost.ProxyPort, "proxy before crash");
+    using (var child = Process.GetProcessById(lost.ProcessId))
+    {
+        child.Kill();
+        await child.WaitForExitAsync(token);
+    }
+    var attempted = await session.RecoverCoreAsync(DateTime.UtcNow, token);
+    Check(attempted && session.CurrentCore is { Dead: false } replacement &&
+        replacement != lost && replacement.ProxyPort == proxy.Port && state.GetProperty("active").GetString() == "M3",
+        "recover dead Core with working proxy and selection");
+    using var socket = new TcpClient();
+    await socket.ConnectAsync(IPAddress.Loopback, proxy.Port, token);
+    Console.WriteLine("PASS: killed fixture Core, restored listener, system proxy and verified selection.");
+    generation = state.GetProperty("generation").GetInt32();
+    await SendLocal(new { op = "strategySave", generation, request = 43, strategy = new { Mode = "stable", DownloadMinutes = 60 } });
+    await SendLocal(new { op = "speedBudget", generation, source = "Cloudflare", mib = 1, autoBudgetMiB = 1 });
+    await SendLocal(new { op = "manual", generation, id = "M3" });
+    session.ConsiderScheduledDownload(DateTime.UtcNow.AddMinutes(-61));
+    session.ConsiderScheduledDownload(DateTime.UtcNow);
+    Check(ledger.Data == null && session.RecoveryUntil > DateTime.UtcNow, "recovery grace must defer automatic downloads");
+    powerSaving = true;
+    session.ConsiderScheduledDownload(session.RecoveryUntil);
+    Check(ledger.Data == null, "low power must defer scheduled downloads before reservation");
+    powerSaving = false;
+    var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    session.Message += raw =>
+    {
+        var message = TestWire.Parse(raw);
+        if (Queue(message, out var queue) && queue.GetProperty("automatic").GetBoolean() && !queue.GetProperty("running").GetBoolean())
+            finished.TrySetResult();
+    };
+    session.ConsiderScheduledDownload(session.RecoveryUntil);
+    await finished.Task.WaitAsync(TimeSpan.FromSeconds(6), token);
+    Check(standby.DownloadRequests == 1 && ledger.Data!["used"]!.GetValue<long>() == 1048576,
+        "one automatic download actually reached selected line and settled to wire bytes");
+    Console.WriteLine("PASS: low power deferred scheduled work, one real automatic download verified and charged.");
     Console.WriteLine("PASS: strict same-region backup, exhaustion pause, consecutive recovery, verified failover and network-change retention.");
 }
 
@@ -508,7 +570,10 @@ static async Task CheckSubscriptionsAndSpeedAsync(string core, string fixture, L
         Check(request.Headers.UserAgent.ToString() == "HiProx-Fixture/1", "configured User-Agent carried into subscription request");
         Check(request.Headers.TryGetValues("X-Fixture", out var header) && header.Single() == "test-only", "header carried");
         requests++;
-        var body = phase == 0 ? fixture : "proxies:\n  - {name: retained, type: http, server: 127.0.0.1, port: " + first.Port + "}\n";
+        var body = phase == 0 ? fixture :
+            phase == 2 ? fixture.Replace("name: first", "name: renamed").Replace("name: last", "name: renamed-last") :
+            phase == 3 ? fixture.Replace("name: first", "name: renamed").Replace("name: last", "name: renamed-last")
+                .Replace("port: " + first.Port, "port: 1") : "proxies:\n  - {name: retained, type: http, server: 127.0.0.1, port: " + first.Port + "}\n";
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
         response.Headers.TryAddWithoutValidation("subscription-name", "Test Source");
         return response;
@@ -575,6 +640,38 @@ static async Task CheckSubscriptionsAndSpeedAsync(string core, string fixture, L
             await Command(new { op = "commitImport", generation = pinnedGeneration, request = 3, token = update.GetProperty("token").GetString() });
             Check((await Until(state => Kind(state, "intake") && state.GetProperty("request").GetInt32() == 3))
                 .GetProperty("data").TryGetProperty("error", out _), "unconfirmed drop preserves old cache");
+            phase = 2;
+            await Command(new { op = "updateOne", generation = pinnedGeneration, index = 0 });
+            var rename = (await Until(state => Kind(state, "intake") && state.GetProperty("data").TryGetProperty("subscriptionPreview", out _)))
+                .GetProperty("data");
+            Check(!rename.GetProperty("protectedDrop").GetBoolean(), "renaming preserves pinned identity");
+            await Command(new { op = "commitImport", generation = pinnedGeneration, request = 4, token = rename.GetProperty("token").GetString() });
+            var renamed = await Until(state => state.TryGetProperty("lines", out _) && state.GetProperty("generation").GetInt32() > pinnedGeneration);
+            pinnedGeneration = renamed.GetProperty("generation").GetInt32();
+            Check(renamed.GetProperty("pinned").GetString() == "M1" && renamed.GetProperty("lines")[2].GetProperty("favorite").GetBoolean(),
+                "pin and favorite follow configuration through rename");
+            phase = 3;
+            await Command(new { op = "updateOne", generation = pinnedGeneration, index = 0 });
+            var replaced = (await Until(state => Kind(state, "intake") && state.GetProperty("data").TryGetProperty("subscriptionPreview", out _)))
+                .GetProperty("data");
+            Check(replaced.GetProperty("protectedDrop").GetBoolean(), "same label with different endpoint must not inherit pin");
+            Console.WriteLine("PASS: renamed connection retained pin and favorite, different endpoint required confirmation.");
+        }
+        var cached = new MemoryStore { Data = store.Load() };
+        using (var blocked = new TcpListener(IPAddress.Loopback, 0))
+        {
+            blocked.Start();
+            var port = ((IPEndPoint)blocked.LocalEndpoint).Port;
+            cached.Data!["routing"]!["strategy"]!["Port"] = port;
+            await using var offline = new DesktopSession(core, target, cached);
+            JsonElement state = default;
+            offline.Message += json => state = TestWire.Parse(json);
+            await offline.HandleAsync("""{"op":"ready"}""");
+            Check(offline.CurrentCore == null && state.GetProperty("lines").GetArrayLength() == 3, "busy port leaves cache readable");
+            blocked.Stop();
+            Check(await offline.StartCachedCoreAsync(DateTime.UtcNow.AddMinutes(2), token) && offline.CurrentCore!.ProxyPort == port,
+                "start cached selection after fixed port released");
+            Console.WriteLine("PASS: busy port retained all cached lines, retried on configured port after release.");
         }
         using var vault = new TestVaultFiles(key);
         byte[]? remote = null;
@@ -601,7 +698,7 @@ static async Task CheckSubscriptionsAndSpeedAsync(string core, string fixture, L
             }
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(remote!) };
         });
-        await using (var reopened = new DesktopSession(core, target, store, Transport, download) { VaultFiles = vault, VaultTransport = Dav })
+        await using (var reopened = new DesktopSession(core, target, store, Transport, download) { VaultFiles = vault, VaultTransport = Dav, BudgetStore = new MemoryStore() })
         {
             JsonElement restored = default;
             reopened.Message += json => restored = TestWire.Parse(json);
@@ -610,7 +707,7 @@ static async Task CheckSubscriptionsAndSpeedAsync(string core, string fixture, L
             Check(restored.GetProperty("pinned").GetString() == pin && restored.GetProperty("lines")[2].GetProperty("favorite").GetBoolean(),
                 "pin and favorites restored");
             Check(restored.GetProperty("speed").GetProperty("budgetMiB").GetInt32() == 2 &&
-                restored.GetProperty("lines")[2].GetProperty("bench").GetProperty("history").GetArrayLength() == 3, "budget and history restored");
+                restored.GetProperty("lines")[2].GetProperty("bench").GetProperty("history").GetArrayLength() == 1, "three samples aggregated into one UTC day after restart");
             const string secret = "test-only-password";
             async Task<JsonElement> Vault(string op, string password = secret, string? preview = null)
             {
@@ -628,12 +725,14 @@ static async Task CheckSubscriptionsAndSpeedAsync(string core, string fixture, L
                 "reject wrong backup password");
             Check(reopened.CoreProcessId == before, "password failure preserves live Core");
             await reopened.HandleAsync(TestWire.Encode(new { op = "compact", generation = 1, view = "dense" }));
+            var reserved = reopened.ReserveAutoBudget(DateTime.UtcNow);
             var imported = await Vault("vaultImport");
             Check(imported.GetProperty("status").GetString() == "ok", imported.GetProperty("message").GetString()!);
             var previewToken = restored.GetProperty("vault").GetProperty("preview").GetProperty("token").GetString();
             Check(reopened.CoreProcessId == before, "preview leaves active Core untouched");
             var applied = await Vault("vaultRestore", preview: previewToken);
             Check(applied.GetProperty("status").GetString() == "ok", applied.GetProperty("message").GetString()!);
+            Check(reserved > 0 && restored.GetProperty("speed").GetProperty("autoUsedBytes").GetInt64() == reserved, "restore cannot refund budget");
             Check(reopened.CoreProcessId != before && restored.GetProperty("lines").GetArrayLength() == 3 &&
                 restored.GetProperty("settings").GetProperty("LineView").GetString() != "dense", "restored Core and preferences");
             Check(restored.GetProperty("vault").GetProperty("snapshots").GetArrayLength() > 0, "pre-restore snapshot retained");
@@ -645,7 +744,7 @@ static async Task CheckSubscriptionsAndSpeedAsync(string core, string fixture, L
             Console.WriteLine("PASS: simulated WebDAV conditional creation, conflict and encrypted download.");
             Console.WriteLine("PASS: encrypted backup, wrong password, preview, live restore, recovery snapshot.");
         }
-        Check(requests == 2, "reopening uses cached sources without redownloading");
+        Check(requests == 4, "reopening uses cached sources without redownloading");
         Console.WriteLine("PASS: HTTPS preview/confirm/refresh protection; encrypted profile restart, four speed modes, routed budget and history.");
     }
     finally

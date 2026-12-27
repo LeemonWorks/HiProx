@@ -73,7 +73,8 @@ public sealed partial class DesktopSession
                 ["time"] = exit.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), ["ip"] = exit.Ip,
                 ["region"] = exit.Region, ["asn"] = exit.Asn, ["provider"] = exit.Provider
             });
-        var cooldown = coolingRoutes.TryGetValue(id, out var until) && until > now
+        var until = record.LastFailure.AddMinutes(StrategyNumber("CooldownMinutes"));
+        var cooldown = until > now
             ? (int)Math.Ceiling((until - now).TotalMinutes) : 0;
         var oldest = record.Exits.Count == 0 ? default : record.Exits[^1].At;
         Send(new JsonObject
@@ -87,7 +88,8 @@ public sealed partial class DesktopSession
             ["since"] = record.Exits.Count == 0 || record.LastSeen == default
                 ? 0 : (int)Math.Max(0, (record.LastSeen - oldest).TotalMinutes),
             ["seen"] = record.LastSeen == default ? "" : record.LastSeen.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
-            ["entries"] = entries, ["cooldown"] = cooldown, ["recover"] = 0, ["required"] = 0
+            ["entries"] = entries, ["cooldown"] = cooldown, ["recover"] = record.LastFailure == default ? 0 : record.RecoveredCount,
+            ["required"] = record.LastFailure == default ? 0 : StrategyNumber("RecoverySuccesses")
         });
     }
 

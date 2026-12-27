@@ -31,10 +31,9 @@ public sealed partial class DesktopSession
         }
         token.ThrowIfCancellationRequested();
         var profile = VaultCurrentProfile();
-        profile.Remove("exits");
         var encrypted = await Task.Run(() =>
         {
-            var body = VaultCodec.Serialize(profile);
+            var body = VaultCodec.Serialize(ExportPortable(profile));
             try { return VaultCodec.Encrypt(body, password); }
             finally { CryptographicOperations.ZeroMemory(body); }
         }, token).ConfigureAwait(false);
@@ -70,7 +69,7 @@ public sealed partial class DesktopSession
         var profile = await Task.Run(() =>
         {
             var body = VaultCodec.Decrypt(encrypted, password);
-            try { return VaultCodec.ReadProfile(body); }
+            try { return ImportPortable(VaultCodec.ReadProfile(body)); }
             finally { CryptographicOperations.ZeroMemory(body); }
         }, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();

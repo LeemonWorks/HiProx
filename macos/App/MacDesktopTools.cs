@@ -8,6 +8,52 @@ namespace HiProx.PhaseOne;
 
 internal sealed partial class MacDesktop
 {
+    private string? pendingDmg;
+    private static Task PrepareMacUpdateAsync(string path, DesktopSession.MacPackage package) =>
+        CheckUpdateAsync(path, package, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"));
+
+    internal static async Task CheckUpdateAsync(string path, DesktopSession.MacPackage package, string folder)
+    {
+        static async Task<string> Run(string tool, params string[] args)
+        {
+            var info = new System.Diagnostics.ProcessStartInfo(tool) { UseShellExecute = false, RedirectStandardOutput = true };
+            foreach (var arg in args) info.ArgumentList.Add(arg);
+            using var process = System.Diagnostics.Process.Start(info) ?? throw new IOException("无法运行 " + tool);
+            var output = await process.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
+            await process.WaitForExitAsync().ConfigureAwait(false);
+            if (process.ExitCode != 0) throw new IOException(Path.GetFileName(tool) + " 失败");
+            return output.Trim();
+        }
+        var mount = Directory.CreateTempSubdirectory("HiProx-check-").FullName;
+        await Run("/usr/bin/hdiutil", "attach", path, "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount);
+        try
+        {
+            var app = Path.Combine(mount, "HiProx.app");
+            var plist = Path.Combine(app, "Contents/Info.plist");
+            Task<string> Field(string name) => Run("/usr/libexec/PlistBuddy", "-c", "Print :" + name, plist);
+            var machine = package.Name.EndsWith("-arm64.dmg", StringComparison.Ordinal) ? "arm64" : "x86_64";
+            if (await Field("CFBundleIdentifier") != "com.leemonworks.hiprox.macos.phase1" ||
+                await Field("CFBundleShortVersionString") != package.Version.ToString() ||
+                await Field("CFBundleVersion") != package.Build.ToString() ||
+                await Field("CFBundleExecutable") != "HiProx.Mac")
+                throw new InvalidDataException("更新包标识或版本不匹配。");
+            foreach (var binary in new[] { "MacOS/HiProx.Mac", "Helpers/hiprox-core", "Helpers/hiprox-tun" })
+                if (await Run("/usr/bin/lipo", "-archs", Path.Combine(app, "Contents", binary)) != machine)
+                    throw new InvalidDataException("更新包架构不匹配。");
+            await Run("/usr/bin/codesign", "--verify", "--deep", "--strict", app);
+        }
+        finally
+        {
+            await Run("/usr/bin/hdiutil", "detach", mount);
+            if (Directory.Exists(mount)) Directory.Delete(mount);
+        }
+        var previous = Path.Combine(folder,
+            $"HiProx-{DesktopSession.MacVersion}-build{DesktopSession.MacBuild}-{DateTime.Now:yyyyMMdd-HHmmss}.app");
+        if (Directory.Exists(previous) || File.Exists(previous)) throw new IOException("旧版备份已存在，请稍后重试。");
+        await Run("/usr/bin/ditto", NSBundle.MainBundle.BundlePath, previous);
+        await Run("/usr/bin/codesign", "--verify", "--deep", "--strict", previous);
+    }
+
     private NSObject? wakeObserver;
     private CancellationTokenSource? resumeDelay;
     private NSPanel? mini;
@@ -124,7 +170,7 @@ internal sealed partial class MacDesktop
         var url = op switch
         {
             "supportOpen" or "supportCopy" => DesktopSession.SupportAddress,
-            "appUpdateManual" => Project + "/releases/latest",
+            "appUpdateManual" => Project + "/releases",
             _ => key switch { "project" => Project, "issue" => Project + "/issues",
                 "db" => "https://db-ip.com/db/download/ip-to-country-lite", _ => null }
         };

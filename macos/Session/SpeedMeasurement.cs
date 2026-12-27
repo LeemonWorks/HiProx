@@ -143,6 +143,12 @@ public static class SpeedMeasurement
         private readonly long[] until = new long[SourceNames.Length];
         private readonly int[] backoff = [.. Enumerable.Repeat(30, SourceNames.Length)];
 
+        public void Clear()
+        {
+            Array.Clear(until);
+            Array.Fill(backoff, 30);
+        }
+
         public bool Active => until.Any(value => value > Environment.TickCount64);
 
         public bool Cooling(int origin) => origin >= 0 && origin < until.Length &&

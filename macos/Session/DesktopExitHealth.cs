@@ -116,8 +116,49 @@ public sealed partial class DesktopSession
     {
         var node = JsonNodes.FromMap(config);
         node.Remove("name");
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(type + "|" + node.ToJsonString()));
-        return Convert.ToHexString(hash, 0, 16);
+        node["type"] = type.ToLowerInvariant();
+        if (node["server"] is { } raw)
+        {
+            var host = raw.ToString().Trim().TrimEnd('.');
+            node["server"] = IPAddress.TryParse(host, out var address) ? address.ToString() : host.ToLowerInvariant();
+        }
+        if (int.TryParse(node["port"]?.ToString(), out var port)) node["port"] = port;
+        if (type is "vmess" or "vless" or "tuic" && Guid.TryParseExact(node["uuid"]?.ToString(), "D", out var uuid))
+            node["uuid"] = uuid.ToString("D");
+        if (type is "vmess" or "vless" or "socks5" or "http" && config.GetValueOrDefault("tls") is false) node.Remove("tls");
+        if (node["network"]?.ToString() is "" or "tcp" or "raw") node.Remove("network");
+        if (type == "hysteria2" && node["handshake-timeout"] is null) node["handshake-timeout"] = 10;
+        if (type == "vless")
+        {
+            if (node["alterId"]?.ToString() == "0") node.Remove("alterId");
+            if (node["cipher"]?.ToString() is "auto" or "none") node.Remove("cipher");
+            if (node["encryption"]?.ToString() is "" or "none") node.Remove("encryption");
+            if (node["flow"]?.ToString() == "") node.Remove("flow");
+        }
+        var canonical = OrderedNode(node)!.ToJsonString();
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
+
+    private static JsonNode? OrderedNode(JsonNode? node, bool headers = false)
+    {
+        if (node is JsonArray array) return new JsonArray(array.Select(item => OrderedNode(item)).ToArray());
+        if (node is not JsonObject obj) return node?.DeepClone();
+        var fold = headers && obj.Select(p => p.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count() == obj.Count;
+        var result = new JsonObject();
+        foreach (var pair in obj.OrderBy(p => p.Key, fold ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
+            result[fold ? pair.Key.ToLowerInvariant() : pair.Key] = OrderedNode(pair.Value, pair.Key == "headers");
+        return result;
+    }
+
+    private void MigrateExitKeys(IEnumerable<Line> restored)
+    {
+        foreach (var line in restored)
+        {
+            var old = JsonNodes.FromMap(line.Config);
+            old.Remove("name");
+            var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(line.Type + "|" + old.ToJsonString())), 0, 16);
+            if (exitJournal.Remove(key, out var record)) exitJournal.TryAdd(line.Identity, record);
+        }
     }
 
     private StabilityRecord JournalOf(string id)
@@ -130,9 +171,12 @@ public sealed partial class DesktopSession
     private string? RouteIdFor(string host)
     {
         if (routePaused) return null;
-        if (host is "claude.ai" or "api.anthropic.com" && ServiceLine(traffic.AI, lines, excluded) is { } service)
-            return service;
-        return active;
+        return core?.SitePolicy(host) switch
+        {
+            MacRuleEngine.MainGroup => active,
+            null or "REJECT" or "DIRECT" => null,
+            var id => id
+        };
     }
 
     private string RouteName(string? id) => id is null
@@ -219,6 +263,7 @@ public sealed partial class DesktopSession
     {
         var seconds = Int(message, "seconds");
         if (seconds is not (0 or 15 or 30 or 60 or 120)) { Publish("出口监测设置无效。"); return; }
+        var previous = (healthSeconds, healthReference);
         healthSeconds = seconds;
         healthReference = Bool(message, "reference");
         healthDue = default;
@@ -231,7 +276,7 @@ public sealed partial class DesktopSession
             healthAt = default;
             healthFullAt = default;
         }
-        SaveAndPublish(seconds == 0 ? "服务出口自动检测已关闭。" : "出口监测设置已保存。");
+        SaveAndPublish(seconds == 0 ? "服务出口自动检测已关闭。" : "出口监测设置已保存。", () => (healthSeconds, healthReference) = previous);
     }
 
     private void ClearExitHistory()

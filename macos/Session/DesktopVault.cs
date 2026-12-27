@@ -120,7 +120,7 @@ public sealed partial class DesktopSession
             vaultResult = new VaultResult(request, "error", op == "vaultDownload" ? "未能读完 WebDAV 备份" : "无法读取或写入文件");
         }
         catch (UnauthorizedAccessException) { vaultResult = new VaultResult(request, "error", "没有读取或写入文件的权限"); }
-        catch (Exception error) when (IsVaultError(error)) { vaultResult = new VaultResult(request, "error", "保险库操作失败，原配置未更改"); }
+        catch (Exception error) when (IsVaultError(error) || error is ArgumentException or OverflowException or KeyNotFoundException) { vaultResult = new VaultResult(request, "error", "保险库操作失败，原配置未更改"); }
         finally
         {
             vaultCancel = null;
@@ -221,6 +221,11 @@ public sealed partial class DesktopSession
         if (speedStop is not null || siteStop is not null || core?.TunActive == true)
             throw new VaultProblem("请先结束测速、站点检测并关闭 TUN，再恢复配置。");
         if (profileStore is not { } store) throw new VaultProblem("本机配置存储未就绪");
+        if (preview.Profile["speed"] is JsonObject speed)
+        {
+            speed["autoDay"] = JsonValue.Create(autoBudgetDay);
+            speed["autoUsed"] = autoUsedBytes;
+        }
         var plan = VaultPlanOf(preview.Profile);
         await using var checkedSession = new DesktopSession(executable);
         try
@@ -282,11 +287,18 @@ public sealed partial class DesktopSession
             }
 
             if (replaced is not null) await replaced.DisposeAsync().ConfigureAwait(false);
+            var portNotice = "";
             if (core is not null && StrategyNumber("Port") != 0 && StrategyNumber("Port") != core.ProxyPort)
-                await SetRuntimePortAsync(StrategyNumber("Port")).ConfigureAwait(false);
+            {
+                try { await SetRuntimePortAsync(StrategyNumber("Port")).ConfigureAwait(false); }
+                catch (Exception error) when (IsProfileError(error) || error is HttpRequestException or OperationCanceledException)
+                {
+                    portNotice = $"，指定端口切换失败，当前端口为 {core.ProxyPort}，请检查代理设置";
+                }
+            }
             var clean = VaultStore().Prune(VaultOptions().Keep);
             var kept = recovery is null ? "" : "；变更前快照：" + Path.Combine(VaultStore().Root, recovery);
-            return (clean ? "" : "部分旧快照未能清理；") + "配置已恢复" +
+            return (clean ? "" : "部分旧快照未能清理；") + "配置已恢复" + portNotice +
                 (Path.IsPathFullyQualified(preview.Source) ? "：" + preview.Source : "") + kept;
         }
         finally
@@ -314,17 +326,17 @@ public sealed partial class DesktopSession
         RestoreExits(plan.Profile["exits"] as JsonObject);
         RestorePreferences(plan.Profile);
         RestoreTraffic(plan.Profile, plan.Lines, plan.Sources);
+        RestoreServiceSelections(plan.Profile);
         RestoreDiagnostics(plan.Profile);
         delays.Clear();
         lastReadings.Clear();
         lastDownloads.Clear();
         routeQuality.Clear();
-        coolingRoutes.Clear();
         failedPrimaries.Clear();
         failedPrimaries.UnionWith(Strings(plan.Profile["routing"]?["failedPrimaries"]));
         routePaused = false;
         speedHistory.Clear();
-        RestoreSpeed(plan.Profile["speed"]);
+        RestoreSpeed(plan.Profile["speed"], plan.Lines);
         favorites.Clear();
         foreach (var id in plan.Favorites) favorites.Add(id);
         layout = plan.Layout;
