@@ -57,7 +57,19 @@ executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Conten
 [[ $(lipo -archs "$app/Contents/MacOS/$executable") == "$machine" ]] || { echo "App executable is not $machine." >&2; exit 1; }
 [[ $(lipo -archs "$app/Contents/Helpers/hiprox-core") == "$machine" ]] || { echo "Bundled Core is not $machine." >&2; exit 1; }
 if [[ $package == *.dmg ]]; then
-    "$app/Contents/MacOS/$executable" --verify-update-image "$package"
+    image_path="$(cd "$(dirname "$package")" && pwd)/$(basename "$package")"
+    "$app/Contents/MacOS/$executable" --verify-update-image "$image_path" &
+    verifier=$!
+    (sleep 120; if kill -0 "$verifier" 2>/dev/null; then
+        /usr/bin/sample "$verifier" 2 -file "$verification/update-sample.txt" || true
+        kill -KILL "$verifier" 2>/dev/null || true
+    fi) &
+    watchdog=$!
+    result=0
+    wait "$verifier" || result=$?
+    kill "$watchdog" 2>/dev/null || true
+    wait "$watchdog" 2>/dev/null || true
+    if ((result != 0)); then exit "$result"; fi
     test -s "$app/Contents/Resources/Country.mmdb"
     [[ $(lipo -archs "$app/Contents/Helpers/hiprox-tun") == "$machine" ]] || exit 1
 fi

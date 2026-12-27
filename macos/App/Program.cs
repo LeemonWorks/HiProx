@@ -17,10 +17,20 @@ internal static class Program
                 System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x64";
             var package = new DesktopSession.MacPackage(Version.Parse(DesktopSession.MacVersion), DesktopSession.MacBuild,
                 $"HiProx-macOS-{DesktopSession.MacVersion}-build{DesktopSession.MacBuild}-{arch}.dmg", "", 0, "", null);
-            if (Path.GetFileName(image) != package.Name) throw new InvalidDataException("Unexpected update filename");
-            var testFolder = Directory.CreateTempSubdirectory("HiProx-rollback-").FullName;
-            MacDesktop.CheckUpdateAsync(Path.GetFullPath(image), package, testFolder).GetAwaiter().GetResult();
-            Console.WriteLine("PASS: updater verified mounted version, build, architecture, signature and rollback app copy.");
+            try
+            {
+                if (!Path.IsPathFullyQualified(image) || !File.Exists(image) || Path.GetFileName(image) != package.Name)
+                    throw new InvalidDataException("Expected an existing absolute update image path: " + image);
+                Console.WriteLine("Checking update image " + image);
+                var testFolder = Directory.CreateTempSubdirectory("HiProx-rollback-").FullName;
+                Task.Run(() => MacDesktop.CheckUpdateAsync(image, package, testFolder)).GetAwaiter().GetResult();
+                Console.WriteLine("PASS: updater verified mounted version, build, architecture, signature and rollback app copy.");
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error);
+                Environment.ExitCode = 1;
+            }
             return;
         }
         var restore = args is ["--verify-packaged-restore", _];

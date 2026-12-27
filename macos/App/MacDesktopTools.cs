@@ -25,7 +25,15 @@ internal sealed partial class MacDesktop
             return output.Trim();
         }
         var mount = Directory.CreateTempSubdirectory("HiProx-check-").FullName;
-        await Run("/usr/bin/hdiutil", "attach", path, "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount);
+        try
+        {
+            await Run("/usr/bin/hdiutil", "attach", path, "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount);
+        }
+        catch
+        {
+            if (Directory.Exists(mount) && !Directory.EnumerateFileSystemEntries(mount).Any()) Directory.Delete(mount);
+            throw;
+        }
         try
         {
             var app = Path.Combine(mount, "HiProx.app");
