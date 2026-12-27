@@ -25,6 +25,8 @@ internal static class PortableChecks
         "Request":{"Mode":"direct","Headers":{"X-Test":"yes"}}}],
         "Favorites":["节点/来源/香港"],"NodeRemarks":{"节点/来源/东京":"备用"},"Google":"香港",
         "AutoCandidates":true,"Ui":{"Theme":"dark","Fast":160,"History":50},"Strategy":{"CooldownMinutes":21},
+        "RemoteRuleSets":[{"Id":"96de4946-b84b-405e-831c-414903711611","Name":"远程","Url":"https://example.net/rules","Action":"DIRECT",
+        "Enabled":true,"Updated":"2026-12-22T12:00:00Z","Rules":[{"Type":"DOMAIN","Value":"example.net","Action":"DIRECT","Enabled":true}]}],
         "Rules":[{"Type":"DOMAIN","Value":"example.org","Action":"DIRECT","Enabled":true}]}
         """)!.AsObject();
         var config = Call("VaultReadConfig", VaultCodec.Serialize(input), false);
@@ -39,7 +41,7 @@ internal static class PortableChecks
         var encrypted = VaultCodec.Encrypt(VaultCodec.Serialize(portable), password);
         var read = Call("VaultReadConfig", Call("VaultDecrypt", encrypted, password), false);
         var result = VaultCodec.ReadProfile((byte[])Call("VaultSerialize", read));
-        foreach (var key in new[] { "Favorites", "NodeRemarks", "Rules", "AutoCandidates", "Google", "Ui", "Strategy", "Sources" })
+        foreach (var key in new[] { "Favorites", "NodeRemarks", "Rules", "RemoteRuleSets", "SmartDns", "AutoCandidates", "Google", "Ui", "Strategy", "Sources" })
         {
             var expected = VaultCodec.ReadProfile((byte[])Call("VaultSerialize", config))[key];
             var actual = result[key]!.DeepClone();
@@ -53,6 +55,12 @@ internal static class PortableChecks
             }
             if (!JsonNode.DeepEquals(actual, expected)) throw new Exception("Mac -> Windows " + key);
         }
+        var lineType = shell.Assembly.GetType("Line", true)!;
+        var lines = (System.Collections.IList)lineType.GetMethod("Build")!.Invoke(null, [read])!;
+        var signature = lineType.GetField("Signature")!;
+        if (!Equals(signature.GetValue(lines[1]), result["ManualPrimary"]!.ToString()) ||
+            !Equals(signature.GetValue(lines[0]), result["Backup"]!.ToString()))
+            throw new Exception("Windows selector signature mismatch");
         var back = DesktopSession.ImportPortable(result);
         if (back["pinned"]?.ToString() != "M2" || back["routing"]?["preferred"]?.ToString() != "M1")
             throw new Exception("signature mismatch");

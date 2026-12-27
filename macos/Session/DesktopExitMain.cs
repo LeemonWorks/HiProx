@@ -351,7 +351,7 @@ public sealed partial class DesktopSession
         record.LastSeen = Date(row["seen"]);
         record.RecoveredCount = Count(row["recover"]);
         record.LastFailure = Date(row["failure"]);
-        record.Refresh(record.LastSeen == default ? DateTime.UtcNow : record.LastSeen);
+        record.Refresh(DateTime.UtcNow);
         return record;
     }
 

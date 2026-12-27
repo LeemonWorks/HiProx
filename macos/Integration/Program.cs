@@ -109,8 +109,11 @@ if (packagedApp is not null)
     await CheckPackagedApp(packagedApp, fixture, slow, last, timeout.Token);
     return;
 }
-await UpdateChecks.Run();
-await ParityChecks.Run();
+if (args.Length == 1)
+{
+    await UpdateChecks.Run();
+    await ParityChecks.Run();
+}
 var proxyDriver = new TestSystemProxy();
 var lowPower = false;
 await using var desktop = new DesktopSession(args[0], new Uri("http://fixture.invalid/probe"), systemProxy: proxyDriver)

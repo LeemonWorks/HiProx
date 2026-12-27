@@ -120,7 +120,12 @@ public sealed partial class DesktopSession
         if (node["server"] is { } raw)
         {
             var host = raw.ToString().Trim().TrimEnd('.');
-            node["server"] = IPAddress.TryParse(host, out var address) ? address.ToString() : host.ToLowerInvariant();
+            if (IPAddress.TryParse(host, out var address)) node["server"] = address.ToString();
+            else
+            {
+                try { node["server"] = new System.Globalization.IdnMapping().GetAscii(host).ToLowerInvariant(); }
+                catch (ArgumentException) { node["server"] = host.ToLowerInvariant(); }
+            }
         }
         if (int.TryParse(node["port"]?.ToString(), out var port)) node["port"] = port;
         if (type is "vmess" or "vless" or "tuic" && Guid.TryParseExact(node["uuid"]?.ToString(), "D", out var uuid))

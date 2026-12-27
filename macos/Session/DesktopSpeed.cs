@@ -1066,10 +1066,14 @@ public sealed partial class DesktopSession
         var rows = new JsonArray();
         var index = sources.Select((source, i) => (source, i)).ToDictionary(pair => pair.source.Key);
         var visible = Visible;
+        var now = DateTime.UtcNow;
+        var cooldown = StrategyNumber("CooldownMinutes");
+        var required = StrategyNumber("RecoverySuccesses");
         foreach (var line in lines)
         {
             var measured = delays.TryGetValue(line.Id, out var delay);
             var quality = routeQuality.GetValueOrDefault(line.Id);
+            var track = exitJournal.GetValueOrDefault(line.Identity);
             lastReadings.TryGetValue(line.Id, out var current);
             lastDownloads.TryGetValue(line.Id, out var download);
             var result = current?.Result;
@@ -1082,12 +1086,17 @@ public sealed partial class DesktopSession
             rows.Add((JsonNode)new JsonObject
             {
                 ["id"] = line.Id, ["key"] = line.Id, ["name"] = line.Name, ["type"] = line.Type, ["region"] = line.Region,
-                ["rank"] = routeQuality.ContainsKey(line.Id) ? JsonNodes.Value(ranking.QualityRank(RankLine(line.Id, DateTime.UtcNow))) : null,
+                ["rank"] = quality != null ? JsonNodes.Value(ranking.QualityRank(RankLine(line.Id, now, track))) : null,
+                ["score"] = JsonNodes.Value(track?.Score), ["info"] = line.IsNotice,
+                ["cooling"] = track != null && !track.Recovered(now, cooldown, required),
+                ["success"] = track is { Attempts: > 0 } ? JsonValue.Create((int)Math.Round(100d * track.Success / track.Attempts)) : null,
+                ["jitter"] = track is { Success: > 1 } ? JsonValue.Create(track.Jitter) : null,
+                ["history"] = show && quality != null ? Numbers(quality.History.Select(ms => (double)ms)) : null,
                 ["alias"] = line.Alias, ["excluded"] = excluded.Contains(line.Id),
-                ["source"] = source.Name, ["sourceIndex"] = sourceIndex, ["ms"] = delay ?? 0, ["ready"] = delay.HasValue,
+                ["source"] = source.Name, ["sourceIndex"] = sourceIndex, ["ms"] = delay ?? 0, ["ready"] = quality?.Ready(now) ?? (delay.HasValue && fresh),
                 ["favorite"] = favorites.Contains(line.Id), ["age"] = sampleAge, ["fail"] = quality?.Failures ?? (measured && delay is null ? 1 : 0),
                 ["confirmed"] = quality?.ConfirmedFailures ?? 0, ["testing"] = speedStop is not null && batch?.Stages.GetValueOrDefault(line.Id) == "测延迟",
-                ["tcpSupported"] = SpeedMeasurement.SupportsTcp(line.Type) && line.Config.ContainsKey("server") && line.Config.ContainsKey("port"),
+                ["tcpSupported"] = core?.TunActive != true && SpeedMeasurement.SupportsTcp(line.Type) && line.Config.ContainsKey("server") && line.Config.ContainsKey("port"),
                 ["tcp"] = current?.Tcp, ["first"] = fresh ? result?.FirstMs : null, ["firstAge"] = sampleAge,
                 ["speed"] = speedAge <= (int)SpeedMeasurement.SpeedFreshness.TotalSeconds ? download?.Result.Speed : null,
                 ["speedAge"] = speedAge,
@@ -1183,7 +1192,9 @@ public sealed partial class DesktopSession
             var now = DateTime.UtcNow;
             if (token.IsCancellationRequested || current != core || !Connected || DeferDownloads || scene != "standard" ||
                 active != run.Ids[0] || routePaused || StrategyNumber("DownloadMinutes") == 0) break;
-            if (routeQuality.GetValueOrDefault(id)?.Ready(now) != true || id != active && !autoSpeedCandidates) continue;
+            if (excluded.Contains(active) || routeQuality.GetValueOrDefault(active)?.Ready(now) != true) break;
+            if (id != active && (!autoSpeedCandidates || excluded.Contains(id) ||
+                routeQuality.GetValueOrDefault(id)?.Ready(now) != true || !Recovered(id, now))) continue;
             int limit;
             try { limit = ReserveAutoBudget(now); }
             catch (Exception error) when (IsProfileError(error)) { autoBudgetBlocked = true; break; }
@@ -1227,15 +1238,16 @@ public sealed partial class DesktopSession
                 active is not { } primary || routeQuality.GetValueOrDefault(primary)?.Ready(now) != true) return;
             // Automatic downloads are background work: they wait while the link carries live traffic.
             if (ReduceProbes) return;
-            if (now < RecoveryUntil || now < nextScheduledDownload || !Recovered(primary, now)) return;
+            if (now < RecoveryUntil || now < nextScheduledDownload || excluded.Contains(primary)) return;
             nextScheduledDownload = now.AddMinutes(interval);
             if (autoBudgetBlocked) return;
             var primaryKey = SignatureOf(primary);
             var ids = new[] { primary }.Concat(autoSpeedCandidates
                 ? lines.Where(line => !line.IsNotice && line.Identity != primaryKey && !excluded.Contains(line.Id) &&
                     line.Identity.Length != 0 && routeQuality.GetValueOrDefault(line.Id)?.Ready(now) == true &&
-                    Recovered(line.Id, now))
-                    .OrderByDescending(line => exitJournal[line.Identity].Score ?? routeQuality[line.Id].Score).ThenBy(line => routeQuality[line.Id].LastMs)
+                    (exitJournal.GetValueOrDefault(line.Identity)?.Recovered(now, StrategyNumber("CooldownMinutes"),
+                        StrategyNumber("RecoverySuccesses")) ?? true))
+                    .OrderByDescending(line => exitJournal.GetValueOrDefault(line.Identity)?.Score ?? routeQuality[line.Id].Score).ThenBy(line => routeQuality[line.Id].LastMs)
                     .DistinctBy(line => line.Identity).Take(3).Select(line => line.Id)
                 : []).ToArray();
             batch = new Batch(ids, SpeedTestMode.Smart, 0, 0, null, automatic: true);

@@ -316,12 +316,12 @@ public sealed partial class DesktopSession
         Publish();
     }
 
-    private Engine.Line RankLine(string id, DateTime now)
+    private Engine.Line RankLine(string id, DateTime now, StabilityRecord? track = null)
     {
         var download = lastDownloads.GetValueOrDefault(id);
         var speed = download is not null && !download.Result.LowConfidence && now - download.At <= SpeedMeasurement.SpeedFreshness
             ? download.Result.Speed : null;
-        return new Engine.Line(routeQuality[id], JournalOf(id), speed);
+        return new Engine.Line(routeQuality[id], track ?? JournalOf(id), speed);
     }
 
     private Uri MeasurementTarget => strategy["TestUrl"]!.GetValue<string>() is { Length: > 0 } custom ? new Uri(custom) : target;
