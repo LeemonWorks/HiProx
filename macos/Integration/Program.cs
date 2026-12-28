@@ -253,6 +253,7 @@ static async Task VerifyUnifiedDelayAsync(string executable, CancellationToken t
     using var response = await process.Control.PutAsync("configs", patch, token);
     response.EnsureSuccessStatusCode();
     var cold = await client.MeasureAsync("M1", url, token);
+    Console.WriteLine($"Unified delay comparison: cold={cold} ms, reused={reused} ms, initial HEADs={fixture.Requests}, repeated HEADs={fixture.Reused}.");
     Check(fixture.Reused == 1 && cold >= 95 && reused < cold, "cold vs reused response timing");
     Console.WriteLine($"PASS: same Core and fixture with unified delay disabled measured {cold} ms.");
     Console.WriteLine($"PASS: unified delay with 100 ms initial and 12 ms reused response measured {reused} ms.");
