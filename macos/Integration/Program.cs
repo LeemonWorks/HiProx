@@ -240,7 +240,9 @@ async Task VerifyStrategyAsync()
 
 static async Task VerifyUnifiedDelayAsync(string executable, CancellationToken token)
 {
-    await using var fixture = new LocalProxy(false, token);
+    // Make the excluded first response longer than scheduler jitter on shared native runners.
+    const int initialMs = 800;
+    await using var fixture = new LocalProxy(false, token, initialMs);
     var nodes = new[] { new Dictionary<string, object> { ["name"] = "M1", ["type"] = "http",
         ["server"] = "127.0.0.1", ["port"] = fixture.Port } };
     await using var process = await CoreProcess.StartAsync(executable, nodes, token);
@@ -254,9 +256,9 @@ static async Task VerifyUnifiedDelayAsync(string executable, CancellationToken t
     response.EnsureSuccessStatusCode();
     var cold = await client.MeasureAsync("M1", url, token);
     Console.WriteLine($"Unified delay comparison: cold={cold} ms, reused={reused} ms, initial HEADs={fixture.Requests}, repeated HEADs={fixture.Reused}.");
-    Check(fixture.Reused == 1 && cold >= 95 && reused < cold, "cold vs reused response timing");
+    Check(fixture.Requests == 2 && fixture.Reused == 1 && cold >= initialMs - 5 && reused < initialMs && reused < cold, "cold vs reused response timing");
     Console.WriteLine($"PASS: same Core and fixture with unified delay disabled measured {cold} ms.");
-    Console.WriteLine($"PASS: unified delay with 100 ms initial and 12 ms reused response measured {reused} ms.");
+    Console.WriteLine($"PASS: unified delay with {initialMs} ms initial and 12 ms reused response measured {reused} ms.");
 }
 
 static async Task CheckFailoverAsync(string executable, CancellationToken token)
@@ -824,14 +826,14 @@ sealed class LocalProxy : IAsyncDisposable
     public int DownloadRequests => Volatile.Read(ref downloadRequests);
     public TaskCompletionSource Request { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public LocalProxy(bool slow, CancellationToken token)
+    public LocalProxy(bool slow, CancellationToken token, int initialMs = 100)
     {
         stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         server.Start();
-        run = ServeAsync(slow);
+        run = ServeAsync(slow, initialMs);
     }
 
-    private async Task ServeAsync(bool slow)
+    private async Task ServeAsync(bool slow, int initialMs)
     {
         try
         {
@@ -861,7 +863,7 @@ sealed class LocalProxy : IAsyncDisposable
                 if (request is null || !request.StartsWith("HEAD /probe ", StringComparison.Ordinal)) continue;
                 Interlocked.Increment(ref requests);
                 Request.TrySetResult();
-                await Task.Delay(slow ? TimeSpan.FromSeconds(7) : TimeSpan.FromMilliseconds(100), stop.Token);
+                await Task.Delay(slow ? TimeSpan.FromSeconds(7) : TimeSpan.FromMilliseconds(initialMs), stop.Token);
                 try
                 {
                     if (Reject)
