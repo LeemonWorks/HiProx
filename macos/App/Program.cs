@@ -193,6 +193,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             downloadFixture: verificationFixture is null ? null : new Uri("http://fixture.invalid/download"),
             systemProxy: verifyInitialState ? null : new MacSystemProxy(MacProfile.Open("proxy-session.bin")))
         {
+            WirelessNetwork = name => CoreWlan.CWWiFiClient.SharedWiFiClient.FromName(name)?.Ssid,
             SafeStart = !verifyInitialState && Arguments.Contains("--safe-mode"),
             ResumeProxy = !verifyInitialState && Arguments.Contains("--resume-proxy"),
             ResumeTun = !verifyInitialState && Arguments.Contains("--resume-tun"),

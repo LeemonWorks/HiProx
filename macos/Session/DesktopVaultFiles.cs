@@ -33,7 +33,7 @@ internal sealed class VaultSnapshots(IVaultFiles files)
         @"\A(?<time>\d{17})-[0-9a-f]{32}-(?<kind>apply|sources|rules|routing|settings|manual|update|restore)\.bin\z",
         RegexOptions.CultureInvariant);
     private VaultSnapshot[]? cache;
-    private string? lastAutomaticHash, lastAutomaticName;
+    private string? lastAutomaticHash, lastAutomaticName, newest;
 
     internal string Root => files.Root;
 
@@ -68,6 +68,7 @@ internal sealed class VaultSnapshots(IVaultFiles files)
         var name = DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") +
             "-" + kind + ".bin";
         files.WriteProfile(Path.Combine(files.Root, name), profile);
+        newest = name;
         lastAutomaticHash = automatic ? hash : null;
         lastAutomaticName = automatic ? name : null;
         Invalidate();
@@ -84,7 +85,7 @@ internal sealed class VaultSnapshots(IVaultFiles files)
     internal bool Prune(int keep)
     {
         var success = true;
-        foreach (var row in List().Skip(Math.Max(keep, 0)))
+        foreach (var row in List().OrderByDescending(row => row.Id == newest).Skip(Math.Max(keep, 0)))
         {
             try { File.Delete(Path.Combine(files.Root, row.Id)); }
             catch (IOException) { success = false; }

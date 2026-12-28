@@ -24,16 +24,27 @@ public sealed partial class DesktopSession
                 .Where(item => item.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up &&
                     item.NetworkInterfaceType is System.Net.NetworkInformation.NetworkInterfaceType.Ethernet
                         or System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211)
-                .Select(item => (item.Name, Gateway: item.GetIPProperties().GatewayAddresses.FirstOrDefault()?.Address))
+                .Select(item => (item.Name, Gateway: item.GetIPProperties().GatewayAddresses.FirstOrDefault()?.Address,
+                    Wireless: item.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211))
                 .FirstOrDefault(item => item.Gateway is not null);
             if (network.Gateway is null) { networkId = ""; networkLabel = "未识别网络"; return; }
             networkLabel = network.Name;
-            networkId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{network.Name}|{network.Gateway}")));
+            var basis = $"{network.Name}|{network.Gateway}";
+            var ssid = network.Wireless ? WirelessNetwork?.Invoke(network.Name) : null;
+            var previous = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(basis)));
+            networkId = string.IsNullOrEmpty(ssid) ? previous :
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(basis + "|" + ssid)));
+            if (networkId != previous && networkScenes[networkId] == null && networkScenes[previous] != null)
+            {
+                networkScenes[networkId] = networkScenes[previous]!.DeepClone();
+                networkScenes.Remove(previous);
+            }
         }
         catch (Exception e) when (e is System.Net.NetworkInformation.NetworkInformationException or PlatformNotSupportedException)
         { networkId = ""; networkLabel = "未识别网络"; }
         finally { scene = networkScenes[networkId]?.GetValue<string>() ?? "standard"; }
     }
+    internal Func<string, string?>? WirelessNetwork { get; init; }
     public Func<bool>? LoginEnabled { get; init; }
     public Action<bool>? SetLoginEnabled { get; init; }
 
@@ -109,7 +120,12 @@ public sealed partial class DesktopSession
         {
             scene = String(message, "scene")!;
             if (scene == "standard") networkScenes.Remove(networkId);
-            else if (networkId != "") networkScenes[networkId] = scene;
+            else if (networkId != "")
+            {
+                if (networkScenes.Count >= 128 && !networkScenes.ContainsKey(networkId))
+                    networkScenes.Remove(networkScenes.First().Key);
+                networkScenes[networkId] = scene;
+            }
         }
         sources = updated;
         try { lock (sync) SaveProfile(sources, lines, active, pinned); }

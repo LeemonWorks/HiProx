@@ -290,6 +290,10 @@ static async Task CheckFailoverAsync(string executable, CancellationToken token)
     };
     Task SendLocal(object command) => session.HandleAsync(TestWire.Encode(command));
     await SendLocal(new { op = "ready" });
+    await SendLocal(new { op = "previewImport", generation = 1, request = 0,
+        items = Enumerable.Repeat(new { text = yaml }, 33).ToArray() });
+    Check(preview == null && session.CoreProcessId == null, "33 inputs must not be silently truncated");
+    Console.WriteLine("PASS: rejected oversized import batch before starting Core.");
     await SendLocal(new { op = "previewImport", generation = 1, request = 1, items = new[] { new { text = yaml } } });
     Check(preview is not null, "failover fixture imported");
     await SendLocal(new { op = "commitImport", generation = 1, request = 2, token = preview });
@@ -434,7 +438,17 @@ async Task DesktopLifecycleCheck()
     await Send(new { op = "monitorStats", generation, request = 90, days = 7, key = "" });
     var stats = await WaitFor(value => value.TryGetProperty("monitor", out var view) && view.GetProperty("stats").GetProperty("request").GetInt32() == 90);
     Check(stats.GetProperty("monitor").GetProperty("stats").GetProperty("points").GetArrayLength() == 28, "7 day monitor bins");
+    var epoch = stats.GetProperty("monitor").GetProperty("epoch").GetInt32();
+    await Task.Delay(TimeSpan.FromMilliseconds(5100), timeout.Token);
+    await Send(new { op = "monitorRule", generation, epoch, id = Guid.NewGuid().ToString(), type = "DOMAIN", action = "DIRECT" });
+    await WaitFor(v => v.TryGetProperty("notice", out var text) && text.GetString()?.Contains("快照已过期") == true);
     await Send(new { op = "monitorView", active = false });
+    Console.WriteLine("PASS: expired monitor epoch rejected after five seconds.");
+    await Send(new { op = "rescan", generation, ids = new[] { "M1" } });
+    await WaitFor(v => v.TryGetProperty("scanning", out var scanning) && scanning.GetBoolean());
+    await WaitFor(v => v.TryGetProperty("scanning", out var scanning) && !scanning.GetBoolean() &&
+        v.GetProperty("remaining").GetInt32() == 0 && v.GetProperty("active").GetString() == "M1");
+    Console.WriteLine("PASS: scoped rescan preserved active selection and cleared pending counters.");
     await Send(new { op = "filters", generation, keywords = "last", exclude = Array.Empty<string>() });
     await WaitFor(value => value.TryGetProperty("lines", out var rows) && rows.GetArrayLength() == 2 && rows[1].GetProperty("excluded").GetBoolean());
     Console.WriteLine("PASS: PNG QR, live node replacement, port copy, monitor and line filters.");

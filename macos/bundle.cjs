@@ -2,7 +2,34 @@ const fs = require('node:fs')
 const bundle = require('../bundle.cjs')
 
 function macView(machine) {
+  const phrases = [
+    ['通用与外观','General & appearance','一般與外觀'],
+    ['代理与端口','Proxy & ports','代理與連接埠'],
+    ['智能 DNS','Smart DNS','智慧 DNS'],
+    ['线路与测速','Routes & speed tests','線路與測速'],
+    ['关于与更新','About & updates','關於與更新'],
+    ['全部设置','All settings','全部設定'],
+    ['搜索设置','Search settings','搜尋設定'],
+    ['迷你窗','Mini window','迷你視窗'],
+    ['搜索','Find','搜尋'],
+    ['检查 GitHub 正式版中的 Mac 安装包。','Check stable GitHub releases for a Mac installer.','檢查 GitHub 正式版中的 Mac 安裝套件。'],
+    ['自动匹配 Mac 架构。若系统拦截，请核对来源后查看映像中的安装说明。','The download matches your Mac. If blocked, verify the source and read the instructions in the disk image.','自動比對 Mac 架構。若系統攔截，請核對來源並查看映像檔內的安裝說明。'],
+    ['正在检查 Mac 更新…','Checking for Mac updates…','正在檢查 Mac 更新…'],
+    ['未发现适用于此架构的更新。','No updates found for this Mac.','未找到適用此 Mac 的更新。'],
+    ['发现新版本，可下载对应架构的 DMG。','A new disk image is available for this Mac.','找到新版，可下載對應架構的 DMG。'],
+    ['下载校验通过，请确认更新。','Download verified. Confirm to continue.','下載驗證通過，請確認更新。'],
+    ['已取消更新。','Update cancelled.','已取消更新。'],
+    ['取消更新','Cancel update','取消更新'],
+    ['打开安装包','Open disk image','開啟映像檔'],
+    ['更新前快照','Before update','更新前快照'],
+    ['将保存配置快照并将旧版复制到「下载」，恢复网络并退出。打开 DMG 后请将 HiProx 拖到「应用程序」替换。','HiProx will save a snapshot, copy the old app to Downloads, restore networking and quit. Drag HiProx from the DMG into Applications to replace it.','將儲存設定快照並複製舊版至「下載項目」，還原網路後退出。請將 DMG 中的 HiProx 拖到「應用程式」替換。']
+  ]
   const html = bundle()
+    .replace('const copy = new Map([', 'const copy = new Map([' + phrases.map(([key,en,tw])=>JSON.stringify([key,[en,tw]])).join(',') + ',')
+    .replace('const textSlots = [', "const textSlots = ['#hdr .title51','#hdr .mast button','#app .app-update-entry > div:first-child > p',")
+    .replace("placeholder: '#app :is(#q,", "placeholder: '#app :is(#prefSearch,#q,")
+    .replace(' · 安装版$/', ' · Build (\\d+)$/')
+    .replace('v => [`Current version: HiProx ${v} · Installed`, `目前版本：HiProx ${v} · 安裝版`]', '(v,b) => [`Current version: HiProx ${v} · Build ${b}`, `目前版本：HiProx ${v} · Build ${b}`]')
     .replace("d.downloading?'检查中…'", "d.downloading?'取消更新'")
     .replace("btn(label,\"send('appUpdatePick')\"", "btn(label,d.downloading?\"send('appUpdateCancel')\":\"send('appUpdatePick')\"")
     .replace('!!d.downloading||appUpdatePending', '!d.downloading&&appUpdatePending')

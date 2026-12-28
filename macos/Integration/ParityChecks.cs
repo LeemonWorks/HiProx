@@ -85,6 +85,17 @@ internal static class ParityChecks
         Require(!limits.Active, "reset rate limit");
         Console.WriteLine("PASS: persisted cooldown needs both time and consecutive successes, origin limits cleared.");
         await CheckLargeProfilesAsync();
+        using (var files = new TestVaultFiles(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)))
+        {
+            var vault = new VaultSnapshots(files);
+            var cfg = new JsonObject { ["version"] = 1, ["lines"] = new JsonArray(), ["sources"] = new JsonArray() };
+            var firstId = vault.Save(cfg, "sources");
+            Require(firstId == vault.Save(cfg, "routing") && vault.List().Length == 1, "automatic deduplication");
+            vault.Save(cfg, "update");
+            Require(vault.List().Length == 2 && vault.List().Any(x => x.Kind == "update"), "update snapshot");
+            Require(vault.Prune(1) && vault.List().Single().Kind == "update", "snapshot limit");
+        }
+        Console.WriteLine("PASS: automatic snapshot deduplication, distinct update recovery and pruning.");
         var ledger = new MemoryStore();
         var store = new MemoryStore { Fail = true };
         var quality = new MemoryStore();
