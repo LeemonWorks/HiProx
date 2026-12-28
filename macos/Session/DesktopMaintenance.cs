@@ -35,15 +35,20 @@ public sealed partial class DesktopSession
     private void ResetNetworkMeasurements()
     {
         RecoveryUntil = DateTime.UtcNow.AddSeconds(15);
+        missed.Clear();
+        backgroundBudget.Reset();
         downloadLimits.Clear();
         foreach (var record in exitJournal.Values)
             if (record.LastFailure != default) { record.RecoveredCount = 0; exitDirty = true; }
         ResetMainExit();
+        failoverFrom = null;
+        foreach (var policy in servicePolicies.Values) policy.ResetImprovement();
         healthSamples.Clear();
         healthStreaks.Clear();
         siteSamples.Clear();
         directSamples.Clear();
         comparisons.Clear();
+        lastTcp.Clear(); lastFirst.Clear(); lastDelay.Clear();
         lastReadings.Clear();
         lastDownloads.Clear();
         delays.Clear();
@@ -55,6 +60,8 @@ public sealed partial class DesktopSession
         nextDnsCheck = default;
         dnsChecked = default;
         duplicateRevision = 0;
+        duplicateReasons.Clear();
+        excluded = ExcludedNodes(lines, sources);
         lastHealthTick = default;
         rateSampleAt = default;
         quietUntil = default;
@@ -68,6 +75,7 @@ public sealed partial class DesktopSession
         {
             if (disposed) return;
             IdentifyNetwork();
+            scanStop?.Cancel();
             if (speedStop is not null)
             {
                 lock (sync) speedStop?.Cancel();
@@ -91,6 +99,37 @@ public sealed partial class DesktopSession
         catch (Exception e) when (IsProfileError(e) || e is HttpRequestException or OperationCanceledException)
         { if (!token.IsCancellationRequested) Publish("网络恢复检测未完成，稍后重试。"); }
         finally { commands.Release(); }
+    }
+
+    private static bool PhysicalNetworkAvailable(bool tun)
+    {
+        try
+        {
+            return System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable() &&
+                (!tun || System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().Any(n =>
+                    n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up &&
+                    n.NetworkInterfaceType is not (System.Net.NetworkInformation.NetworkInterfaceType.Loopback or
+                        System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) && !n.Name.StartsWith("utun", StringComparison.Ordinal)));
+        }
+        catch (System.Net.NetworkInformation.NetworkInformationException) { return false; }
+    }
+
+    private DateTime nextNetworkWatch;
+    private async Task CheckCaptureAsync(DateTime now, CancellationToken token)
+    {
+        if (core is not { Dead: false } current || now < nextNetworkWatch) return;
+        nextNetworkWatch = now.AddSeconds(10);
+        if (ownedSystemProxy && systemProxy != null && !systemProxy.Owns(current.ProxyPort))
+        {
+            await systemProxy.RestoreAsync().ConfigureAwait(false);
+            ownedSystemProxy = false;
+            Publish("系统代理已由外部修改，已停止接管。");
+        }
+        if (current.TunSocket != null && !await current.TunRoutesValidAsync(token).ConfigureAwait(false))
+        {
+            controlFailures = 4;
+            Publish("TUN 网卡或路由失效，正在退出接管并恢复内核。");
+        }
     }
 
     private int controlFailures, restartCount;
@@ -132,6 +171,8 @@ public sealed partial class DesktopSession
                 replacement = await CoreProcess.StartAsync(executable, nodes, token, settings).ConfigureAwait(false);
             }
             await replacement.SelectLineAsync(routePaused ? "REJECT" : active, token).ConfigureAwait(false);
+            if (ownedSystemProxy && !routePaused && !await RoutesReadyAsync(replacement, token).ConfigureAwait(false))
+                throw new IOException("恢复后线路未通过检测。");
             if (ownedSystemProxy && systemProxy is not null) await systemProxy.SetAsync(replacement.ProxyPort).ConfigureAwait(false);
             lock (sync)
             {
@@ -222,7 +263,7 @@ public sealed partial class DesktopSession
 
     private async Task MaintainAsync(CancellationToken token)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         try
         {
             while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
@@ -232,8 +273,9 @@ public sealed partial class DesktopSession
                 {
                     if (disposed) return;
                     var period = core is null && sources.Length == 0 ? 30 : ReduceProbes && windowHidden && !routePaused
-                        ? Math.Min(15, probeInterval) : 5;
+                        ? 5 : 1;
                     if (timer.Period.TotalSeconds != period) timer.Period = TimeSpan.FromSeconds(period);
+                    if (SafeStart) continue;
                     if (core is null && await StartCachedCoreAsync(DateTime.UtcNow, token).ConfigureAwait(false))
                     {
                         if (connectOnStart && !ownedSystemProxy && core is not null && active is not null &&
@@ -241,13 +283,32 @@ public sealed partial class DesktopSession
                             await ToggleSystemProxyAsync().ConfigureAwait(false);
                         Publish("内核已启动，已恢复缓存线路。");
                     }
+                    await CheckCaptureAsync(DateTime.UtcNow, token).ConfigureAwait(false);
                     if (await RecoverCoreAsync(DateTime.UtcNow, token).ConfigureAwait(false)) continue;
-                    if (pending is not null || removal is not null || speedStop is not null || siteStop is not null) continue;
+                    if (pending?.Expires <= DateTime.UtcNow) pending = null;
+                    if (batch?.Automatic == true && (scene != "standard" || !Connected || core == null ||
+                        !PhysicalNetworkAvailable(core.TunActive) || routePaused || StrategyNumber("DownloadMinutes") == 0 ||
+                        active != batch.Ids[0] || scanning)) CancelSpeed();
+                    if (speedStop is not null || siteStop is not null) continue;
                     var now = DateTime.UtcNow;
                     if (automaticUpdates && now >= nextUpdate) await CheckMacUpdateAsync(false, token).ConfigureAwait(false);
-                    if (autoRefresh) await RefreshOneDueSourceAsync(now, token).ConfigureAwait(false);
-                    if (smartDns && core is not null && dnsCandidates.Length == 3 && now >= nextDnsCheck &&
-                        now - dnsChecked >= TimeSpan.FromMinutes(dnsMinutes))
+                    if (monitorVisible || Connected || processDetails) await RefreshMonitorAsync(token).ConfigureAwait(false);
+                    if (controlFailures > 0 && (monitorVisible || Connected)) continue;
+                    await MaintainRoutesAsync(now, token).ConfigureAwait(false);
+                    if (pending != null || removal != null) continue;
+                    if (autoRefresh && sourceRefresh is not { IsCompleted: false }) sourceRefresh = RefreshOneDueSourceAsync(now, token);
+                    if (missed.Count >= 3 && now >= nextCommonCheck && core is { } suspect)
+                    {
+                        missed.Clear();
+                        nextCommonCheck = now.AddMinutes(1);
+                        if (!DnsAnswered(await QueryDnsAsync(suspect, DnsProbe.Hosts[2], "node", token).ConfigureAwait(false)))
+                        {
+                            diagnosis = "多条线路同时失败，节点 DNS 复核异常。";
+                            nextDnsCheck = default;
+                            dnsCoreFailures[2] = 2;
+                        }
+                    }
+                    if (smartDns && core is not null && dnsCandidates.Length == 3 && now >= nextDnsCheck && resolverRefresh is not { IsCompleted: false })
                     {
                         nextDnsCheck = now.AddMinutes(dnsMinutes);
                         using var request = JsonDocument.Parse(new JsonObject
@@ -255,19 +316,16 @@ public sealed partial class DesktopSession
                             ["enabled"] = true, ["minutes"] = dnsMinutes, ["domestic"] = dnsSuffixes,
                             ["candidates"] = JsonNodes.FromStrings(dnsCandidates)
                         }.ToJsonString());
-                        await DiagnosticCommandAsync("smartDns", request.RootElement).ConfigureAwait(false);
+                        resolverRefresh = RefreshResolversAsync(request.RootElement.Clone(), networkId, dnsCandidates, token);
                     }
                     if (DueRule(now) is { } due)
                     {
                         using var request = JsonDocument.Parse(new JsonObject { ["command"] = "update", ["id"] = due }.ToJsonString());
                         await RuleCommandAsync("remoteRules", request.RootElement).ConfigureAwait(false);
                     }
-                    if (monitorVisible || Connected || processDetails) await RefreshMonitorAsync(token).ConfigureAwait(false);
-                    if (controlFailures > 0 && (monitorVisible || Connected)) continue;
-                    await MaintainRoutesAsync(now, token).ConfigureAwait(false);
                     if (!ReduceProbes)
                     {
-                        await CheckDuplicateAsync(token).ConfigureAwait(false);
+                        StartDuplicateChecks(token);
                         await MaintainExitsAsync(now, token).ConfigureAwait(false);
                         ConsiderScheduledDownload(now);
                     }
@@ -287,6 +345,7 @@ public sealed partial class DesktopSession
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
+    private Task? sourceRefresh;
     private async Task RefreshOneDueSourceAsync(DateTime now, CancellationToken token)
     {
         var index = Array.FindIndex(sources, source => source.Url.Length != 0 && source.Hours > 0 &&
@@ -295,24 +354,38 @@ public sealed partial class DesktopSession
         if (index < 0) return;
         var source = sources[index];
         // Throttle retries and keep a user's pending import or update preview intact.
-        nextSourceAttempt[source.Key] = now.AddHours(1);
-        importing = true;
-        Publish();
+        nextSourceAttempt[source.Key] = now.AddMinutes(5);
+        var revision = generation;
+        var network = networkId;
         try
         {
-            var before = lines.Where(line => line.SourceKey == source.Key).ToArray();
             var (replacement, body) = await FetchSourceAsync(source).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            var issues = new List<string>();
-            var next = ParseSource(replacement, body, before, issues);
-            if (next.Length == 0) throw new InvalidDataException("订阅未返回可导入线路");
-            if (NeedsConfirmation(before, next))
-                throw new InvalidDataException("发现线路明显变化，请手动预览更新后确认");
-            var nextSources = sources.ToArray();
-            nextSources[index] = replacement;
-            await ApplySourcesAsync(nextSources, lines.Where(line => line.SourceKey != source.Key).Concat(next).ToArray(), null).ConfigureAwait(false);
+            await commands.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (!autoRefresh || revision != generation || network != networkId || sources[index] != source ||
+                    pending != null || removal != null || speedStop != null || siteStop != null) return;
+                var before = lines.Where(line => line.SourceKey == source.Key).ToArray();
+                var issues = new List<string>();
+                var next = await ParseSourceAsync(replacement, body, before, issues).ConfigureAwait(false);
+                if (next.Length == 0) throw new InvalidDataException("订阅未返回可导入线路");
+                if (NeedsConfirmation(before, next))
+                    throw new InvalidDataException("发现线路明显变化，请手动预览更新后确认");
+                var nextSources = sources.ToArray();
+                nextSources[index] = replacement with { Integrity = Integrity(before, next, issues.Count, false) };
+                await ApplySourcesAsync(nextSources, lines.Where(line => line.SourceKey != source.Key).Concat(next).ToArray(), null).ConfigureAwait(false);
+            }
+            finally { commands.Release(); }
         }
-        catch (InvalidDataException error) { sourceErrors[source.Key] = error.Message; }
-        finally { importing = false; Publish(); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) when (IsProfileError(error) || error is HttpRequestException or OperationCanceledException or System.ComponentModel.Win32Exception)
+        {
+            lock (sync)
+            {
+                if (revision != generation) return;
+                sourceErrors[source.Key] = error is InvalidDataException ? error.Message : "订阅刷新失败，保留原缓存。";
+                Publish(sourceErrors[source.Key]);
+            }
+        }
     }
 }

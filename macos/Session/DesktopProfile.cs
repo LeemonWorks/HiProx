@@ -60,7 +60,7 @@ public sealed partial class DesktopSession
             lines = restoredLines;
             active = restoredActive;
             pinned = restoredPinned;
-            if (active is not null && !await StartCachedCoreAsync(DateTime.UtcNow, lifetime.Token).ConfigureAwait(false))
+            if (!SafeStart && active is not null && !await StartCachedCoreAsync(DateTime.UtcNow, lifetime.Token).ConfigureAwait(false))
                 notice = "配置已加载，内核暂时无法启动。请检查端口或内核文件，稍后将自动重试。";
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -87,6 +87,7 @@ public sealed partial class DesktopSession
         {
             candidate = await CoreProcess.StartAsync(executable, lines.Select(line => line.Config).ToArray(),
                 token, CoreSettings()).ConfigureAwait(false);
+            active = await WarmAsync(candidate, lines, excluded, active, true, false, token).ConfigureAwait(false);
             await candidate.SelectLineAsync(routePaused ? "REJECT" : active, token).ConfigureAwait(false);
             RecoveryUntil = DateTime.UtcNow.AddSeconds(15);
             core = candidate;
@@ -108,6 +109,7 @@ public sealed partial class DesktopSession
             savedSources.Add((JsonNode)new JsonObject
             {
                 ["key"] = source.Key, ["name"] = source.Name, ["url"] = source.Url, ["remark"] = source.Remark,
+                ["originalBody"] = source.OriginalBody, ["automaticTitle"] = source.AutomaticTitle, ["integrity"] = source.Integrity?.DeepClone(),
                 ["hours"] = source.Hours, ["options"] = OptionsJson(source.Options), ["agent"] = source.Agent, ["usage"] = source.Usage,
                 ["percent"] = source.Percent, ["expires"] = source.Expiry?.ToUnixTimeSeconds(), ["updated"] = JsonNodes.Value(source.Updated)
             });
@@ -127,7 +129,7 @@ public sealed partial class DesktopSession
             ["autoRefresh"] = autoRefresh, ["preferences"] = SavePreferences(),
             ["exits"] = SaveExits(),
             ["traffic"] = SaveTraffic(),
-            ["routing"] = SaveRouting(),
+            ["routing"] = SaveRouting(nextLines),
             ["rules"] = SaveRules(),
             ["diagnostics"] = SaveDiagnostics(),
             ["favorites"] = JsonNodes.FromStrings(favorites.Where(ids.Contains)),
@@ -158,7 +160,8 @@ public sealed partial class DesktopSession
             options["Mode"]!.GetValue<string>(), options["UserAgent"]!.GetValue<string>(), headers, options["CrossOrigin"]!.GetValue<bool>())),
             source["agent"]!.GetValue<string>(), source["usage"]!.GetValue<string>(), source["percent"]?.GetValue<double>(),
             source["expires"] is { } expiry ? DateTimeOffset.FromUnixTimeSeconds(expiry.GetValue<long>()) : null,
-            source["updated"]?.GetValue<DateTime>(), Math.Clamp(source["hours"]?.GetValue<int>() ?? 24, 0, 720));
+            source["updated"]?.GetValue<DateTime>(), Math.Clamp(source["hours"]?.GetValue<int>() ?? 24, 0, 720),
+            source["automaticTitle"]?.GetValue<string>() ?? "", source["integrity"]?.DeepClone() as JsonObject, source["originalBody"]?.GetValue<string>());
     }
 
     private static Line ReadLine(JsonNode? value)

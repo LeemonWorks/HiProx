@@ -104,7 +104,8 @@ public static class MacRuleEngine
 
     // Offline answer for the rule dock. Matches never touch the network, DNS or the core.
     public static (string Result, string Conflict, string[] Warnings) Preview(
-        IEnumerable<MacUserRule> user, IEnumerable<MacUserRule> remote, string host, string? process, string mode)
+        IEnumerable<MacUserRule> user, IEnumerable<MacUserRule> remote, string host, string? process, string mode,
+        bool google = false, bool ai = false, string[]? remoteLabels = null)
     {
         var warnings = Warnings(user, remote);
         var selected = Mode(mode);
@@ -112,7 +113,21 @@ public static class MacRuleEngine
         if (selected == GlobalMode) return ("全局模式 · 主线路", "", warnings);
         var target = Target(host, process);
         if (target.Host is null && target.Address is null && target.Process is null) return ("", "", warnings);
+        var remoteIndex = 0;
         var matches = Ordered(user, remote, selected)
+            .Where(entry => entry.Source != ServiceSource || google || Array.IndexOf(ServiceSuffixes, entry.Rule.Value) >= 6)
+            .Select(entry =>
+            {
+                if (entry.Source == ServiceSource)
+                {
+                    var isGoogle = Array.IndexOf(ServiceSuffixes, entry.Rule.Value) < 6;
+                    return (Rule: entry.Rule with { Action = isGoogle ? "GOOGLE" : ai ? "AI" : "MAIN" },
+                        Source: isGoogle ? "内置 Google 规则" : "内置 AI 规则");
+                }
+                if (entry.Source.StartsWith("远程规则第") && remoteLabels != null && remoteIndex < remoteLabels.Length)
+                    return (entry.Rule, Source: remoteLabels[remoteIndex++]);
+                return entry;
+            })
             .Where(entry => Includes(entry.Rule, target.Host, target.Address, target.Process))
             .ToList();
         if (matches.Count == 0)
@@ -303,6 +318,7 @@ public static class MacRuleEngine
 
     private static string ActionLabel(string action) => action switch
     {
+        "GOOGLE" => "Google 专线", "AI" => "AI 专线",
         "DIRECT" => "直连",
         "REJECT" => "拦截",
         _ => "主线路"

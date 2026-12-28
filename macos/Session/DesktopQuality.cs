@@ -59,14 +59,22 @@ public sealed partial class DesktopSession
         }
     }
 
+    private Task? qualityWriter;
+    private async Task WriteQualityAsync(JsonObject data)
+    {
+        try { await Task.Run(() => QualityStore!.Save(data)).ConfigureAwait(false); qualityError = ""; }
+        catch (Exception error) when (IsProfileError(error))
+        { qualityError = "监控历史未保存，将重试。"; qualityDirty = true; }
+    }
+
     private void SaveQuality()
     {
-        if (!qualityDirty || qualityBlocked || QualityStore is null) return;
+        if (!qualityDirty || qualityBlocked || QualityStore is null || qualityWriter is { IsCompleted: false }) return;
         try
         {
-            QualityStore.Save(JsonSerializer.SerializeToNode(qualityHistory, QualityJson.Default.DictionaryStringQualitySeries)!.AsObject());
+            var snapshot = JsonSerializer.SerializeToNode(qualityHistory, QualityJson.Default.DictionaryStringQualitySeries)!.AsObject();
             qualityDirty = false;
-            qualityError = "";
+            qualityWriter = WriteQualityAsync(snapshot);
         }
         catch (Exception error) when (IsProfileError(error)) { qualityError = "监控历史未保存。"; }
     }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
@@ -29,9 +30,10 @@ internal sealed class VaultSnapshots(IVaultFiles files)
 {
     private const string OptionFile = "vault-options.bin";
     private static readonly Regex SnapshotName = new(
-        @"\A(?<time>\d{17})-[0-9a-f]{32}-(?<kind>apply|sources|rules|routing|settings|manual|restore)\.bin\z",
+        @"\A(?<time>\d{17})-[0-9a-f]{32}-(?<kind>apply|sources|rules|routing|settings|manual|update|restore)\.bin\z",
         RegexOptions.CultureInvariant);
     private VaultSnapshot[]? cache;
+    private string? lastAutomaticHash, lastAutomaticName;
 
     internal string Root => files.Root;
 
@@ -55,10 +57,19 @@ internal sealed class VaultSnapshots(IVaultFiles files)
 
     internal string Save(JsonObject profile, string kind)
     {
-        _ = VaultCodec.Serialize(profile);
+        var bytes = VaultCodec.Serialize(profile);
+        string hash;
+        try { hash = Convert.ToHexString(SHA256.HashData(bytes)); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+        var automatic = kind is not ("manual" or "restore" or "update");
+        if (automatic && lastAutomaticHash == hash && lastAutomaticName != null &&
+            List().FirstOrDefault()?.Id == lastAutomaticName && File.Exists(Path.Combine(files.Root, lastAutomaticName)))
+            return lastAutomaticName;
         var name = DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") +
             "-" + kind + ".bin";
         files.WriteProfile(Path.Combine(files.Root, name), profile);
+        lastAutomaticHash = automatic ? hash : null;
+        lastAutomaticName = automatic ? name : null;
         Invalidate();
         return name;
     }

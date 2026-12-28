@@ -29,6 +29,19 @@ internal sealed partial class MacDesktop
             var pid = session?.CoreProcessId ?? throw new InvalidOperationException("Core PID missing after import");
             Console.WriteLine($"Core evidence: {pid} {port}");
             Console.WriteLine("PASS: packaged WKWebView previewed and imported three synthetic lines.");
+            await WaitForUiAsync($"d.runtime.build==={DesktopSession.MacBuild} && d.runtime.cpus>0 && d.runtime.web==='WKWebView' && appUpdateEntry().includes('Build {DesktopSession.MacBuild}')",
+                "native build and runtime details");
+            var menuJson = (await EvaluateUiAsync("JSON.stringify({...d,ui:{...d.ui,Private:true,Mini:false}})"))?.ToString()
+                ?? throw new InvalidOperationException("Missing menu state");
+            await OnMainThreadAsync(() =>
+            {
+                UpdateDesktopStatus(menuJson);
+                if (routeMenu == null || !routeMenu.Items.Any(x => x.Title.Contains("M1")) ||
+                    routeMenu.Items.Any(x => x.Title.Contains("first") || x.Title.Contains("last")))
+                    throw new InvalidOperationException("Private route menu exposed a node name or lost IDs");
+                return true;
+            });
+            Console.WriteLine("PASS: packaged runtime version, update entry and private status menu.");
 
             await ExecuteUiAsync("""
                 [...document.querySelectorAll('#hdr button')].find(b=>b.getAttribute('onclick')?.includes("go('lines')")).click();

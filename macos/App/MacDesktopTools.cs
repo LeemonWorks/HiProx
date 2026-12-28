@@ -1,4 +1,6 @@
 using AppKit;
+using UserNotifications;
+using System.Runtime.InteropServices;
 using CoreGraphics;
 using Foundation;
 using System.Text.Json;
@@ -8,6 +10,53 @@ namespace HiProx.PhaseOne;
 
 internal sealed partial class MacDesktop
 {
+    private static readonly string[] Arguments = Environment.GetCommandLineArgs();
+    [DllImport("/usr/lib/libSystem.B.dylib")]
+    private static extern int sysctlbyname(string name, out int value, ref nuint length, nint newValue, nuint size);
+
+    private static string NativeArchitecture()
+    {
+        nuint size = sizeof(int);
+        return RuntimeInformation.OSArchitecture == Architecture.Arm64 ||
+            sysctlbyname("sysctl.proc_translated", out var translated, ref size, 0, 0) == 0 && translated == 1
+            ? "arm64" : "x64";
+    }
+
+    private static string? UpdateResult()
+    {
+        var defaults = NSUserDefaults.StandardUserDefaults;
+        if (defaults.StringForKey("PendingVersion") is not { } expected) return null;
+        defaults.RemoveObject("PendingVersion");
+        var current = $"{DesktopSession.MacVersion} Build {DesktopSession.MacBuild}";
+        return expected == current ? $"更新完成，当前版本 {current}。" : $"当前版本 {current}，尚未运行目标版本 {expected}。请核对应用程序中的副本。";
+    }
+
+    private void ShowRollback()
+    {
+        var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        using var alert = new NSAlert { MessageText = "旧版与手动回退",
+            InformativeText = "旧版以 HiProx-版本-build编号-时间.app 保存在下载目录。退出后把需要的副本改名为 HiProx.app，拖回应用程序，再按需恢复更新前快照。确认新版可用后可自行移除多余副本。" };
+        alert.AddButton("打开下载目录");
+        alert.AddButton("关闭");
+        if (alert.RunModal() == 1000) NSWorkspace.SharedWorkspace.OpenUrl(NSUrl.FromFilename(downloads));
+    }
+
+    private void NotifyUser(string message) => BeginInvokeOnMainThread(() =>
+    {
+        if (terminating) return;
+        var center = UNUserNotificationCenter.Current;
+        center.RequestAuthorization(UNAuthorizationOptions.Alert, (granted, error) =>
+        {
+            if (!granted || error != null) { BeginInvokeOnMainThread(() => NSApplication.SharedApplication.RequestUserAttention(NSRequestUserAttentionType.InformationalRequest)); return; }
+            using var content = new UNMutableNotificationContent { Title = "HiProx", Body = message };
+            using var request = UNNotificationRequest.FromIdentifier(Guid.NewGuid().ToString("N"), content, null);
+            center.AddNotificationRequest(request, failure =>
+            {
+                if (failure != null) Console.Error.WriteLine(failure.LocalizedDescription);
+            });
+        });
+    });
+
     private string? pendingDmg;
     private static Task PrepareMacUpdateAsync(string path, DesktopSession.MacPackage package) =>
         CheckUpdateAsync(path, package, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"));
@@ -70,6 +119,7 @@ internal sealed partial class MacDesktop
     private NSMenuItem? proxyMenu;
     private NSMenu? routeMenu;
     private string? listedRoute;
+    private string? menuSignature;
     private int listedGeneration;
 
     private void SendMenu(string operation, string? id = null)
@@ -108,17 +158,25 @@ internal sealed partial class MacDesktop
         bool Flag(string key) => ui.TryGetProperty(key, out var flag) && flag.ValueKind == JsonValueKind.True;
         var selected = state.GetProperty("active").GetString();
         if (proxyMenu is not null) proxyMenu.Title = state.GetProperty("system").GetBoolean() ? "关闭系统代理" : "开启系统代理";
-        if (state.TryGetProperty("lines", out var rows) && routeMenu is not null &&
-            (listedGeneration != displayedGeneration || listedRoute != selected))
+        label += state.GetProperty("direct").GetBoolean() ? " · 直连" : state.GetProperty("global").GetBoolean() ? " · 全局" : " · 规则";
+        var rows = state.GetProperty("lines");
+        var top = rows.EnumerateArray().Where(item => !item.GetProperty("excluded").GetBoolean() && !item.GetProperty("info").GetBoolean())
+            .OrderByDescending(item => item.GetProperty("id").GetString() == selected)
+            .ThenByDescending(item => item.GetProperty("favorite").GetBoolean())
+            .ThenByDescending(item => item.GetProperty("score") is { ValueKind: JsonValueKind.Number } score ? score.GetInt32() : 0).Take(15).ToArray();
+        var signature = Flag("Private") + string.Join("|", top.Select(item => item.GetProperty("id").GetString() + "/" + item.GetProperty("ms").ToString()));
+        if (routeMenu is not null && (listedGeneration != displayedGeneration || listedRoute != selected || signature != menuSignature))
         {
+            menuSignature = signature;
             listedGeneration = displayedGeneration;
             listedRoute = selected;
             routeMenu.RemoveAllItems();
             routeMenu.AddItem(new NSMenuItem("恢复自动选线", (_, _) => SendMenu("auto")));
-            foreach (var row in rows.EnumerateArray().Where(item => !item.GetProperty("excluded").GetBoolean()).Take(30))
+            foreach (var row in top)
             {
                 var key = row.GetProperty("id").GetString();
-                var name = row.GetProperty("name").GetString();
+                var ms = row.GetProperty("ms").GetInt32();
+                var name = (Flag("Private") ? key : row.GetProperty("name").GetString()) + (ms > 0 ? $" · {ms} ms" : " · 待测");
                 var title = key == selected ? "✓ " + name : name;
                 routeMenu.AddItem(new NSMenuItem(title ?? "", (_, _) =>
                 {
@@ -126,6 +184,7 @@ internal sealed partial class MacDesktop
                     else Open();
                 }));
             }
+            routeMenu.AddItem(new NSMenuItem("更多线路…", (_, _) => Open()));
         }
         if (!Flag("Private") && state.TryGetProperty("lineName", out var shortName) && shortName.GetString() is { } shortLabel)
             label += " · " + shortLabel;
@@ -139,7 +198,7 @@ internal sealed partial class MacDesktop
         if (enabled && Flag("TrayRate"))
             label += $"  ↓ {state.GetProperty("down").GetString()}  ↑ {state.GetProperty("up").GetString()}";
         if (status?.Button is { } button) button.ToolTip = label;
-        if (!Flag("Mini") || Flag("HideFull") && window?.StyleMask.HasFlag(NSWindowStyle.FullScreenWindow) == true)
+        if (!Flag("Mini") || Flag("HideFull") && (window?.StyleMask.HasFlag(NSWindowStyle.FullScreenWindow) == true || NSApplication.SharedApplication.CurrentSystemPresentationOptions.HasFlag(NSApplicationPresentationOptions.FullScreen)))
         {
             mini?.OrderOut(this);
             return;

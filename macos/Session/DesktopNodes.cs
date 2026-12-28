@@ -68,7 +68,7 @@ public sealed partial class DesktopSession
                 return;
             }
             pending = null;
-            await ApplySourcesAsync(sources, lines.Where(item => item.Id != line.Id).ToArray(), message).ConfigureAwait(false);
+            await ApplySourcesAsync(EditedOrigins(line.SourceKey), lines.Where(item => item.Id != line.Id).ToArray(), message).ConfigureAwait(false);
             return;
         }
         var node = JsonNodes.FromMap(line.Config);
@@ -80,7 +80,10 @@ public sealed partial class DesktopSession
         Intake(message, data);
     }
 
-    private void PreviewNodeEdit(JsonElement message, JsonElement items, string id)
+    private Source[] EditedOrigins(string key) => sources.Select(source =>
+        source.Key == key ? source with { OriginalBody = null, Integrity = null } : source).ToArray();
+
+    private async Task PreviewNodeEditAsync(JsonElement message, JsonElement items, string id)
     {
         var index = Array.FindIndex(lines, line => line.Id == id);
         if (index < 0 || items.GetArrayLength() != 1 || Bool(items[0], "remote") ||
@@ -93,7 +96,11 @@ public sealed partial class DesktopSession
         {
             var result = SubscriptionImport.Parse(String(items[0], "text") ?? "");
             if (result.Lines.Count != 1 || result.Errors.Count != 0) throw new InvalidDataException("请提供一个有效节点。");
-            var definition = result.Lines.First();
+            var checkedNodes = result.Lines.ToList();
+            var issues = new List<string>();
+            await CheckImportAsync(checkedNodes, issues).ConfigureAwait(false);
+            if (issues.Count != 0) throw new InvalidDataException(issues[0]);
+            var definition = checkedNodes.Single();
             var next = lines.ToArray();
             var name = definition["name"].ToString()!;
             var type = definition["type"].ToString()!;
@@ -104,7 +111,7 @@ public sealed partial class DesktopSession
                 next[index].Config["name"] = id;
                 next[index] = next[index] with { Id = id, Alias = "" };
             }
-            pending = new Pending(Guid.NewGuid().ToString("N"), sources, next, false);
+            pending = new Pending(Guid.NewGuid().ToString("N"), EditedOrigins(lines[index].SourceKey), next, false);
             var row = new JsonObject { ["id"] = id, ["name"] = name, ["type"] = type, ["region"] = next[index].Region };
             Intake(message, new JsonObject { ["token"] = pending.Token, ["rows"] = new JsonArray(row), ["errors"] = new JsonArray() });
         }

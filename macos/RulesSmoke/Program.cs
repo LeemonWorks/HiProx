@@ -120,7 +120,10 @@ static class Rules
         var china = MacRuleEngine.Preview([], [], "www.taobao.cn", null, "rule");
         Check("preview: built-in china", china.Result == "命中内置中国域名规则 · 直连", china.Result);
         var service = MacRuleEngine.Preview([], [], "claude.ai", null, "rule");
-        Check("preview: built-in service", service.Result == "命中内置服务分流规则 · 主线路", service.Result);
+        Check("preview: built-in service", service.Result == "命中内置 AI 规则 · 主线路", service.Result);
+        Check("preview: AI group", MacRuleEngine.Preview([], [], "claude.ai", null, "rule", ai: true).Result.Contains("AI 专线"));
+        Check("preview: Google disabled", !MacRuleEngine.Preview([], [], "google.com", null, "rule").Result.Contains("Google"));
+        Check("preview: Google enabled", MacRuleEngine.Preview([], [], "google.com", null, "rule", google: true).Result.Contains("Google 专线"));
         var none = MacRuleEngine.Preview([], [], "unmatched.invalid", null, "rule");
         Check("preview: offline fallback", none.Result.Contains("未命中可离线判断的规则", StringComparison.Ordinal), none.Result);
         var empty = MacRuleEngine.Preview([], [], "", null, "rule");

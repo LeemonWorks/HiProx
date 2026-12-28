@@ -15,7 +15,7 @@ namespace HiProx.PhaseOne
         Dictionary<string, string> Headers = null, bool CrossOrigin = false);
 
     public sealed record RemoteSubscription(string Name, string Url, string Body, DateTime Updated,
-        string Agent, string Usage, double? RemainingPercent, DateTimeOffset? Expires);
+        string Agent, string Usage, double? RemainingPercent, DateTimeOffset? Expires, string AutomaticTitle);
 
     public static class RemoteSubscriptions
     {
@@ -26,13 +26,13 @@ namespace HiProx.PhaseOne
         }
 
         public static async Task<RemoteSubscription> FetchAsync(string url, RemoteSubscriptionOptions options, int localPort,
-            string detectedAgent, CancellationToken token, Func<int, HttpMessageHandler> handlerFactory = null)
+            string detectedAgent, CancellationToken token, Func<int, HttpMessageHandler> handlerFactory = null, string name = "", string title = "")
         {
-            var candidate = new Source("", url, "", default) { Request = Request(options), DetectedAgent = detectedAgent ?? "" };
+            var candidate = new Source(name, url, "", default) { AutomaticTitle = title, Request = Request(options), DetectedAgent = detectedAgent ?? "" };
             var result = await SubscriptionDownload.Fetch(candidate, localPort, handlerFactory: handlerFactory, cancellation: token)
                 .ConfigureAwait(false);
             return new RemoteSubscription(result.Name, result.Url, result.Body, result.Updated, result.DetectedAgent,
-                result.Usage, result.RemainingPercent, result.Expires);
+                result.Usage, result.RemainingPercent, result.Expires, result.AutomaticTitle);
         }
 
         private static SubscriptionRequest Request(RemoteSubscriptionOptions options) => new()

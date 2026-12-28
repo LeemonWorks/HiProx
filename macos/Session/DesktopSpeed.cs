@@ -125,6 +125,7 @@ public sealed partial class DesktopSession
     private string customDownload = "";
     private double[] latencyColors = [80, 150, 250, 400];
     private double[] downloadColors = [.3, 1, 2, 5, 10];
+    private readonly Dictionary<string, Reading> lastTcp = new(), lastFirst = new(), lastDelay = new();
     private readonly Dictionary<string, Reading> lastReadings = new();
     private readonly Dictionary<string, Reading> lastDownloads = new();
     private sealed class SpeedDay
@@ -146,9 +147,9 @@ public sealed partial class DesktopSession
     {
         var visible = new List<string>();
         if (message.TryGetProperty("ids", out var ids) && ids.ValueKind == JsonValueKind.Array &&
-            ids.GetArrayLength() <= SpeedViewportLimit)
+            ids.GetArrayLength() > 0)
         {
-            foreach (var id in ids.EnumerateArray())
+            foreach (var id in ids.EnumerateArray().Take(SpeedViewportLimit))
             {
                 if (id.ValueKind != JsonValueKind.String || id.GetString() is not { } value)
                 {
@@ -166,7 +167,7 @@ public sealed partial class DesktopSession
     {
         lock (sync)
         {
-            if (core is null || speedStop is not null || siteStop is not null)
+            if (core is null || scanning || speedStop is not null || siteStop is not null)
             {
                 Publish("测速通道正忙或节点不可用。");
                 return;
@@ -404,6 +405,9 @@ public sealed partial class DesktopSession
         return new SpeedMeasurementResult(null, 0, 0, null, speed, reading.LowConfidence, reading.TotalBytes, error)
         {
             Source = speed.HasValue ? SpeedMeasurement.Label(reading.Source, custom) : "",
+            BodyMs = reading.BodyMs,
+            DownloadFirst = reading.DownloadFirst,
+            LongestGap = reading.LongestGap,
             Note = reading.Note,
             DownloadFailed = !speed.HasValue
         };
@@ -715,6 +719,9 @@ public sealed partial class DesktopSession
                 speed, reading.LowConfidence, reading.TotalBytes, error)
             {
                 Source = speed.HasValue ? SpeedMeasurement.Label(reading.Source, custom) : "",
+                BodyMs = reading.BodyMs,
+                DownloadFirst = reading.DownloadFirst,
+                LongestGap = reading.LongestGap,
                 Note = note,
                 AlternateMs = delay?.AlternateMs ?? 0,
                 DelayFailed = delay?.DelayFailed ?? false,
@@ -741,7 +748,14 @@ public sealed partial class DesktopSession
         lastReadings[id] = reading;
         if (result.DelayMs is { } delay) delays[id] = (int)Math.Round(delay);
         else if (result.Attempts > 0) delays[id] = null;
-        if (result.Speed is not null) lastDownloads[id] = reading;
+        if (result.Speed is not null || result.DownloadFailed) lastDownloads[id] = reading;
+        if (tcp != null || run.Single == "tcp") lastTcp[id] = reading;
+        if (result.FirstMs != null || run.Single == "first") lastFirst[id] = reading;
+        if (result.Attempts > 0)
+        {
+            lastDelay[id] = reading;
+            if (routeQuality.TryGetValue(id, out var quality)) quality.SetManualMedian(delays[id] ?? 0, reading.At);
+        }
 
         return reading;
     }
@@ -761,7 +775,7 @@ public sealed partial class DesktopSession
 
     private void AddHistory(string id, Reading reading)
     {
-        if (lines.FirstOrDefault(l => l.Id == id) is not { } line) return;
+        if (LineOf(id) is not { } line) return;
         var day = DayFor(line.Identity, reading.At.Date);
         var result = reading.Result;
         day.Attempts += result.Attempts;
@@ -909,7 +923,7 @@ public sealed partial class DesktopSession
 
     private bool IsHysteria(string id) => LineOf(id)?.Type == "hysteria2";
 
-    private Line? LineOf(string id) => Array.Find(lines, line => line.Id == id);
+    private Line? LineOf(string id) => lineIndex.GetValueOrDefault(id);
 
     private static bool IsSpeedFailure(Exception error) =>
         error is HttpRequestException or IOException or InvalidDataException or SocketException or JsonException
@@ -937,7 +951,7 @@ public sealed partial class DesktopSession
             var source = String(message, "source") ?? "自动";
             var download = (String(message, "downloadUrl") ?? "").Trim();
             if (mib is < 1 or > 32 || daily is < 1 or > 102400 || !SourcesForSpeed.Contains(source) ||
-                source == "自定义" && !ValidDownload(download)) throw new InvalidDataException("测速设置无效");
+                (source == "自定义" || download != "") && !ValidDownload(download)) throw new InvalidDataException("测速设置无效");
             var latency = ReadColors(message, "latencyColors", latencyColors);
             var speed = ReadColors(message, "downloadColors", downloadColors);
             var previous = (speedBudget, dailyBudget, speedSource, customDownload, autoSpeedCandidates, latencyColors, downloadColors);
@@ -959,6 +973,8 @@ public sealed partial class DesktopSession
         if (!message.TryGetProperty(key, out var array)) return current;
         if (array.ValueKind != JsonValueKind.Array || array.GetArrayLength() != current.Length) throw new InvalidDataException("颜色阈值无效");
         var values = array.EnumerateArray().Select(value => value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number) ? number : -1).ToArray();
+        if (key == "latencyColors" && values.Any(value => value != Math.Truncate(value) || value > 60000))
+            throw new InvalidDataException("延迟分档需要 1–60000 毫秒的整数");
         if (values.Any(value => value <= 0 || !double.IsFinite(value)) || values.Zip(values.Skip(1)).Any(pair => pair.First >= pair.Second))
             throw new InvalidDataException("颜色阈值需严格递增");
         return values;
@@ -966,14 +982,21 @@ public sealed partial class DesktopSession
 
     private JsonObject SpeedState() => new()
     {
-        ["source"] = speedSource, ["downloadUrl"] = customDownload,
-        ["latencyColors"] = Numbers(latencyColors), ["downloadColors"] = Numbers(downloadColors),
-        ["budgetMiB"] = Math.Clamp(speedBudget, 1, 32), ["minMiB"] = 1, ["maxMiB"] = 32,
-        ["maxSelection"] = lines.Length, ["maxDownloadSelection"] = SpeedMeasurement.MaxDownloadSelection,
-        ["autoBudgetMiB"] = dailyBudget, ["autoCandidates"] = autoSpeedCandidates,
+        ["source"] = speedSource,
+        ["downloadUrl"] = customDownload,
+        ["latencyColors"] = Numbers(latencyColors),
+        ["downloadColors"] = Numbers(downloadColors),
+        ["budgetMiB"] = Math.Clamp(speedBudget, 1, 32),
+        ["minMiB"] = 1,
+        ["maxMiB"] = 32,
+        ["maxSelection"] = lines.Length,
+        ["maxDownloadSelection"] = SpeedMeasurement.MaxDownloadSelection,
+        ["autoBudgetMiB"] = dailyBudget,
+        ["autoCandidates"] = autoSpeedCandidates,
         ["autoUsedBytes"] = autoBudgetDay == DateTime.UtcNow.Date ? autoUsedBytes : 0,
         ["autoBudgetError"] = autoBudgetBlocked,
-        ["parallel"] = batch?.Parallel ?? 0, ["queue"] = Queue()
+        ["parallel"] = batch?.Parallel ?? 0,
+        ["queue"] = Queue()
     };
 
     private JsonNode? Queue()
@@ -983,21 +1006,36 @@ public sealed partial class DesktopSession
         foreach (var pair in run.Stages) stages[pair.Key] = pair.Value;
         return new JsonObject
         {
-            ["quick"] = run.Mode == SpeedTestMode.Quick, ["smart"] = run.Mode == SpeedTestMode.Smart,
-            ["baseline"] = run.Mode == SpeedTestMode.Baseline, ["automatic"] = run.Automatic,
-            ["running"] = speedStop is not null, ["cancelling"] = speedStop?.IsCancellationRequested ?? false,
-            ["cancelled"] = run.Cancelled, ["interrupted"] = run.Interrupted,
-            ["started"] = JsonValue.Create(run.Started), ["ended"] = JsonNodes.Value(run.Ended),
-            ["total"] = run.Stages.Count, ["done"] = run.Results.Count,
-            ["delayDone"] = run.DelayDone, ["confirmTotal"] = run.ConfirmTotal, ["confirmDone"] = run.ConfirmDone,
-            ["downloadTotal"] = run.DownloadTotal, ["downloadDone"] = run.DownloadDone,
-            ["successfulDownloads"] = run.SuccessfulDownloads, ["active"] = run.Active,
+            ["quick"] = run.Mode == SpeedTestMode.Quick,
+            ["smart"] = run.Mode == SpeedTestMode.Smart,
+            ["baseline"] = run.Mode == SpeedTestMode.Baseline,
+            ["automatic"] = run.Automatic,
+            ["running"] = speedStop is not null,
+            ["cancelling"] = speedStop?.IsCancellationRequested ?? false,
+            ["cancelled"] = run.Cancelled,
+            ["interrupted"] = run.Interrupted,
+            ["started"] = JsonValue.Create(run.Started),
+            ["ended"] = JsonNodes.Value(run.Ended),
+            ["total"] = run.Stages.Count,
+            ["done"] = run.Results.Count,
+            ["delayDone"] = run.DelayDone,
+            ["confirmTotal"] = run.ConfirmTotal,
+            ["confirmDone"] = run.ConfirmDone,
+            ["downloadTotal"] = run.DownloadTotal,
+            ["downloadDone"] = run.DownloadDone,
+            ["successfulDownloads"] = run.SuccessfulDownloads,
+            ["active"] = run.Active,
             ["failed"] = run.Stages.Values.Count(stage => stage == "失败"),
             ["partial"] = run.Stages.Values.Count(stage => stage == "部分成功"),
             ["insufficient"] = run.Stages.Values.Count(stage => stage == "样本不足"),
-            ["retrying"] = run.Retrying, ["hy2"] = run.Quic, ["parallel"] = run.Parallel,
-            ["capacity"] = run.Parallel, ["limit"] = Math.Clamp(probeParallel, 2, 24),
-            ["bytes"] = run.Bytes, ["budget"] = run.Budget, ["per"] = run.Per / MiB,
+            ["retrying"] = run.Retrying,
+            ["hy2"] = run.Quic,
+            ["parallel"] = run.Parallel,
+            ["capacity"] = run.Parallel,
+            ["limit"] = Math.Clamp(probeParallel, 2, 24),
+            ["bytes"] = run.Bytes,
+            ["budget"] = run.Budget,
+            ["per"] = run.Per / MiB,
             ["stages"] = stages
         };
     }
@@ -1013,14 +1051,20 @@ public sealed partial class DesktopSession
                 var r = pair.Value.Result;
                 rows[pair.Key] = new JsonObject
                 {
-                    ["ms"] = r.DelayMs, ["speed"] = r.Speed, ["low"] = r.LowConfidence,
-                    ["source"] = r.Source, ["error"] = r.Error, ["at"] = JsonValue.Create(pair.Value.At)
+                    ["ms"] = r.DelayMs,
+                    ["speed"] = r.Speed,
+                    ["low"] = r.LowConfidence,
+                    ["source"] = r.Source,
+                    ["error"] = r.Error,
+                    ["at"] = JsonValue.Create(pair.Value.At)
                 };
             }
             Send(new JsonObject
             {
-                ["kind"] = "speedResults", ["generation"] = generation,
-                ["started"] = JsonValue.Create(run.Started), ["rows"] = rows
+                ["kind"] = "speedResults",
+                ["generation"] = generation,
+                ["started"] = JsonValue.Create(run.Started),
+                ["rows"] = rows
             });
         }
     }
@@ -1051,7 +1095,8 @@ public sealed partial class DesktopSession
             double? speed = sample.Downloads == 0 ? null : sample.SpeedSum / sample.Downloads;
             rows.Add((JsonNode)new JsonObject
             {
-                ["id"] = id, ["day"] = day.Key.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                ["id"] = id,
+                ["day"] = day.Key.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 ["ms"] = delay.HasValue ? JsonValue.Create(Math.Round(delay.Value, 1)) : null,
                 ["speed"] = speed.HasValue ? JsonValue.Create(Math.Round(speed.Value, 3)) : null,
                 ["success"] = attempts == 0 ? 0 : Math.Round(100d * passed / attempts, 1)
@@ -1077,7 +1122,12 @@ public sealed partial class DesktopSession
             lastReadings.TryGetValue(line.Id, out var current);
             lastDownloads.TryGetValue(line.Id, out var download);
             var result = current?.Result;
-            var sampleAge = current is null ? 0 : Math.Max(0, (int)(DateTime.UtcNow - current.At).TotalSeconds);
+            var tcp = lastTcp.GetValueOrDefault(line.Id);
+            var first = lastFirst.GetValueOrDefault(line.Id);
+            var measuredDelay = lastDelay.GetValueOrDefault(line.Id);
+            var displayTime = quality?.DisplayAt ?? measuredDelay?.At ?? default;
+            var sampleAge = displayTime == default ? -1 : Math.Max(0, (int)(now - displayTime).TotalSeconds);
+            var firstAge = first == null ? -1 : Math.Max(0, (int)(now - first.At).TotalSeconds);
             var speedAge = download is null ? int.MaxValue : Math.Max(0, (int)(DateTime.UtcNow - download.At).TotalSeconds);
             var (source, sourceIndex) = index[line.SourceKey];
             var fresh = sampleAge <= (int)SpeedMeasurement.DelayFreshness.TotalSeconds;
@@ -1085,33 +1135,60 @@ public sealed partial class DesktopSession
             var show = line.Id == active || batch?.Active == line.Id || visible?.Contains(line.Id) == true || lines.Length <= SpeedViewportLimit;
             rows.Add((JsonNode)new JsonObject
             {
-                ["id"] = line.Id, ["key"] = line.Id, ["name"] = line.Name, ["type"] = line.Type, ["region"] = line.Region,
+                ["id"] = line.Id,
+                ["key"] = line.Id,
+                ["name"] = line.Name,
+                ["type"] = line.Type,
+                ["region"] = line.Region,
                 ["rank"] = quality != null ? JsonNodes.Value(ranking.QualityRank(RankLine(line.Id, now, track))) : null,
-                ["score"] = JsonNodes.Value(track?.Score), ["info"] = line.IsNotice,
+                ["score"] = JsonNodes.Value(track?.Score),
+                ["info"] = line.IsNotice,
                 ["cooling"] = track != null && !track.Recovered(now, cooldown, required),
                 ["success"] = track is { Attempts: > 0 } ? JsonValue.Create((int)Math.Round(100d * track.Success / track.Attempts)) : null,
                 ["jitter"] = track is { Success: > 1 } ? JsonValue.Create(track.Jitter) : null,
                 ["history"] = show && quality != null ? Numbers(quality.History.Select(ms => (double)ms)) : null,
-                ["alias"] = line.Alias, ["excluded"] = excluded.Contains(line.Id),
-                ["source"] = source.Name, ["sourceIndex"] = sourceIndex, ["ms"] = delay ?? 0, ["ready"] = quality?.Ready(now) ?? (delay.HasValue && fresh),
-                ["favorite"] = favorites.Contains(line.Id), ["age"] = sampleAge, ["fail"] = quality?.Failures ?? (measured && delay is null ? 1 : 0),
-                ["confirmed"] = quality?.ConfirmedFailures ?? 0, ["testing"] = speedStop is not null && batch?.Stages.GetValueOrDefault(line.Id) == "测延迟",
+                ["alias"] = line.Alias,
+                ["excluded"] = excluded.Contains(line.Id),
+                ["source"] = source.Name,
+                ["sourceIndex"] = sourceIndex,
+                ["ms"] = delay ?? 0,
+                ["ready"] = quality?.Ready(now) ?? (delay.HasValue && fresh),
+                ["favorite"] = favorites.Contains(line.Id),
+                ["age"] = sampleAge,
+                ["fail"] = quality?.Failures ?? (measured && delay is null ? 1 : 0),
+                ["confirmed"] = quality?.ConfirmedFailures ?? 0,
+                ["testing"] = speedStop is not null && batch?.Stages.GetValueOrDefault(line.Id) == "测延迟",
                 ["tcpSupported"] = core?.TunActive != true && SpeedMeasurement.SupportsTcp(line.Type) && line.Config.ContainsKey("server") && line.Config.ContainsKey("port"),
-                ["tcp"] = current?.Tcp, ["first"] = fresh ? result?.FirstMs : null, ["firstAge"] = sampleAge,
+                ["tcp"] = tcp?.Tcp,
+                ["tcpAge"] = tcp == null ? -1 : (int)(now - tcp.At).TotalSeconds,
+                ["first"] = firstAge <= SpeedMeasurement.DelayFreshness.TotalSeconds ? first?.Result.FirstMs : null,
+                ["firstAge"] = firstAge,
+                ["bodyMs"] = download?.Result.BodyMs,
+                ["downloadFirst"] = download?.Result.DownloadFirst,
+                ["gap"] = download?.Result.LongestGap,
+                ["duplicate"] = duplicateReasons.GetValueOrDefault(line.Id),
+                ["downloadState"] = download?.Result.DownloadFailed == true ? "下载失败" : download?.Result.LowConfidence == true ? "样本不足" : "",
                 ["speed"] = speedAge <= (int)SpeedMeasurement.SpeedFreshness.TotalSeconds ? download?.Result.Speed : null,
                 ["speedAge"] = speedAge,
                 ["speedTest"] = speedStop is not null && batch?.Active == line.Id ? batch.Single ?? "standard" : null,
-                ["speedError"] = result?.Error, ["downloadBytes"] = download?.Result.Bytes,
+                ["speedError"] = result?.Error,
+                ["downloadBytes"] = download?.Result.Bytes,
                 ["bench"] = new JsonObject
                 {
-                    ["attempts"] = result?.Attempts ?? (measured ? 1 : 0),
-                    ["passed"] = result?.Passed ?? (delay.HasValue ? 1 : 0),
-                    ["median"] = fresh ? delay : null, ["age"] = sampleAge,
-                    ["alternateMs"] = fresh ? result?.AlternateMs ?? 0 : 0,
+                    ["referenceSpeed"] = measuredDelay?.Result.DelayFailed == true && download?.At >= measuredDelay.At &&
+                        speedAge <= SpeedMeasurement.SpeedFreshness.TotalSeconds ? download?.Result.Speed : null,
+                    ["attempts"] = measuredDelay?.Result.Attempts ?? (measured ? 1 : 0),
+                    ["passed"] = measuredDelay?.Result.Passed ?? (delay.HasValue ? 1 : 0),
+                    ["median"] = fresh ? delay : null,
+                    ["age"] = sampleAge,
+                    ["alternateMs"] = fresh ? measuredDelay?.Result.AlternateMs ?? 0 : 0,
                     ["delayFailed"] = measured && delay is null,
-                    ["lowConfidence"] = download?.Result.LowConfidence ?? false, ["lastSpeed"] = download?.Result.Speed,
-                    ["sampleSource"] = download?.Result.Source ?? "", ["sampleNote"] = download?.Result.Note ?? "",
-                    ["failed"] = download?.Result.DownloadFailed ?? false, ["lastAge"] = speedAge,
+                    ["lowConfidence"] = download?.Result.LowConfidence ?? false,
+                    ["lastSpeed"] = download?.Result.Speed,
+                    ["sampleSource"] = download?.Result.Source ?? "",
+                    ["sampleNote"] = download?.Result.Note ?? "",
+                    ["failed"] = download?.Result.DownloadFailed ?? false,
+                    ["lastAge"] = speedAge,
                     ["history"] = show ? HistoryFor(line.Id, 12, line.Identity) : new JsonArray()
                 }
             });
@@ -1134,16 +1211,28 @@ public sealed partial class DesktopSession
                 foreach (var (day, row) in recent.Where(row => row.Key >= DateTime.UtcNow.Date.AddDays(-29)))
                     history.Add((JsonNode)new JsonObject
                     {
-                        ["id"] = line.Id, ["at"] = JsonValue.Create(day), ["ms"] = row.DelaySum,
-                        ["speed"] = row.SpeedSum, ["delays"] = row.Delays, ["downloads"] = row.Downloads,
-                        ["attempts"] = row.Attempts, ["passed"] = row.Passed, ["source"] = "daily", ["low"] = false
+                        ["id"] = line.Id,
+                        ["at"] = JsonValue.Create(day),
+                        ["ms"] = row.DelaySum,
+                        ["speed"] = row.SpeedSum,
+                        ["delays"] = row.Delays,
+                        ["downloads"] = row.Downloads,
+                        ["attempts"] = row.Attempts,
+                        ["passed"] = row.Passed,
+                        ["source"] = "daily",
+                        ["low"] = false
                     });
         return new JsonObject
         {
-            ["budget"] = speedBudget, ["daily"] = dailyBudget, ["source"] = speedSource,
-            ["autoCandidates"] = autoSpeedCandidates, ["autoDay"] = JsonValue.Create(autoBudgetDay),
-            ["autoUsed"] = autoUsedBytes, ["custom"] = customDownload,
-            ["latencyColors"] = Numbers(latencyColors), ["downloadColors"] = Numbers(downloadColors),
+            ["budget"] = speedBudget,
+            ["daily"] = dailyBudget,
+            ["source"] = speedSource,
+            ["autoCandidates"] = autoSpeedCandidates,
+            ["autoDay"] = JsonValue.Create(autoBudgetDay),
+            ["autoUsed"] = autoUsedBytes,
+            ["custom"] = customDownload,
+            ["latencyColors"] = Numbers(latencyColors),
+            ["downloadColors"] = Numbers(downloadColors),
             ["history"] = history
         };
     }
@@ -1198,7 +1287,7 @@ public sealed partial class DesktopSession
             int limit;
             try { limit = ReserveAutoBudget(now); }
             catch (Exception error) when (IsProfileError(error)) { autoBudgetBlocked = true; break; }
-            if (limit == 0) { NotifyAutoBudget(now.Date); break; }
+            if (limit == 0) { nextScheduledDownload = now.AddMinutes(StrategyNumber("DownloadMinutes")); NotifyAutoBudget(now.Date); break; }
             var before = run.Bytes;
             try
             {
@@ -1208,6 +1297,7 @@ public sealed partial class DesktopSession
                 daily.CancelAfter(left);
                 lock (sync) { run.Active = id; run.Budget = before + limit; }
                 var result = await DownloadOnlyAsync(current, run, id, daily.Token, limit).ConfigureAwait(false);
+                if (id == active) nextScheduledDownload = DateTime.UtcNow.AddMinutes(StrategyNumber("DownloadMinutes"));
                 lock (sync)
                 {
                     run.DownloadDone++;
@@ -1232,14 +1322,14 @@ public sealed partial class DesktopSession
         var interval = StrategyNumber("DownloadMinutes");
         lock (sync)
         {
-            if (interval == 0) return;
+            if (interval == 0 || scanning || importing || (allowMaintenance && !PhysicalNetworkAvailable(core?.TunActive == true))) return;
             if (nextScheduledDownload == default) nextScheduledDownload = now.AddMinutes(interval);
             if (scene != "standard" || !Connected || speedStop is not null || core is not { } current || routePaused ||
                 active is not { } primary || routeQuality.GetValueOrDefault(primary)?.Ready(now) != true) return;
             // Automatic downloads are background work: they wait while the link carries live traffic.
             if (ReduceProbes) return;
             if (now < RecoveryUntil || now < nextScheduledDownload || excluded.Contains(primary)) return;
-            nextScheduledDownload = now.AddMinutes(interval);
+            nextScheduledDownload = now.AddMinutes(1);
             if (autoBudgetBlocked) return;
             var primaryKey = SignatureOf(primary);
             var ids = new[] { primary }.Concat(autoSpeedCandidates

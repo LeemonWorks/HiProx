@@ -107,7 +107,7 @@ public sealed partial class DesktopSession
     // Nodes are keyed by their configuration, not by the imported id, so a re-import keeps history.
     private string SignatureOf(string id)
     {
-        var line = lines.FirstOrDefault(item => item.Id == id);
+        var line = LineOf(id);
         if (line is null) return "id:" + id;
         return line.Identity;
     }
@@ -194,7 +194,7 @@ public sealed partial class DesktopSession
     {
         foreach (var line in lines)
         {
-            if (!lastReadings.TryGetValue(line.Id, out var reading)) continue;
+            if (!lastDelay.TryGetValue(line.Id, out var reading)) continue;
             if (reading.Result.DelayMs is not { } delay || delay <= 0) continue;
             if (exitSampled.TryGetValue(line.Id, out var seen) && seen >= reading.At) continue;
             exitSampled[line.Id] = reading.At;
@@ -253,6 +253,7 @@ public sealed partial class DesktopSession
                 healthNoticeSent = true;
                 nextHealthNotice = now.AddMinutes(15);
                 notice = "服务出口连续变化或检测中断，请查看诊断记录。当前线路未切换。";
+                if (windowHidden) DesktopNotice?.Invoke(notice);
             }
             if (changed) exitDirty = true;
         }

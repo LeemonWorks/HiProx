@@ -35,6 +35,7 @@ if (args is ["--verify-isolated-tun", var corePath])
         using var service = Process.Start(start) ?? throw new IOException("service startup failed");
         await current.CompleteTunAsync(service, "M1", "mixed", 1380, 75, deadline.Token);
         Check(current.TunActive, "Core accepted the utun descriptor");
+        Check(await current.TunRoutesValidAsync(deadline.Token, isolated: true), "isolated TUN watchdog");
         device = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
             .Single(n => n.Name.StartsWith("utun") && !existing.Contains(n.Name) &&
                 n.GetIPProperties().UnicastAddresses.Any(a => a.Address.ToString() == "198.18.0.1")).Name;
@@ -263,7 +264,7 @@ static async Task VerifyUnifiedDelayAsync(string executable, CancellationToken t
 
 static async Task CheckFailoverAsync(string executable, CancellationToken token)
 {
-    await using var primary = new LocalProxy(false, token) { Reject = true };
+    await using var primary = new LocalProxy(false, token);
     await using var other = new LocalProxy(false, token);
     await using var standby = new LocalProxy(false, token);
     var yaml = $$"""
@@ -297,20 +298,31 @@ static async Task CheckFailoverAsync(string executable, CancellationToken token)
     await SendLocal(new { op = "strategySave", generation, request = 3, strategy = new {
         Mode = "stable", SameRegion = true, StopOnExhaustion = true, FailoverFailures = 1,
         RecoverySuccesses = 2, ProtectionMinutes = 0, CooldownMinutes = 1 } });
+    var initialOther = other.Requests;
+    var initialStandby = standby.Requests;
+    primary.Reject = true;
     await SendLocal(new { op = "backup", generation, id = "M2" });
     Check(state.GetProperty("preferred").ValueKind == JsonValueKind.Null, "reject different region backup");
     var now = DateTime.UtcNow;
     await session.MaintainRoutesAsync(now, token);
-    Check(state.GetProperty("paused").GetBoolean() && other.Requests == 0 && standby.Requests == 0, "pause on exhaustion");
+    Check(state.GetProperty("paused").GetBoolean() && other.Requests == initialOther && standby.Requests == initialStandby, "pause on exhaustion");
+    await SendLocal(new { op = "power", generation });
+    Check(proxy.Port == 0 && !state.GetProperty("system").GetBoolean(), "no proxy takeover on paused route");
+    Console.WriteLine("PASS: paused route blocked proxy takeover.");
     primary.Reject = false;
     await session.MaintainRoutesAsync(now.AddSeconds(6), token);
     Check(state.GetProperty("paused").GetBoolean(), "wait for two recovery probes");
     await session.MaintainRoutesAsync(now.AddSeconds(12), token);
     Check(!state.GetProperty("paused").GetBoolean(), "original recovered");
+    standby.Reject = true;
+    await SendLocal(new { op = "backup", generation, id = "M3" });
+    Check(state.GetProperty("preferred").ValueKind == JsonValueKind.Null, "unreachable standby rejected");
+    standby.Reject = false;
+    Console.WriteLine("PASS: unreachable preferred standby rejected before persistence.");
     await SendLocal(new { op = "backup", generation, id = "M3" });
     primary.Reject = true;
     await session.MaintainRoutesAsync(now.AddSeconds(30), token);
-    Check(state.GetProperty("active").GetString() == "M3" && other.Requests == 0 && standby.Reused >= 2,
+    Check(state.GetProperty("active").GetString() == "M3" && other.Requests == initialOther && standby.Reused >= 2,
         "recheck primary and same-region backup before switching");
     primary.Reject = false;
     await session.MaintainRoutesAsync(now.AddSeconds(50), token);
@@ -324,6 +336,15 @@ static async Task CheckFailoverAsync(string executable, CancellationToken token)
         region = "", google = "香港", ai = "香港", strict = true });
     var lost = session.CurrentCore!;
     Check(lost.SitePolicy("www.google.com") == "M1" && lost.SitePolicy("chatgpt.com") == "M1", "services use explicit region");
+    await lost.SelectServiceAsync("GOOGLE", "M3", token);
+    using (var controller = JsonDocument.Parse(await lost.Control.GetStringAsync("proxies", token)))
+    {
+        var map = controller.RootElement.GetProperty("proxies");
+        Check(map.GetProperty("GOOGLE").GetProperty("now").GetString() == "M3" &&
+            map.GetProperty("AI").GetProperty("now").GetString() == "M1", "independent service selectors");
+    }
+    await lost.SelectServiceAsync("GOOGLE", "M1", token);
+    Console.WriteLine("PASS: independent Google and AI Core selectors in the same region.");
     primary.Reject = true;
     await session.MaintainRoutesAsync(DateTime.UtcNow.AddMinutes(2), token);
     Check(lost.SitePolicy("www.google.com") == "M3" && lost.SitePolicy("chatgpt.com") == "M3" &&
@@ -840,6 +861,8 @@ sealed class LocalProxy : IAsyncDisposable
             while (!stop.IsCancellationRequested)
             {
                 using var client = await server.AcceptTcpClientAsync(stop.Token);
+                try
+                {
                 using var stream = client.GetStream();
                 using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
                 var line = await reader.ReadLineAsync(stop.Token);
@@ -864,8 +887,6 @@ sealed class LocalProxy : IAsyncDisposable
                 Interlocked.Increment(ref requests);
                 Request.TrySetResult();
                 await Task.Delay(slow ? TimeSpan.FromSeconds(7) : TimeSpan.FromMilliseconds(initialMs), stop.Token);
-                try
-                {
                     if (Reject)
                     {
                         await stream.WriteAsync("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"u8.ToArray(), stop.Token);
@@ -878,7 +899,7 @@ sealed class LocalProxy : IAsyncDisposable
                     await Task.Delay(12, stop.Token);
                     await stream.WriteAsync("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"u8.ToArray(), stop.Token);
                 }
-                catch (IOException) { /* Single-request clients may close after the first HEAD. */ }
+                catch (IOException e) when (e.InnerException is SocketException || stop.IsCancellationRequested) { /* A cancelled probe can reset its socket before the first HEAD. */ }
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }

@@ -227,7 +227,7 @@ public sealed partial class DesktopSession
             speed["autoUsed"] = autoUsedBytes;
         }
         var plan = VaultPlanOf(preview.Profile);
-        await using var checkedSession = new DesktopSession(executable);
+        await using var checkedSession = new DesktopSession(executable, target);
         try
         {
             checkedSession.VaultAdopt(plan);
@@ -250,6 +250,8 @@ public sealed partial class DesktopSession
                 candidate = await CoreProcess.StartAsync(executable, plan.Lines.Select(line => line.Config).ToArray(), token,
                     settings).ConfigureAwait(false);
                 await candidate.SelectLineAsync(plan.Active, token).ConfigureAwait(false);
+                if ((Connected || core != null) && !await checkedSession.RoutesReadyAsync(candidate, token).ConfigureAwait(false))
+                    throw new VaultProblem("备份中的主线或服务线路不可用，保留当前配置。");
             }
             token.ThrowIfCancellationRequested();
             recovery = VaultStore().Save(previous, "restore");
@@ -329,6 +331,7 @@ public sealed partial class DesktopSession
         RestoreServiceSelections(plan.Profile);
         RestoreDiagnostics(plan.Profile);
         delays.Clear();
+        lastTcp.Clear(); lastFirst.Clear(); lastDelay.Clear();
         lastReadings.Clear();
         lastDownloads.Clear();
         routeQuality.Clear();
@@ -363,7 +366,7 @@ public sealed partial class DesktopSession
             throw new VaultProblem("备份不是 HiProx Mac 配置格式");
         if (profile["sources"] is not JsonArray savedSources || profile["lines"] is not JsonArray savedLines)
             throw new VaultProblem("备份缺少来源或线路列表");
-        if (savedSources.Count > 3000 || savedLines.Count > 20000) throw new VaultProblem("备份中的来源或线路过多");
+        if (savedSources.Count > 3000 || savedLines.Count > 3000) throw new VaultProblem("备份中的来源或线路过多");
         var nextSources = new List<Source>();
         var nextLines = new List<Line>();
         try
@@ -438,7 +441,35 @@ public sealed partial class DesktopSession
             }
         }
 
+        if (profile["preferences"] is JsonObject prefs)
+        {
+            if ((prefs["parallel"]?.GetValue<int>() ?? 12) is < 2 or > 24 ||
+                (prefs["timeout"]?.GetValue<int>() ?? 3) is < 2 or > 8 ||
+                (prefs["interval"]?.GetValue<int>() ?? 15) is not (10 or 15 or 30 or 60) ||
+                (prefs["appearance"]?["History"]?.GetValue<int>() ?? 60) is < 1 or > 500 ||
+                (prefs["appearance"]?["Quota"]?.GetValue<int>() ?? 15) is < 0 or > 100 ||
+                (prefs["appearance"]?["Days"]?.GetValue<int>() ?? 7) is < 0 or > 365 ||
+                prefs["networks"] is JsonObject networks && networks.Count > 128)
+                throw new VaultProblem("备份中的检测与桌面参数超出范围");
+        }
         var diagnostics = profile["diagnostics"] as JsonObject;
+        if (diagnostics != null)
+        {
+            var hosts = Strings(diagnostics["sites"]);
+            if (hosts.Length > 32 || hosts.Any(h => SiteProbe.Validate(h) != h) ||
+                Strings(diagnostics["pins"]).Any(pin => !hosts.Contains(pin)) ||
+                (diagnostics["siteInterval"]?.GetValue<int>() ?? 30) is not (0 or 15 or 30 or 60 or 120 or 300) ||
+                (diagnostics["siteTimeout"]?.GetValue<int>() ?? 6) is < 2 or > 30 ||
+                (diagnostics["minutes"]?.GetValue<int>() ?? 30) is < 5 or > 1440)
+                throw new VaultProblem("网站或解析巡检参数无效");
+            var choices = Strings(diagnostics["picks"]);
+            var groups = Strings(diagnostics["candidates"]);
+            if (groups.Length != 3 || choices.Length is not (0 or 3) || diagnostics["networks"] is JsonObject map && map.Count > 32)
+                throw new VaultProblem("备份 DNS 配置无效");
+            for (var i = 0; i < groups.Length; i++)
+                if (choices.Length == 3 && !DnsProbe.Servers(groups[i]).Contains(choices[i]))
+                    throw new VaultProblem("所选 DNS 不在候选中");
+        }
         VaultShape(diagnostics, ("smartDns", VaultKind.Bool), ("minutes", VaultKind.Number), ("domestic", VaultKind.String),
             ("candidates", VaultKind.Array), ("picks", VaultKind.Array), ("sites", VaultKind.Array), ("pins", VaultKind.Array),
             ("siteInterval", VaultKind.Number), ("siteTimeout", VaultKind.Number));
@@ -447,6 +478,13 @@ public sealed partial class DesktopSession
             VaultShape(savedSpeed, ("budget", VaultKind.Number), ("daily", VaultKind.Number), ("source", VaultKind.String),
                 ("custom", VaultKind.String), ("autoDay", VaultKind.String), ("autoUsed", VaultKind.Number),
                 ("latencyColors", VaultKind.Array), ("downloadColors", VaultKind.Array), ("history", VaultKind.Array));
+            var source = savedSpeed["source"]?.ToString() ?? "自动";
+            var url = savedSpeed["custom"]?.ToString() ?? "";
+            if (!SourcesForSpeed.Contains(source) || (source == "自定义" || url != "") && !ValidDownload(url))
+                throw new VaultProblem("备份中的测速源无效");
+            using var colors = JsonDocument.Parse(savedSpeed.ToJsonString());
+            ReadColors(colors.RootElement, "latencyColors", latencyColors);
+            ReadColors(colors.RootElement, "downloadColors", downloadColors);
             if (savedSpeed["history"] is JsonArray history)
                 foreach (var item in history)
                 {
@@ -557,6 +595,52 @@ public sealed partial class DesktopSession
         var savedStrategy = VaultString(savedRouting?["strategy"] as JsonObject, "Mode");
         var nextStrategy = VaultString(plan.Strategy, "Mode");
         Add(savedStrategy != nextStrategy, "线路策略", VaultStrategy(savedStrategy), VaultStrategy(nextStrategy));
+        var next = plan.Profile;
+        void Compare(string label, JsonNode? old, JsonNode? value)
+        {
+            if (!JsonNode.DeepEquals(old, value)) Add(true, label, "当前配置", "内容或顺序变化");
+        }
+        JsonArray Sources(JsonObject profile)
+        {
+            var result = new JsonArray();
+            foreach (var row in profile["sources"]!.AsArray())
+            {
+                var fields = row!.DeepClone().AsObject();
+                foreach (var field in new[] { "key", "updated", "usage", "percent", "expires", "integrity", "originalBody" }) fields.Remove(field);
+                result.Add((JsonNode)fields);
+            }
+            return result;
+        }
+        Compare("来源、订阅地址及请求参数", Sources(current), Sources(next));
+        var before = current["lines"]!.AsArray().Select(ReadLine).ToArray();
+        string[] Fingerprints(Line[] nodes) => nodes.Select(l => l.Identity + "/" + l.Name + "/" + l.Alias).ToArray();
+        Add(!Fingerprints(before).SequenceEqual(Fingerprints(plan.Lines)), "节点配置、名称及备注", "当前节点", "内容或顺序变化");
+        string? Signature(Line[] nodes, string? id) => nodes.FirstOrDefault(l => l.Id == id)?.Identity;
+        foreach (var field in new[] { "active", "pinned", "preferred", "secondary", "googleLine", "aiLine" })
+        {
+            var root = field is "active" or "pinned";
+            var old = (root ? current : savedRouting)?[field]?.ToString();
+            var value = (root ? next : next["routing"])?[field]?.ToString();
+            var label = field switch { "active" => "主线", "pinned" => "固定线路", "preferred" => "第一备用",
+                "secondary" => "第二备用", "googleLine" => "Google", _ => "AI" };
+            Add(Signature(before, old) != Signature(plan.Lines, value), label + "节点签名", "当前选择", "已变化");
+        }
+        var oldFavorites = Strings(current["favorites"]).ToHashSet();
+        Add(!before.Where(l => oldFavorites.Contains(l.Id)).Select(l => l.Identity).ToHashSet()
+            .SetEquals(plan.Lines.Where(l => plan.Favorites.Contains(l.Id)).Select(l => l.Identity)), "收藏线路", "当前收藏", "内容变化");
+        Compare("自定义规则内容与优先级", savedRules?["user"], next["rules"]?["user"]);
+        Compare("远程规则地址、动作及缓存", savedRules?["remote"], next["rules"]?["remote"]);
+        Compare("地区、服务分流、过滤与排除", current["traffic"], next["traffic"]);
+        Compare("选线、端口、探测和 TUN 参数", savedRouting?["strategy"], next["routing"]?["strategy"]);
+        Compare("DNS 候选与网站检测", savedDiagnostics, nextDiagnostics);
+        Compare("启动、通知、界面和后台偏好", current["preferences"], next["preferences"]);
+        Compare("首页布局", current["home"], next["home"]);
+        foreach (var key in new[] { "source", "custom", "daily", "autoCandidates", "latencyColors", "downloadColors" })
+            Compare(key switch { "source" => "测速源", "custom" => "自定义测速地址", "daily" => "每日预算",
+                "autoCandidates" => "自动候选", "latencyColors" => "延迟分档", _ => "速度分档" },
+                savedSpeed?[key], next["speed"]?[key]);
+        Add(plan.Rules.Concat(plan.RuleSets.SelectMany(s => s.Rules)).Any(r => r.Type == "PROCESS-NAME"),
+            "跨平台进程规则", "进程名因系统而异", "请核对应用名称与规则动作");
         return rows;
     }
 

@@ -21,10 +21,10 @@ public sealed partial class DesktopSession
     {
         nodes ??= lines;
         rejected ??= excluded;
-        string? Route(string region)
+        string? Route(string key)
         {
-            if (routingMode != MacRuleEngine.RuleMode || region.Length == 0) return null;
-            return ServiceLine(region, nodes, rejected) ?? (traffic.Strict ? "REJECT" : null);
+            if (routingMode != MacRuleEngine.RuleMode || ServiceRegion(key).Length == 0) return null;
+            return ServiceLine(key, nodes, rejected) == null ? "REJECT" : key;
         }
         var useTun = tun ?? core?.TunActive == true;
         var dns = new JsonObject { ["enable"] = true, ["cache-algorithm"] = "arc", ["ipv6"] = StrategyBool("IPv6"),
@@ -40,8 +40,10 @@ public sealed partial class DesktopSession
         var result = new JsonObject
         {
             ["mixed-port"] = StrategyNumber("Port"),
+            ["GOOGLE"] = ServiceLine("GOOGLE", nodes, rejected),
+            ["AI"] = ServiceLine("AI", nodes, rejected),
             ["rules"] = JsonNodes.FromStrings(MacRuleEngine.Compile(userRules, EnabledRemoteRules(), routingMode,
-                Route(traffic.Google), Route(traffic.AI),
+                Route("GOOGLE"), Route("AI"),
                 File.Exists(CoreProcess.GeoPath(executable)))),
             ["dns"] = dns, ["ipv6"] = StrategyBool("IPv6"), ["tcp-concurrent"] = StrategyBool("TcpConcurrent")
         };
@@ -65,8 +67,10 @@ public sealed partial class DesktopSession
             var changes = MacRuleEngine.Read(message);
             var host = String(message, "host") ?? "";
             var process = String(message, "process") ?? "";
-            var update = MacRuleEngine.Preview(changes, EnabledRemoteRules(), host, process, routingMode);
-            var current = MacRuleEngine.Preview(userRules, EnabledRemoteRules(), host, process, routingMode);
+            var labels = ruleSets.Where(set => set.Enabled).SelectMany(set => set.Rules
+                .Select((rule, i) => $"远程规则集「{set.Name}」第 {i + 1} 条")).ToArray();
+            var update = MacRuleEngine.Preview(changes, EnabledRemoteRules(), host, process, routingMode, traffic.Google != "", traffic.AI != "", labels);
+            var current = MacRuleEngine.Preview(userRules, EnabledRemoteRules(), host, process, routingMode, traffic.Google != "", traffic.AI != "", labels);
             reply["rows"] = MacRuleEngine.Write(changes);
             reply["result"] = update.Result;
             reply["conflict"] = update.Conflict;
@@ -99,6 +103,8 @@ public sealed partial class DesktopSession
             var settings = CoreSettings();
             if (core is not null && !JsonNode.DeepEquals(oldRules, settings["rules"]))
             {
+                if (Connected && !await RoutesReadyAsync(core, lifetime.Token).ConfigureAwait(false))
+                    throw new InvalidDataException("主线或服务线路未通过验证，未切换配置。");
                 await core.ReconfigureAsync(settings, routePaused ? "REJECT" : active, lifetime.Token).ConfigureAwait(false);
                 applied = true;
             }
@@ -200,7 +206,7 @@ public sealed partial class DesktopSession
             if (rows.Count >= MaxRemoteRules) throw new InvalidDataException("规则集最多 2000 条");
             var items = line.Split(',', StringSplitOptions.TrimEntries);
             if (items.Length != 2 && !(items.Length == 3 && items[0] is ("IP-CIDR" or "IP-CIDR6") && items[2] == "no-resolve"))
-                throw new InvalidDataException("规则集需要 类型,目标 格式");
+                throw new InvalidDataException($"远程规则第 {rows.Count + 1} 条 · 请使用 类型,目标 格式");
             rows.Add((JsonNode)new JsonObject { ["Type"] = items[0], ["Value"] = items[1], ["Action"] = action, ["Enabled"] = true });
         }
         var visible = text.Split('\n').Select(line => line.Trim()).Where(line => line.Length != 0 && !line.StartsWith('#')).ToArray();

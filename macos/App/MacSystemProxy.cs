@@ -14,6 +14,26 @@ internal sealed class MacSystemProxy(IProfileStore journal) : ISystemProxy
     private static readonly string[] Fields = ["HTTPEnable", "HTTPProxy", "HTTPPort", "HTTPSEnable", "HTTPSProxy", "HTTPSPort"];
     private sealed record Service(string Id, nint Proxy, NSDictionary Configuration, bool Enabled);
 
+    private static bool Automatic(NSDictionary configuration)
+    {
+        foreach (var name in new[] { "ProxyAutoConfigEnable", "ProxyAutoDiscoveryEnable" })
+        {
+            using var key = new NSString(name);
+            if (configuration.ObjectForKey(key) is NSNumber value && value.Int32Value != 0) return true;
+        }
+        return false;
+    }
+
+    [DllImport(Sc)] private static extern nint SCDynamicStoreCopyProxies(nint store);
+
+    public bool Owns(int port)
+    {
+        var handle = SCDynamicStoreCopyProxies(0);
+        if (handle == 0) throw new IOException("无法读取系统代理状态");
+        using var snapshot = Runtime.GetNSObject<NSDictionary>((NativeHandle)handle, true);
+        return snapshot != null && !Automatic(snapshot) && JsonNode.DeepEquals(Read(snapshot), Desired(port));
+    }
+
     public Task SetAsync(int port) => Task.Run(() =>
     {
         if (port is < 1024 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
@@ -26,6 +46,7 @@ internal sealed class MacSystemProxy(IProfileStore journal) : ISystemProxy
             foreach (var service in services)
             {
                 if (!service.Enabled) continue;
+                if (Automatic(service.Configuration)) throw new IOException("系统正在使用 PAC 或自动代理发现，请先关闭后再试。");
                 var previous = Read(service.Configuration);
                 var lease = old.FirstOrDefault(x => x?["service"]?.GetValue<string>() == service.Id);
                 if (lease is not null && !JsonNode.DeepEquals(previous, lease["applied"]))

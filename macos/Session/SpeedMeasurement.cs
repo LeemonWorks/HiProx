@@ -34,6 +34,9 @@ public sealed record SpeedMeasurementResult(
     int Bytes,
     string? Error)
 {
+    public int BodyMs { get; init; }
+    public int DownloadFirst { get; init; }
+    public int LongestGap { get; init; }
     public int AlternateMs { get; init; }
     public string Source { get; init; } = "";
     public string Note { get; init; } = "";

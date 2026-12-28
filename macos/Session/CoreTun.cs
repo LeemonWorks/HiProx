@@ -10,6 +10,29 @@ public sealed partial class CoreProcess
     internal bool TunActive => tunDirectory is not null && !stopped && !process.HasExited &&
                                File.Exists(Path.Combine(tunDirectory, "active"));
 
+    internal async Task<bool> TunRoutesValidAsync(CancellationToken token, bool isolated = false)
+    {
+        if (!TunActive) return false;
+        var adapters = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces();
+        var adapter = adapters.FirstOrDefault(n => n.Name.StartsWith("utun", StringComparison.Ordinal) &&
+            n.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Down &&
+            n.GetIPProperties().UnicastAddresses.Any(a => a.Address.ToString() == "198.18.0.1"));
+        if (adapter == null) return false;
+        if (isolated) return true;
+        foreach (var address in new[] { "1.1.1.1", "208.67.222.222", "2606:4700:4700::1111" })
+        {
+            using var query = Process.Start(new ProcessStartInfo("/sbin/route")
+            {
+                ArgumentList = { "-n", "get", address.Contains(':') ? "-inet6" : "-inet", address },
+                UseShellExecute = false, RedirectStandardOutput = true
+            }) ?? throw new IOException("无法读取 TUN 路由。");
+            var result = await query.StandardOutput.ReadToEndAsync(token).ConfigureAwait(false);
+            await query.WaitForExitAsync(token).ConfigureAwait(false);
+            if (query.ExitCode != 0 || !result.Split('\n').Any(line => line.Trim() == "interface: " + adapter.Name)) return false;
+        }
+        return true;
+    }
+
     private void RemoveTunDirectory()
     {
         if (tunDirectory is null) return;

@@ -96,6 +96,9 @@ public sealed partial class CoreProcess : IAsyncDisposable
         using var udp = pair.Udp;
         using var controller = new TcpListener(IPAddress.Loopback, 0);
         using var benchmark = new TcpListener(IPAddress.Loopback, 0);
+        using var check0 = new TcpListener(IPAddress.Loopback, 0);
+        using var check1 = new TcpListener(IPAddress.Loopback, 0);
+        using var check2 = new TcpListener(IPAddress.Loopback, 0);
         using var site = new TcpListener(IPAddress.Loopback, 0);
         site.Start();
         var sitePort = ((IPEndPoint)site.LocalEndpoint).Port;
@@ -130,6 +133,19 @@ public sealed partial class CoreProcess : IAsyncDisposable
             ["port"] = sitePort.ToString(System.Globalization.CultureInfo.InvariantCulture), ["proxy"] = SiteGroup,
             ["users"] = new JsonArray(new JsonObject { ["username"] = "site", ["password"] = password })
         });
+        var checks = new[] { check0, check1, check2 };
+        for (int lane = 0; lane < checks.Length; lane++)
+        {
+            checks[lane].Start();
+            var name = "HiProx-Check" + lane;
+            groups.Add((JsonNode)Group(name));
+            listeners.Add((JsonNode)new JsonObject
+            {
+                ["name"] = name, ["type"] = "http", ["listen"] = "127.0.0.1",
+                ["port"] = ((IPEndPoint)checks[lane].LocalEndpoint).Port.ToString(), ["proxy"] = name,
+                ["users"] = new JsonArray(new JsonObject { ["username"] = "check", ["password"] = password })
+            });
+        }
         var config = new JsonObject
         {
             ["unified-delay"] = true, ["find-process-mode"] = "strict",
@@ -192,6 +208,7 @@ public sealed partial class CoreProcess : IAsyncDisposable
             controller.Stop();
             benchmark.Stop();
             site.Stop();
+            foreach (var check in checks) check.Stop();
             started = process.Start();
             if (!started) throw new IOException("无法启动 HiProx Core");
 
@@ -236,8 +253,35 @@ public sealed partial class CoreProcess : IAsyncDisposable
         return siteProxy;
     }
 
-    internal string SitePolicy(string host) => SiteProbe.Policy(configuration["rules"]!.AsArray()
-        .Select(row => row!.GetValue<string>()), host, Path.GetFileName(Environment.ProcessPath) ?? "");
+    internal string SitePolicy(string host)
+    {
+        var policy = SiteProbe.Policy(configuration["rules"]!.AsArray()
+            .Select(row => row!.GetValue<string>()), host, Path.GetFileName(Environment.ProcessPath) ?? "");
+        if (policy is not ("AI" or "GOOGLE")) return policy;
+        return configuration["proxy-groups"]!.AsArray().First(g => g!["name"]!.ToString() == policy)!["proxies"]![0]!.ToString();
+    }
+
+    internal async Task SelectServiceAsync(string group, string id, CancellationToken token)
+    {
+        var choices = configuration["proxy-groups"]!.AsArray().First(g => g!["name"]!.ToString() == group)!["proxies"]!.AsArray();
+        await SelectAsync(group, id, token).ConfigureAwait(false);
+        var index = choices.Select(n => n!.ToString()).ToList().IndexOf(id);
+        if (index >= 0) choices.RemoveAt(index);
+        choices.Insert(0, JsonValue.Create(id));
+    }
+
+    internal async Task<HttpClient> OpenCheckAsync(int lane, string id, CancellationToken token)
+    {
+        var name = "HiProx-Check" + lane;
+        var listener = configuration["listeners"]!.AsArray().First(x => x!["name"]!.ToString() == name)!;
+        var proxy = new WebProxy($"http://127.0.0.1:{listener["port"]}")
+        {
+            Credentials = new NetworkCredential("check", listener["users"]![0]!["password"]!.ToString())
+        };
+        await SelectAsync(name, id, token).ConfigureAwait(false);
+        return new HttpClient(new HttpClientHandler { Proxy = proxy, UseCookies = false, AllowAutoRedirect = false })
+            { MaxResponseContentBufferSize = 128 };
+    }
 
     public async Task<HttpClient> OpenBenchmarkAsync(string id, CancellationToken token)
     {
@@ -266,12 +310,12 @@ public sealed partial class CoreProcess : IAsyncDisposable
     internal Task UpdateNodesAsync(Dictionary<string, object>[] nodes, JsonObject settings, string selected, string previous, CancellationToken token)
     {
         var next = configuration.DeepClone().AsObject();
-        ApplySettings(next, settings);
         next["proxies"] = JsonNodes.FromMaps(nodes);
         var names = nodes.Select(node => (string)node["name"]).ToArray();
         foreach (var group in next["proxy-groups"]!.AsArray())
             group!["proxies"] = JsonNodes.FromStrings(group["name"]!.GetValue<string>() == MainGroup
                 ? names.Append("REJECT") : names);
+        ApplySettings(next, settings);
         return ApplyConfigurationAsync(next, selected, previous, token);
     }
 
@@ -332,6 +376,16 @@ public sealed partial class CoreProcess : IAsyncDisposable
     private static void ApplySettings(JsonObject config, JsonObject? settings)
     {
         if (settings is null) return;
+        var groups = config["proxy-groups"]!.AsArray();
+        foreach (var name in new[] { "GOOGLE", "AI" })
+        {
+            var old = groups.FirstOrDefault(g => g!["name"]!.ToString() == name);
+            if (old != null) groups.Remove(old);
+            if (settings[name]?.ToString() is not { Length: > 0 } selected) continue;
+            var names = config["proxies"]!.AsArray().Select(n => n!["name"]!.ToString());
+            groups.Add((JsonNode)new JsonObject { ["name"] = name, ["type"] = "select",
+                ["proxies"] = JsonNodes.FromStrings(names.Prepend(selected).Distinct().Append("REJECT")) });
+        }
         foreach (var key in new[] { "rules", "dns", "ipv6", "tcp-concurrent", "keep-alive-interval", "keep-alive-idle" })
         {
             if (settings.TryGetPropertyValue(key, out var value)) config[key] = value?.DeepClone();

@@ -20,8 +20,35 @@ internal static class UpdateChecks
         }
         var releases = new JsonArray(new JsonObject { ["tag_name"] = "windows", ["assets"] = new JsonArray() },
             new JsonObject { ["tag_name"] = "mac-test", ["assets"] = new JsonArray(
-                Asset("5.1.2", 7, arch), Asset("5.1.2", 9, arch), Asset("5.1.1", 12, arch),
+                Asset("5.1.2", DesktopSession.MacBuild, arch), Asset("5.1.2", 9, arch), Asset("5.1.1", 12, arch),
                 Asset("5.1.3", 1, arch == "arm64" ? "x64" : "arm64")) }).ToJsonString();
+        var fallbackAssets = JsonNode.Parse(releases)!.AsArray()[1]!.DeepClone();
+        var checksumAssets = fallbackAssets["assets"]!.AsArray();
+        var match = checksumAssets[1]!;
+        match.AsObject().Remove("digest");
+        checksumAssets.Add((JsonNode)new JsonObject { ["name"] = match["name"] + ".sha256",
+            ["browser_download_url"] = match["browser_download_url"] + ".sha256", ["size"] = 120 });
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using (var fallback = new DesktopSession("unused", new Uri("https://fixture.invalid"))
+        {
+            UpdateTransport = () => new FixtureTransport(request =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                if (path.EndsWith("/latest")) return new(HttpStatusCode.OK) { Content = new StringContent(fallbackAssets.ToJsonString()) };
+                if (path.EndsWith(".sha256")) return new(HttpStatusCode.OK) { Content = new StringContent(digest + "  " + match["name"]) };
+                return new(HttpStatusCode.ServiceUnavailable);
+            })
+        })
+        {
+            fallback.Message += message =>
+            {
+                var state = JsonNode.Parse(message)!;
+                if (state["downloading"]?.GetValue<bool>() == false) done.TrySetResult(state["updateVersion"]?.ToString() == "5.1.2 Build 9");
+            };
+            await fallback.HandleAsync("""{"op":"appUpdatePick","generation":1}""");
+            if (!await done.Task.WaitAsync(TimeSpan.FromSeconds(10))) throw new Exception("release fallback");
+        }
+        Console.WriteLine("PASS: latest release fallback and matched checksum sidecar.");
         using var vault = new TestVaultFiles(RandomNumberGenerator.GetBytes(32));
         var responses = Channel.CreateUnbounded<JsonNode>();
         int calls = 0;
@@ -65,7 +92,7 @@ internal static class UpdateChecks
         var offer = await Until("appUpdateOffer");
         await session.HandleAsync(new JsonObject { ["op"] = "appUpdateInstall", ["generation"] = 1,
             ["token"] = offer["token"]!.ToString() }.ToJsonString());
-        if (opened == null || !File.Exists(opened) || !Directory.EnumerateFiles(vault.Root, "*-manual.bin").Any())
+        if (opened == null || !File.Exists(opened) || !Directory.EnumerateFiles(vault.Root, "*-update.bin").Any())
             throw new Exception("missing snapshot or download");
         File.Delete(opened);
         Directory.Delete(Path.GetDirectoryName(opened)!);

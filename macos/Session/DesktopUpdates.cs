@@ -8,11 +8,15 @@ namespace HiProx.PhaseOne;
 public sealed partial class DesktopSession
 {
     internal const string MacVersion = "5.1.2";
-    internal const int MacBuild = 7;
+    internal const int MacBuild = 8;
     internal sealed record MacPackage(Version Version, int Build, string Name, string Url, long Size, string Hash, string? Notes);
     internal Func<HttpMessageHandler>? UpdateTransport { get; init; }
     internal Func<string, MacPackage, Task>? PrepareUpdate { get; init; }
     internal Action<string>? OpenOnExit { get; init; }
+    internal string UpdateArchitecture { get; init; } = RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64";
+    internal event Action<string>? DesktopNotice;
+    internal Action<MacPackage>? RememberUpdate { get; init; }
+    internal string? PreviousUpdate { get; init; }
     private bool automaticUpdates, updateFailed;
     private string? availableVersion, updateNotes, updatePath, offerToken;
     private string updateStatus = "检查 GitHub 正式版中的 Mac 安装包。";
@@ -42,10 +46,13 @@ public sealed partial class DesktopSession
                 var url = $"https://github.com/LeemonWorks/HiProx/releases/download/{tag}/{name}";
                 if (String(asset, "browser_download_url") != url) continue;
                 var digest = String(asset, "digest") ?? "";
-                if (!Regex.IsMatch(digest, @"\Asha256:[a-fA-F0-9]{64}\z") ||
-                    !asset.GetProperty("size").TryGetInt64(out var size) || size is <= 0 or > 1073741824)
+                var embedded = Regex.IsMatch(digest, @"\Asha256:[a-fA-F0-9]{64}\z");
+                var checksum = !embedded && digest.Length == 0 && release.GetProperty("assets").EnumerateArray().Any(a =>
+                    String(a, "name") == name + ".sha256" && String(a, "browser_download_url") == url + ".sha256" &&
+                    Int(a, "size") is > 0 and <= 4096);
+                if (!embedded && !checksum || !asset.GetProperty("size").TryGetInt64(out var size) || size is <= 0 or > 1073741824)
                     throw new InvalidDataException("发布包缺少有效的 SHA-256 或大小信息。");
-                best = new(version, build, name, url, size, digest[7..], String(release, "body"));
+                best = new(version, build, name, url, size, embedded ? digest[7..] : "", String(release, "body"));
             }
         }
         return best;
@@ -80,9 +87,41 @@ public sealed partial class DesktopSession
         {
             if (download == null)
             {
-                using var releases = JsonDocument.Parse(await client.GetStringAsync(
-                    "https://api.github.com/repos/LeemonWorks/HiProx/releases?per_page=100", token).ConfigureAwait(false));
-                found = FindUpdate(releases.RootElement, RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64");
+                const string api = "https://api.github.com/repos/LeemonWorks/HiProx/releases";
+                for (int page = 1; ; page++)
+                {
+                    HttpResponseMessage response;
+                    try
+                    {
+                        response = await client.GetAsync($"{api}?per_page=100&page={page}", token).ConfigureAwait(false);
+                        if ((int)response.StatusCode >= 500) { response.Dispose(); throw new HttpRequestException("发布列表不可用"); }
+                    }
+                    catch (HttpRequestException) when (page == 1)
+                    {
+                        var latest = await client.GetStringAsync(api + "/latest", token).ConfigureAwait(false);
+                        using var single = JsonDocument.Parse("[" + latest + "]");
+                        found = FindUpdate(single.RootElement, UpdateArchitecture);
+                        if (found == null) throw new InvalidDataException("发布列表暂不可用，最新发布未找到匹配更新。");
+                        break;
+                    }
+                    using var pageResponse = response;
+                    response.EnsureSuccessStatusCode();
+                    using var releases = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false));
+                    var candidate = FindUpdate(releases.RootElement, UpdateArchitecture);
+                    if (candidate != null && (found == null || candidate.Version > found.Version ||
+                        candidate.Version == found.Version && candidate.Build > found.Build)) found = candidate;
+                    if (!response.Headers.TryGetValues("Link", out var links) || !links.Any(v => v.Contains("rel=\"next\""))) break;
+                }
+                if (found is { Hash.Length: 0 })
+                {
+                    using var check = await client.GetAsync(found.Url + ".sha256", HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                    check.EnsureSuccessStatusCode();
+                    await check.Content.LoadIntoBufferAsync(4096).WaitAsync(token).ConfigureAwait(false);
+                    var fields = (await check.Content.ReadAsStringAsync(token).ConfigureAwait(false)).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                    if (fields.Length != 2 || fields[1].TrimStart('*') != found.Name || !Regex.IsMatch(fields[0], "^[a-fA-F0-9]{64}$"))
+                        throw new InvalidDataException("发布摘要文件名或格式错误。");
+                    found = found with { Hash = fields[0] };
+                }
             }
             else
             {
@@ -125,7 +164,7 @@ public sealed partial class DesktopSession
                 updateStop = null;
                 if (stop.IsCancellationRequested) error = "已取消更新。";
                 updateFailed = error != null && !stop.IsCancellationRequested;
-                if (error != null) updateStatus = error;
+                if (error != null) { updateStatus = error; if (updateFailed) nextUpdate = DateTime.UtcNow.AddMinutes(15); }
                 else if (download != null)
                 {
                     updatePath = path;
@@ -134,6 +173,8 @@ public sealed partial class DesktopSession
                 }
                 else if (updatePath == null)
                 {
+                    if (found != null && package?.Name != found.Name)
+                        DesktopNotice?.Invoke($"发现 HiProx {found.Version} Build {found.Build}，可在关于与更新中下载。");
                     package = found;
                     availableVersion = found == null ? null : $"{found.Version} Build {found.Build}";
                     updateNotes = found?.Notes;
@@ -178,7 +219,9 @@ public sealed partial class DesktopSession
                 if (!Convert.ToHexString(await SHA256.HashDataAsync(file)).Equals(package.Hash, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("安装包已变化，请重新下载。");
             await PrepareUpdate(updatePath, package).ConfigureAwait(false);
-            VaultStore().Save(VaultCurrentProfile(), "manual");
+            VaultStore().Save(VaultCurrentProfile(), "update");
+            if (!VaultStore().Prune(VaultOptions().Keep)) Publish("部分旧快照未能清理。");
+            RememberUpdate?.Invoke(package);
             OpenOnExit(updatePath);
             updatePath = null;
         }

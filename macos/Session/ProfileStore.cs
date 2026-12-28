@@ -10,17 +10,17 @@ public interface IProfileStore
     void Save(JsonObject profile);
 }
 
-public sealed class EncryptedProfileStore(string path, Func<bool, byte[]> getKey) : IProfileStore
+public sealed class EncryptedProfileStore(string path, Func<bool, byte[]> getKey, int limit = 64 * 1024 * 1024) : IProfileStore
 {
     private static readonly byte[] Header = "HIPROX-MAC-1"u8.ToArray();
-    private const int NonceSize = 12, TagSize = 16, Limit = 64 * 1024 * 1024;
+    private const int NonceSize = 12, TagSize = 16;
 
     public JsonObject? Load()
     {
         if (!File.Exists(path)) return null;
         using var file = File.OpenRead(path);
         var offset = Header.Length + NonceSize + TagSize;
-        if (file.Length < offset || file.Length > Limit) throw new InvalidDataException("配置文件长度无效");
+        if (file.Length < offset || file.Length > limit) throw new InvalidDataException("配置文件长度无效");
         var bytes = new byte[checked((int)file.Length)];
         file.ReadExactly(bytes);
         if (!bytes.AsSpan(0, Header.Length).SequenceEqual(Header)) throw new InvalidDataException("配置版本无效");
@@ -51,7 +51,7 @@ public sealed class EncryptedProfileStore(string path, Func<bool, byte[]> getKey
         var key = Array.Empty<byte>();
         try
         {
-            if (plain.Length > Limit - offset) throw new InvalidDataException("配置超过可保存大小");
+            if (plain.Length > limit - offset) throw new InvalidDataException("配置超过可保存大小");
             key = getKey(!File.Exists(path));
             var bytes = new byte[plain.Length + offset];
             Header.CopyTo(bytes, 0);

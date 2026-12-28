@@ -7,8 +7,11 @@ public sealed partial class DesktopSession
 {
     private sealed record Source(string Key, string Name, string Url, string Remark,
         RemoteSubscriptionOptions Options, string Agent = "", string Usage = "",
-        double? Percent = null, DateTimeOffset? Expiry = null, DateTime? Updated = null, int Hours = 24);
-    private sealed record Pending(string Token, Source[] Sources, Line[] Lines, bool Protected);
+        double? Percent = null, DateTimeOffset? Expiry = null, DateTime? Updated = null, int Hours = 24, string AutomaticTitle = "", JsonObject? Integrity = null, string? OriginalBody = null);
+    private sealed record Pending(string Token, Source[] Sources, Line[] Lines, bool Protected)
+    {
+        internal DateTime Expires { get; } = DateTime.UtcNow.AddMinutes(10);
+    }
     private Source[] sources = [];
     private readonly Dictionary<string, string> sourceErrors = new(StringComparer.Ordinal);
     private Pending? pending;
@@ -25,9 +28,12 @@ public sealed partial class DesktopSession
             IntakeError(message, "请选择文件或粘贴节点配置。");
             return;
         }
+        if (items.GetArrayLength() is < 1 or > 32) { IntakeError(message, "每次可导入 1 至 32 份内容"); return; }
+        long bytes = items.EnumerateArray().Sum(item => (long)Encoding.UTF8.GetByteCount(String(item, "text") ?? ""));
+        if (bytes > 8_000_000) { IntakeError(message, "输入超过 8 MB"); return; }
         if (String(message, "id") is { Length: > 0 } edit)
         {
-            PreviewNodeEdit(message, items, edit);
+            await PreviewNodeEditAsync(message, items, edit).ConfigureAwait(false);
             return;
         }
         var nextSources = sources.ToList();
@@ -43,7 +49,7 @@ public sealed partial class DesktopSession
         try
         {
             var options = ReadOptions(message);
-            foreach (var item in items.EnumerateArray().Take(32))
+            foreach (var item in items.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object) continue;
                 var input = String(item, "text") ?? "";
@@ -55,10 +61,16 @@ public sealed partial class DesktopSession
                 try
                 {
                     if (remote)
+                    {
                         (source, input) = await FetchSourceAsync(source with { Options = options }).ConfigureAwait(false);
+                        bytes += Encoding.UTF8.GetByteCount(input);
+                        if (bytes > 8_000_000) { errors.Add("订阅合计超过 8 MB，请分批导入"); break; }
+                    }
                     var old = nextLines.Where(line => line.SourceKey == source.Key).ToArray();
-                    var next = ParseSource(source, input, old, errors);
+                    var issueStart = errors.Count;
+                    var next = await ParseSourceAsync(source, input, old, errors).ConfigureAwait(false);
                     if (next.Length == 0) continue;
+                    source = source with { Integrity = Integrity(old, next, errors.Count - issueStart, NeedsConfirmation(old, next)) };
                     if (existing >= 0)
                     {
                         replaced++;
@@ -72,6 +84,7 @@ public sealed partial class DesktopSession
                 }
                 catch (InvalidDataException error) { errors.Add(error.Message); }
             }
+            if (nextLines.Count > 3000) throw new InvalidDataException("节点总数超过 3000");
             if (preview.Count != 0)
                 pending = new Pending(Guid.NewGuid().ToString("N"), nextSources.ToArray(), nextLines.ToArray(), protectedDrop);
             var rows = new JsonArray();
@@ -80,13 +93,21 @@ public sealed partial class DesktopSession
             foreach (var line in preview)
                 rows.Add((JsonNode)new JsonObject
                 {
-                    ["id"] = line.Id, ["name"] = line.Name, ["type"] = line.Type, ["origin"] = nextSources.First(source => source.Key == line.SourceKey).Name,
-                    ["region"] = line.Region, ["duplicate"] = !seen.Add(line.Identity), ["filtered"] = rejected.Contains(line.Id)
+                    ["id"] = line.Id,
+                    ["name"] = line.Name,
+                    ["type"] = line.Type,
+                    ["origin"] = nextSources.First(source => source.Key == line.SourceKey).Name,
+                    ["region"] = line.Region,
+                    ["duplicate"] = !seen.Add(line.Identity),
+                    ["filtered"] = rejected.Contains(line.Id)
                 });
             Intake(message, new JsonObject
             {
-                ["token"] = pending?.Token, ["rows"] = rows, ["errors"] = JsonNodes.FromStrings(errors),
-                ["replace"] = replaced, ["protectedDrop"] = protectedDrop
+                ["token"] = pending?.Token,
+                ["rows"] = rows,
+                ["errors"] = JsonNodes.FromStrings(errors),
+                ["replace"] = replaced,
+                ["protectedDrop"] = protectedDrop
             });
         }
         catch (InvalidDataException error) { IntakeError(message, error.Message); }
@@ -97,16 +118,26 @@ public sealed partial class DesktopSession
     private async Task<(Source Source, string Body)> FetchSourceAsync(Source source)
     {
         var result = await RemoteSubscriptions.FetchAsync(source.Url, source.Options, core?.ProxyPort ?? 0,
-            source.Agent, lifetime.Token, subscriptionTransport).ConfigureAwait(false);
-        return (source with { Name = result.Name, Agent = result.Agent, Usage = result.Usage,
-            Percent = result.RemainingPercent, Expiry = result.Expires, Updated = result.Updated }, result.Body);
+            source.Agent, lifetime.Token, subscriptionTransport, source.Name, source.AutomaticTitle).ConfigureAwait(false);
+        return (source with
+        {
+            Name = result.Name,
+            AutomaticTitle = result.AutomaticTitle, OriginalBody = null,
+            Agent = result.Agent,
+            Usage = result.Usage,
+            Percent = result.RemainingPercent,
+            Expiry = result.Expires,
+            Updated = result.Updated
+        }, result.Body);
     }
 
-    private Line[] ParseSource(Source source, string body, Line[] previous, List<string> errors)
+    private async Task<Line[]> ParseSourceAsync(Source source, string body, Line[] previous, List<string> errors)
     {
         var parsed = SubscriptionImport.Parse(body);
         errors.AddRange(parsed.Errors);
-        var next = parsed.Lines.Select(definition =>
+        var checkedNodes = parsed.Lines.ToList();
+        await CheckImportAsync(checkedNodes, errors).ConfigureAwait(false);
+        var next = checkedNodes.Select(definition =>
         {
             var name = definition["name"].ToString()!;
             var type = definition["type"].ToString()!;
@@ -159,23 +190,17 @@ public sealed partial class DesktopSession
                 {
                     var (updated, body) = await FetchSourceAsync(source).ConfigureAwait(false);
                     var issues = new List<string>();
-                    var replacement = ParseSource(updated, body, old, issues);
+                    var replacement = await ParseSourceAsync(updated, body, old, issues).ConfigureAwait(false);
                     if (replacement.Length == 0) throw new InvalidDataException("订阅未返回可导入线路");
                     var drops = NeedsConfirmation(old, replacement);
                     protectedDrop |= drops;
                     nextLines.RemoveAll(line => line.SourceKey == source.Key);
                     nextLines.AddRange(replacement);
                     nextSources[index] = updated;
-                    var oldIds = old.Where(line => !line.IsNotice).Select(line => line.Identity).ToHashSet();
-                    var newIds = replacement.Where(line => !line.IsNotice).Select(line => line.Identity).ToHashSet();
                     report["nextName"] = updated.Name;
                     report["issues"] = JsonNodes.FromStrings(issues);
-                    report["stats"] = new JsonObject
-                    {
-                        ["Before"] = old.Length, ["Accepted"] = replacement.Length, ["Rejected"] = issues.Count,
-                        ["PreviousUnique"] = oldIds.Count, ["CurrentUnique"] = newIds.Count, ["Added"] = newIds.Except(oldIds).Count(),
-                        ["Removed"] = oldIds.Except(newIds).Count(), ["Duplicates"] = replacement.Count(line => !line.IsNotice) - newIds.Count, ["Notices"] = replacement.Count(line => line.IsNotice), ["Protected"] = drops
-                    };
+                    report["stats"] = Integrity(old, replacement, issues.Count, drops);
+                    nextSources[index] = updated with { Integrity = report["stats"]!.DeepClone().AsObject() };
                 }
                 catch (InvalidDataException error)
                 {
@@ -185,16 +210,39 @@ public sealed partial class DesktopSession
                 }
                 reports.Add((JsonNode)report);
             }
+            if (nextLines.Count > 3000) { IntakeError(message, "节点总数超过 3000"); return; }
             if (indexes.Length > failures)
                 pending = new Pending(Guid.NewGuid().ToString("N"), nextSources, nextLines.ToArray(), protectedDrop);
             Intake(message, new JsonObject
             {
-                ["subscriptionPreview"] = true, ["token"] = pending?.Token, ["reports"] = reports,
-                ["failed"] = failures, ["protectedDrop"] = protectedDrop
+                ["subscriptionPreview"] = true,
+                ["token"] = pending?.Token,
+                ["reports"] = reports,
+                ["failed"] = failures,
+                ["protectedDrop"] = protectedDrop
             });
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         finally { importing = false; Publish(); }
+    }
+
+    private static JsonObject Integrity(Line[] old, Line[] replacement, int rejected, bool drops)
+    {
+        var oldIds = old.Where(line => !line.IsNotice).Select(line => line.Identity).ToHashSet();
+        var newIds = replacement.Where(line => !line.IsNotice).Select(line => line.Identity).ToHashSet();
+        return new JsonObject
+        {
+            ["Before"] = old.Length,
+            ["Accepted"] = replacement.Length,
+            ["Rejected"] = rejected,
+            ["PreviousUnique"] = oldIds.Count,
+            ["CurrentUnique"] = newIds.Count,
+            ["Added"] = newIds.Except(oldIds).Count(),
+            ["Removed"] = oldIds.Except(newIds).Count(),
+            ["Duplicates"] = replacement.Count(line => !line.IsNotice) - newIds.Count,
+            ["Notices"] = replacement.Count(line => line.IsNotice),
+            ["Protected"] = drops
+        };
     }
 
     private bool NeedsConfirmation(Line[] before, Line[] next)
@@ -203,7 +251,7 @@ public sealed partial class DesktopSession
         var usable = next.Where(line => !line.IsNotice).ToArray();
         var current = usable.Select(line => line.Identity).ToHashSet();
         var important = new[] { active, pinned, preferredBackup, secondaryBackup,
-            ServiceLine(traffic.Google, lines, excluded), ServiceLine(traffic.AI, lines, excluded) };
+            ServiceLine("GOOGLE", lines, excluded), ServiceLine("AI", lines, excluded) };
         return previous.Length > 0 && (current.Count * 2 <= previous.Select(line => line.Identity).Distinct().Count() ||
             previous.Any(line => important.Contains(line.Id) && !current.Contains(line.Identity)) ||
             !previous.Select(line => line.Type).Intersect(usable.Select(line => line.Type)).Any());
@@ -212,7 +260,7 @@ public sealed partial class DesktopSession
     private async Task CommitAsync(JsonElement message)
     {
         var stage = pending;
-        if (stage is null || stage.Token != String(message, "token")) { IntakeError(message, "预览已过期，请重新预览。"); return; }
+        if (stage is null || stage.Expires <= DateTime.UtcNow || stage.Token != String(message, "token")) { IntakeError(message, "预览已过期，请重新预览。"); return; }
         if (stage.Protected && !Bool(message, "acceptDrop")) { IntakeError(message, "请先确认更新会移除原线路。"); return; }
         pending = null;
         await ApplySourcesAsync(stage.Sources, stage.Lines, message).ConfigureAwait(false);
@@ -246,21 +294,41 @@ public sealed partial class DesktopSession
         Publish();
         CoreProcess? candidate = null;
         var oldTraffic = traffic;
+        var probes = new Dictionary<string, int>();
+        var oldSelections = new Dictionary<string, string>(serviceSelections);
+        var oldBackups = (preferredBackup, secondaryBackup, missing1, missing2);
         var applied = false;
         try
         {
+            if (nextLines.Length > 3000) throw new InvalidDataException("节点总数超过 3000");
             traffic = UpdatedFilters(nextSources, nextLines);
             var nextExcluded = ExcludedNodes(nextLines, nextSources);
             var nextActive = RegionalLine(nextLines, nextExcluded, traffic.Region, active);
             if (nextActive is null && nextLines.Length > 0) throw new InvalidDataException("没有可用候选，请减少过滤条件。");
+            void BindBackup(ref string? id, ref string? missing)
+            {
+                var original = id;
+                if (original != null && nextLines.All(l => l.Id != original)) { missing = SignatureOf(original); id = null; }
+                var saved = missing;
+                if (saved != null && nextLines.FirstOrDefault(l => l.Identity == saved) is { } matched)
+                { id = matched.Id; missing = null; }
+            }
+            BindBackup(ref preferredBackup, ref missing1);
+            BindBackup(ref secondaryBackup, ref missing2);
             var settings = CoreSettings(nextLines, nextExcluded);
             var nextPinned = nextActive == pinned ? pinned : null;
             var previous = core;
             var reuse = previous is not null && nextActive is not null && active is not null;
-            if (!reuse && nextActive is not null)
+            if (nextActive is not null)
             {
-                candidate = await CoreProcess.StartAsync(executable, nextLines.Select(line => line.Config).ToArray(), lifetime.Token, settings).ConfigureAwait(false);
-                await candidate.SelectLineAsync(nextActive, lifetime.Token).ConfigureAwait(false);
+                var trial = CoreSettings(nextLines, nextExcluded, false);
+                if (reuse) trial["mixed-port"] = 0;
+                candidate = await CoreProcess.StartAsync(executable, nextLines.Select(line => line.Config).ToArray(), lifetime.Token, trial).ConfigureAwait(false);
+                nextActive = await WarmAsync(candidate, nextLines, nextExcluded, nextActive, reuse, reuse, lifetime.Token, probes).ConfigureAwait(false);
+                if (nextActive != nextPinned) nextPinned = null;
+                settings = CoreSettings(nextLines, nextExcluded);
+                if (reuse) { await candidate.DisposeAsync().ConfigureAwait(false); candidate = null; }
+                else await candidate.SelectLineAsync(nextActive, lifetime.Token).ConfigureAwait(false);
             }
             VaultSnapshotBeforeChange("sources");
             lock (sync) SaveProfile(nextSources, nextLines, nextActive, nextPinned);
@@ -278,6 +346,9 @@ public sealed partial class DesktopSession
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or HttpRequestException or OperationCanceledException)
             {
                 traffic = oldTraffic;
+                serviceSelections.Clear();
+                foreach (var pair in oldSelections) serviceSelections[pair.Key] = pair.Value;
+                (preferredBackup, secondaryBackup, missing1, missing2) = oldBackups;
                 lock (sync) SaveProfile(sources, lines, active, pinned);
                 throw;
             }
@@ -289,8 +360,24 @@ public sealed partial class DesktopSession
                 if (core is null) { ownedSystemProxy = false; routePaused = false; }
                 candidate = null;
                 sources = nextSources;
+                duplicateReasons.Clear();
+                duplicateRevision = 0;
                 excluded = nextExcluded;
                 lines = nextLines;
+                favorites.RemoveWhere(id => !lineIndex.ContainsKey(id));
+                failedPrimaries.RemoveWhere(id => !lineIndex.ContainsKey(id));
+                foreach (var id in routeQuality.Keys.Concat(lastReadings.Keys).Distinct().Where(id => !lineIndex.ContainsKey(id)).ToArray())
+                {
+                    routeQuality.Remove(id);
+                    delays.Remove(id);
+                    lastReadings.Remove(id);
+                    lastDelay.Remove(id);
+                    lastDownloads.Remove(id);
+                    lastTcp.Remove(id);
+                    lastFirst.Remove(id);
+                    exitSampled.Remove(id);
+                }
+                foreach (var (id, ms) in probes) RecordRoute(id, ms, DateTime.UtcNow);
                 applied = true;
                 ResetSites();
                 active = nextActive;
@@ -310,7 +397,13 @@ public sealed partial class DesktopSession
         }
         finally
         {
-            if (!applied) traffic = oldTraffic;
+            if (!applied)
+            {
+                traffic = oldTraffic;
+                (preferredBackup, secondaryBackup, missing1, missing2) = oldBackups;
+                serviceSelections.Clear();
+                foreach (var pair in oldSelections) serviceSelections[pair.Key] = pair.Value;
+            }
             if (candidate is not null) await candidate.DisposeAsync().ConfigureAwait(false);
             importing = false;
             Publish();
@@ -381,8 +474,12 @@ public sealed partial class DesktopSession
         if (data.Length == 0) { Publish("链接过长，请复制链接。"); return; }
         Send(new JsonObject
         {
-            ["kind"] = "share", ["generation"] = generation, ["index"] = index,
-            ["token"] = Int(message, "token"), ["action"] = action, ["data"] = data
+            ["kind"] = "share",
+            ["generation"] = generation,
+            ["index"] = index,
+            ["token"] = Int(message, "token"),
+            ["action"] = action,
+            ["data"] = data
         });
     }
 
@@ -417,9 +514,15 @@ public sealed partial class DesktopSession
         foreach (var source in sources)
             rows.Add((JsonNode)new JsonObject
             {
-                ["name"] = source.Name, ["remark"] = source.Remark, ["remote"] = source.Url.Length != 0, ["hours"] = source.Url.Length == 0 ? 0 : source.Hours,
-                ["usage"] = source.Usage, ["percent"] = source.Percent, ["expires"] = source.Expiry?.ToUnixTimeSeconds(),
-                ["time"] = source.Updated?.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), ["error"] = sourceErrors.GetValueOrDefault(source.Key)
+                ["name"] = source.Name,
+                ["remark"] = source.Remark,
+                ["remote"] = source.Url.Length != 0,
+                ["hours"] = source.Url.Length == 0 ? 0 : source.Hours,
+                ["usage"] = source.Usage,
+                ["percent"] = source.Percent,
+                ["expires"] = source.Expiry?.ToUnixTimeSeconds(),
+                ["time"] = source.Updated?.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                ["error"] = sourceErrors.GetValueOrDefault(source.Key)
             });
         return rows;
     }
@@ -430,10 +533,18 @@ public sealed partial class DesktopSession
         if ((uint)index >= (uint)sources.Length) return;
         var source = sources[index];
         removal = (++removalSequence, source.Key);
+        var inUse = ServiceKeys().Select(k => ServiceLine(k, lines, excluded)).ToHashSet();
+        var backups = BackupOrder().Take(2).ToHashSet();
         Send(new JsonObject
         {
-            ["kind"] = "removeConfirmation", ["id"] = removalSequence, ["name"] = source.Name,
-            ["impact"] = $"将移除该来源的 {lines.Count(line => line.SourceKey == source.Key)} 条线路。"
+            ["kind"] = "removeConfirmation",
+            ["id"] = removalSequence,
+            ["name"] = source.Name,
+            ["impact"] = $"将移除该来源的 {lines.Count(line => line.SourceKey == source.Key)} 条线路。" +
+                (lines.Any(l => l.SourceKey == source.Key && l.Id == active) ? "包含当前主线路。" : "") +
+                (lines.Any(l => l.SourceKey == source.Key && backups.Contains(l.Id)) ? "包含备用线路。" : "") +
+                (lines.Any(l => l.SourceKey == source.Key && inUse.Contains(l.Id)) ? "包含服务分流线路。" : "") +
+                (sources.Length == 1 ? "这是最后一份来源，将停止内核并恢复系统代理。" : "将重新验证线路，连接可能中断。")
         });
     }
 

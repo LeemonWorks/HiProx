@@ -39,11 +39,27 @@ internal static class Program
 
         NSApplication.Init();
         var application = NSApplication.SharedApplication;
+        using var mutex = verifyInitialState ? null : new Mutex(false, "com.leemonworks.hiprox.macos.phase1");
+        if (mutex != null)
+        {
+            try
+            {
+                if (!mutex.WaitOne(0))
+                {
+                    foreach (var app in NSWorkspace.SharedWorkspace.RunningApplications)
+                        if (app.BundleIdentifier == NSBundle.MainBundle.BundleIdentifier && app.ProcessIdentifier != Environment.ProcessId)
+                            app.Activate(NSApplicationActivationOptions.ActivateAllWindows);
+                    return;
+                }
+            }
+            catch (AbandonedMutexException) { }
+        }
         application.ActivationPolicy = NSApplicationActivationPolicy.Regular;
         using var desktop = new MacDesktop(verifyInitialState, fixture, restore);
         if (verifyInitialState) _ = desktop.WatchInitialStateAsync();
         application.Delegate = desktop;
-        application.Run();
+        try { application.Run(); }
+        finally { mutex?.ReleaseMutex(); }
     }
 }
 
@@ -177,6 +193,12 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             downloadFixture: verificationFixture is null ? null : new Uri("http://fixture.invalid/download"),
             systemProxy: verifyInitialState ? null : new MacSystemProxy(MacProfile.Open("proxy-session.bin")))
         {
+            SafeStart = !verifyInitialState && Arguments.Contains("--safe-mode"),
+            ResumeProxy = !verifyInitialState && Arguments.Contains("--resume-proxy"),
+            ResumeTun = !verifyInitialState && Arguments.Contains("--resume-tun"),
+            UpdateArchitecture = NativeArchitecture(),
+            PreviousUpdate = verifyInitialState ? null : UpdateResult(),
+            RememberUpdate = package => NSUserDefaults.StandardUserDefaults.SetString($"{package.Version} Build {package.Build}", "PendingVersion"),
             PrepareUpdate = PrepareMacUpdateAsync,
             OpenOnExit = path => BeginInvokeOnMainThread(() => { pendingDmg = path; Quit(); }),
             QualityStore = verifyInitialState ? null : MacProfile.Open("monitor-quality.bin"),
@@ -193,6 +215,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             }
         };
         session.Message += Deliver;
+        if (!verifyInitialState) session.DesktopNotice += NotifyUser;
         session.CopyRequested += CopyToPasteboard;
 
         scripts = new WKUserContentController();
@@ -223,7 +246,8 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += OnAddressChanged;
         }
         web.LoadFileUrl(view, view);
-        Open();
+        if (!verifyInitialState && Arguments.Contains("--tray")) session.SetWindowVisible(false);
+        else Open();
     }
 
     private void AddMenus()
@@ -271,6 +295,8 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
         statusMenu.AddItem(NSMenuItem.SeparatorItem);
         proxyMenu = new NSMenuItem("开启系统代理", (_, _) => SendMenu("power"));
         statusMenu.AddItem(proxyMenu);
+        statusMenu.AddItem(new NSMenuItem("快速检测主线路", (_, _) => SendMenu("quickMain")));
+        statusMenu.AddItem(new NSMenuItem("查看旧版与回退说明", (_, _) => ShowRollback()));
         routeMenu = new NSMenu("切换线路");
         statusMenu.AddItem(new NSMenuItem("切换线路") { Submenu = routeMenu });
         statusMenu.AddItem(NSMenuItem.SeparatorItem);
@@ -406,6 +432,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             {
                 scripts?.RemoveScriptMessageHandler("hiprox");
                 desktop.Message -= Deliver;
+                desktop.DesktopNotice -= NotifyUser;
                 desktop.CopyRequested -= CopyToPasteboard;
                 if (wakeObserver is not null)
                 {
@@ -427,6 +454,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
         {
             BeginInvokeOnMainThread(() =>
             {
+                if (pendingDmg != null) NSUserDefaults.StandardUserDefaults.RemoveObject("PendingVersion");
                 pendingDmg = null;
                 terminating = false;
                 application.ReplyToApplicationShouldTerminate(false);

@@ -9,65 +9,109 @@ public sealed partial class DesktopSession
     private TrafficOptions traffic = new("", "", "", false, [], "");
     private HashSet<string> excluded = [];
     private int duplicateRevision;
+    private bool checkingDuplicates;
+    private Dictionary<string, string> duplicateReasons = new();
     private readonly Dictionary<string, string> entrySamples = new(), exitAddresses = new();
 
-    private async Task CheckDuplicateAsync(CancellationToken token)
+    private Task? duplicateTask;
+    private DateTime nextDuplicateCheck;
+    private void StartDuplicateChecks(CancellationToken token)
     {
         var checkEntry = traffic.Exclude.Contains("入口重复");
         var checkExit = traffic.Exclude.Contains("出口重复");
-        if ((!checkEntry && !checkExit) || core is null || active is null) return;
-        if (duplicateRevision != generation)
+        if (checkingDuplicates || core == null || !checkEntry && !checkExit || active == null ||
+            duplicateRevision == generation && DateTime.UtcNow < nextDuplicateCheck) return;
+        duplicateRevision = generation;
+        checkingDuplicates = true;
+        var primary = ServiceKeys().Select(k => ServiceLine(k, lines, excluded)).Append(active).ToHashSet();
+        var filters = ExcludedNodes(lines, sources);
+        var queue = new System.Collections.Concurrent.ConcurrentQueue<Line>(lines.Where(l => !filters.Contains(l.Id))
+            .OrderByDescending(l => primary.Contains(l.Id)).ThenBy(l => l.IsNotice));
+        duplicateTask = CheckDuplicatesAsync(core, generation, queue, checkEntry, checkExit, token);
+    }
+
+    private async Task CheckDuplicatesAsync(CoreProcess current, int revision,
+        System.Collections.Concurrent.ConcurrentQueue<Line> queue, bool checkEntry, bool checkExit, CancellationToken token)
+    {
+        var results = new System.Collections.Concurrent.ConcurrentDictionary<string, (string Entry, string Exit)>();
+        async Task Worker(int lane)
         {
-            entrySamples.Clear();
-            exitAddresses.Clear();
-            duplicateRevision = generation;
+            while (!token.IsCancellationRequested && current == core && revision == duplicateRevision && queue.TryDequeue(out var line))
+            {
+                string entry = "", exit = "";
+                if (checkEntry)
+                {
+                    using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    stop.CancelAfter(3000);
+                    try
+                    {
+                        var ips = await Dns.GetHostAddressesAsync((string)line.Config["server"], stop.Token).ConfigureAwait(false);
+                        if (ips.Length == 1) entry = $"{ips[0]}|{line.Config.GetValueOrDefault("port")}";
+                    }
+                    catch (Exception e) when (e is System.Net.Sockets.SocketException or OperationCanceledException or ArgumentException)
+                    { token.ThrowIfCancellationRequested(); }
+                }
+                if (checkExit)
+                {
+                    using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    stop.CancelAfter(6500);
+                    try
+                    {
+                        using var http = await current.OpenCheckAsync(lane, line.Id, stop.Token).ConfigureAwait(false);
+                        exit = await PublicExitAsync(http, false, stop.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException or ObjectDisposedException)
+                    { token.ThrowIfCancellationRequested(); }
+                }
+                results[line.Id] = (entry, exit);
+            }
         }
-        var line = lines.OrderByDescending(l => l.Id == active).FirstOrDefault(l => !excluded.Contains(l.Id) &&
-            ((checkEntry && !entrySamples.ContainsKey(l.Id)) || (checkExit && !exitAddresses.ContainsKey(l.Id))));
-        if (line is null) return;
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(4));
-        if (checkEntry)
+        try
         {
-            entrySamples[line.Id] = "";
+            await Task.WhenAll(Enumerable.Range(0, checkExit ? 3 : 6).Select(Worker)).ConfigureAwait(false);
+            await commands.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                var ips = await Dns.GetHostAddressesAsync((string)line.Config["server"], deadline.Token).ConfigureAwait(false);
-                if (ips.Length == 1) entrySamples[line.Id] = $"{ips[0]}|{line.Config.GetValueOrDefault("port")}";
+                if (revision != generation || revision != duplicateRevision || core != current) return;
+                var kept = ServiceKeys().Select(k => ServiceLine(k, lines, excluded)).Append(active).ToHashSet();
+                var entries = new HashSet<string>();
+                var exits = new HashSet<string>();
+                var next = ExcludedNodes(lines, sources);
+                var reasons = new Dictionary<string, string>();
+                int unknown = 0;
+                entrySamples.Clear();
+                exitAddresses.Clear();
+                foreach (var line in lines.OrderByDescending(l => kept.Contains(l.Id))
+                    .ThenBy(l => routeQuality.GetValueOrDefault(l.Id)?.Failures > 0).ThenBy(l => l.IsNotice))
+                {
+                    if (next.Contains(line.Id) || !results.TryGetValue(line.Id, out var pair)) continue;
+                    entrySamples[line.Id] = pair.Entry;
+                    exitAddresses[line.Id] = pair.Exit;
+                    if (checkEntry && pair.Entry == "" || checkExit && pair.Exit == "") unknown++;
+                    if (pair.Exit != "" && JournalOf(line.Id).Observe(new ExitObservation(DateTime.UtcNow, pair.Exit, "", "", "")))
+                        exitDirty = true;
+                    if (!kept.Contains(line.Id) && entrySamples[line.Id] != "" && entries.Contains(pair.Entry)) reasons[line.Id] = "入口重复";
+                    else if (!kept.Contains(line.Id) && pair.Exit != "" && exits.Contains(pair.Exit)) reasons[line.Id] = "出口重复";
+                    if (reasons.ContainsKey(line.Id)) next.Add(line.Id);
+                    else { entries.Add(pair.Entry); exits.Add(pair.Exit); }
+                }
+                if (!next.SetEquals(excluded))
+                    await current.ReconfigureAsync(CoreSettings(lines, next), routePaused ? "REJECT" : active, token).ConfigureAwait(false);
+                excluded = next;
+                duplicateReasons = reasons;
+                nextDuplicateCheck = unknown == 0 ? DateTime.MaxValue : DateTime.UtcNow.AddMinutes(5);
+                checkingDuplicates = false;
+                Publish($"重复检查完成，排除 {reasons.Count} 条，未确认 {unknown} 条。");
             }
-            catch (Exception e) when (e is System.Net.Sockets.SocketException or ArgumentException or OperationCanceledException)
-            { token.ThrowIfCancellationRequested(); }
+            finally { commands.Release(); }
         }
-        if (checkExit)
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) when (error is IOException or HttpRequestException or OperationCanceledException or InvalidOperationException)
         {
-            exitAddresses[line.Id] = "";
-            using var http = await core.OpenBenchmarkAsync(line.Id, deadline.Token).ConfigureAwait(false);
-            http.MaxResponseContentBufferSize = 256;
-            exitAddresses[line.Id] = await PublicExitAsync(http, false, deadline.Token).ConfigureAwait(false);
+            nextDuplicateCheck = DateTime.UtcNow.AddMinutes(5);
+            Publish("重复检查未完成，稍后重试。");
         }
-        var entries = new HashSet<string>();
-        var exits = new HashSet<string>();
-        var next = ExcludedNodes(lines, sources);
-        foreach (var candidate in lines.OrderByDescending(l => l.Id == active))
-        {
-            if (next.Contains(candidate.Id)) continue;
-            var entry = entrySamples.GetValueOrDefault(candidate.Id);
-            var exit = exitAddresses.GetValueOrDefault(candidate.Id);
-            if ((checkEntry && !string.IsNullOrEmpty(entry) && entries.Contains(entry)) ||
-                (checkExit && !string.IsNullOrEmpty(exit) && exits.Contains(exit)))
-                next.Add(candidate.Id);
-            else
-            {
-                if (!string.IsNullOrEmpty(entry)) entries.Add(entry);
-                if (!string.IsNullOrEmpty(exit)) exits.Add(exit);
-            }
-        }
-        if (next.SetEquals(excluded)) return;
-        var previous = excluded;
-        excluded = next;
-        try { await core.ReconfigureAsync(CoreSettings(), routePaused ? "REJECT" : active, token).ConfigureAwait(false); }
-        catch { excluded = previous; throw; }
-        Publish();
+        finally { checkingDuplicates = false; }
     }
 
     private HashSet<string> ExcludedNodes(Line[] nodes, Source[] origins)
@@ -93,7 +137,7 @@ public sealed partial class DesktopSession
 
     private string? RegionalLine(Line[] nodes, HashSet<string> rejected, string region, string? current)
     {
-        var available = nodes.Where(line => !rejected.Contains(line.Id));
+        var available = nodes.Where(line => !line.IsNotice && !rejected.Contains(line.Id));
         var best = available.Where(line => region.Length == 0 || line.Region == region)
             .OrderByDescending(line => line.Id == current).ThenByDescending(line => routeQuality.GetValueOrDefault(line.Id)?.Score ?? 0)
             .FirstOrDefault();
@@ -102,52 +146,91 @@ public sealed partial class DesktopSession
         return available.FirstOrDefault(line => line.Id == current)?.Id ?? available.FirstOrDefault()?.Id;
     }
 
+    private readonly Dictionary<string, Policy> servicePolicies = new() { ["AI"] = new(), ["GOOGLE"] = new() };
     private readonly Dictionary<string, string> serviceSelections = new();
 
-    private string? ServiceLine(string region, Line[] nodes, HashSet<string> rejected)
+    private string ServiceRegion(string key) => key == "GOOGLE" ? traffic.Google : traffic.AI;
+
+    private string? ServiceLine(string key, Line[] nodes, HashSet<string> rejected)
     {
+        var region = ServiceRegion(key);
         if (region.Length == 0 || routingMode != MacRuleEngine.RuleMode) return null;
-        var selected = serviceSelections.GetValueOrDefault(region);
+        var selected = serviceSelections.GetValueOrDefault(key);
         var eligible = nodes.Where(line => !rejected.Contains(line.Id) && !line.IsNotice &&
             (!traffic.Strict || line.Region == region));
         return eligible.FirstOrDefault(line => line.Id == selected)?.Id ??
             eligible.FirstOrDefault(line => line.Region == region)?.Id ?? eligible.FirstOrDefault()?.Id;
     }
 
-    private IEnumerable<string> ServiceRegions() => new[] { traffic.Google, traffic.AI }
-        .Where(region => region.Length > 0 && routingMode == MacRuleEngine.RuleMode).Distinct();
+    private IEnumerable<string> ServiceKeys() => new[] { "GOOGLE", "AI" }.Where(key => ServiceRegion(key).Length > 0 && routingMode == MacRuleEngine.RuleMode);
 
     private async Task MaintainServicesAsync(CoreProcess current, DateTime now, CancellationToken token)
     {
         if (StrategyMode == "manual") return;
-        foreach (var region in ServiceRegions())
+        var failed = new HashSet<string>();
+        ranking.Strategy = (StrategyMode, StrategyNumber("OrdinarySeconds"));
+        foreach (var key in ServiceKeys())
         {
-            var id = ServiceLine(region, lines, excluded);
-            if (id is null || routeQuality.GetValueOrDefault(id) is not { } quality ||
-                !quality.Failed(now, StrategyNumber("FailoverFailures"))) continue;
-            if ((await ProbeRouteAsync(current, id, token).ConfigureAwait(false)).LastMs > 0) continue;
+            var region = ServiceRegion(key);
+            var id = ServiceLine(key, lines, excluded);
+            if (id is null) continue;
+            if (routeQuality.GetValueOrDefault(id) is not { } quality) continue;
+            var failing = failed.Contains(id) || quality.Failed(now, StrategyNumber("FailoverFailures"));
+            if (failing && !failed.Contains(id))
+            {
+                if ((await ProbeRouteAsync(current, id, token).ConfigureAwait(false)).LastMs > 0) continue;
+                failed.Add(id);
+            }
             var signature = SignatureOf(id);
             var candidates = lines.Where(line => !line.IsNotice && !excluded.Contains(line.Id) && line.Identity != signature &&
-                (!traffic.Strict || line.Region == region) && Recovered(line.Id, now))
+                (!traffic.Strict || line.Region == region) && Recovered(line.Id, now) &&
+                (failing || routeQuality.GetValueOrDefault(line.Id)?.Ready(now) == true))
                 .OrderByDescending(line => line.Region == region)
-                .ThenByDescending(line => routeQuality.GetValueOrDefault(line.Id)?.Score ?? 0)
-                .DistinctBy(line => line.Identity).Take(2);
+                .ThenByDescending(line => serviceStandbys[key].Contains(line.Identity))
+                .ThenBy(line => serviceFailed[key].Contains(line.Identity))
+                .ThenByDescending(line => exitJournal.GetValueOrDefault(line.Identity)?.Score ?? routeQuality.GetValueOrDefault(line.Id)?.Score ?? 0)
+                .DistinctBy(line => line.Identity).Take(2).ToArray();
+            if (candidates.Length > 0)
+            {
+                serviceStandbys[key].Clear();
+                serviceStandbys[key].UnionWith(candidates.Select(l => l.Identity));
+            }
+            var policy = servicePolicies[key];
+            if (!failing)
+            {
+                if (!quality.Ready(now) || StrategyMode is not ("performance" or "speed" or "latency") ||
+                    !policy.CanOptimize(now)) continue;
+                var winner = candidates.FirstOrDefault(l => !serviceFailed[key].Contains(l.Identity) &&
+                    ranking.Gain(RankLine(id, now), RankLine(l.Id, now), now).HasValue);
+                if (winner == null) { policy.ResetImprovement(); continue; }
+                if (!policy.Improved(quality, routeQuality[winner.Id], now)) continue;
+                candidates = [winner];
+            }
             foreach (var candidate in candidates)
             {
                 if ((await ProbeRouteAsync(current, candidate.Id, token).ConfigureAwait(false)).LastMs <= 0) continue;
-                var previous = serviceSelections.GetValueOrDefault(region);
-                serviceSelections[region] = candidate.Id;
+                var previous = serviceSelections.GetValueOrDefault(key);
+                serviceSelections[key] = candidate.Id;
+                var switched = false;
                 try
                 {
-                    await current.ReconfigureAsync(CoreSettings(), routePaused ? "REJECT" : active, token).ConfigureAwait(false);
+                    await current.SelectServiceAsync(key, candidate.Id, token).ConfigureAwait(false);
+                    switched = true;
+                    SaveProfile(sources, lines, active, pinned);
                 }
                 catch
                 {
-                    if (previous is null) serviceSelections.Remove(region);
-                    else serviceSelections[region] = previous;
+                    if (previous is null) serviceSelections.Remove(key);
+                    else serviceSelections[key] = previous;
+                    if (switched) await current.SelectServiceAsync(key, id, token).ConfigureAwait(false);
                     throw;
                 }
-                Quarantine(id, now);
+                policy.Selected(now, StrategyNumber("ProtectionMinutes"));
+                if (failing)
+                {
+                    serviceFailed[key].Add(signature);
+                    Quarantine(id, now);
+                }
                 ResetSites();
                 SaveAndPublish("服务线路已验证并切换。");
                 break;
@@ -159,6 +242,7 @@ public sealed partial class DesktopSession
     {
         if (speedStop is not null || siteStop is not null) { Publish("请先结束测速或站点检测。"); return; }
         var before = traffic;
+        var previousServices = new Dictionary<string, string>(serviceSelections);
         var oldActive = active;
         var oldExcluded = excluded;
         var oldPinned = pinned;
@@ -169,6 +253,8 @@ public sealed partial class DesktopSession
                 ? traffic with { Exclude = ReadStrings(message, "exclude", 4096), Keywords = String(message, "keywords")?.Trim() ?? "" }
                 : traffic with { Region = String(message, "region") ?? "", Google = String(message, "google") ?? "",
                     AI = String(message, "ai") ?? "", Strict = Bool(message, "strict") };
+            if (before.Google != traffic.Google) serviceSelections.Remove("GOOGLE");
+            if (before.AI != traffic.AI) serviceSelections.Remove("AI");
             excluded = ExcludedNodes(lines, sources);
             var choice = RegionalLine(lines, excluded, traffic.Region, active);
             if (lines.Length != 0 && traffic.Strict && new[] { traffic.Google, traffic.AI }
@@ -178,6 +264,12 @@ public sealed partial class DesktopSession
             VaultSnapshotBeforeChange("routing");
             if (core is not null && choice is not null)
             {
+                foreach (var key in ServiceKeys())
+                {
+                    var selected = ServiceLine(key, lines, excluded);
+                    if (selected == null || (await ProbeRouteAsync(core, selected, lifetime.Token).ConfigureAwait(false)).LastMs <= 0)
+                        throw new InvalidDataException(key + " 服务线路验证失败。");
+                }
                 if (choice != active && (await ProbeRouteAsync(core, choice, lifetime.Token).ConfigureAwait(false)).LastMs <= 0)
                     throw new InvalidDataException("候选线路验证失败。");
                 await core.ReconfigureAsync(CoreSettings(), routePaused ? "REJECT" : choice, lifetime.Token, oldActive).ConfigureAwait(false);
@@ -187,12 +279,15 @@ public sealed partial class DesktopSession
             active = choice;
             SaveProfile(sources, lines, active, pinned);
             duplicateRevision = 0;
+            duplicateReasons.Clear();
             ResetSites();
             Publish("选路与排除设置已应用。");
         }
         catch (Exception error) when (IsProfileError(error) || error is HttpRequestException or OperationCanceledException)
         {
             traffic = before;
+            serviceSelections.Clear();
+            foreach (var pair in previousServices) serviceSelections[pair.Key] = pair.Value;
             active = oldActive;
             excluded = oldExcluded;
             pinned = oldPinned;

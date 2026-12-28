@@ -7,6 +7,7 @@ public sealed partial class DesktopSession
     // Only fields accepted by Windows Pref. Native snapshots retain the full Mac profile.
     private static readonly (string Mac, string Windows)[] PortableFields =
     [
+        ("diagnostics.networks","SmartDns.Networks"), ("preferences.appearance.LayoutChosen","Ui.LayoutChosen"),
         ("layout","LineView"), ("home","Ui.Layout"), ("theme","Ui.Theme"), ("language","Ui.Language"),
         ("autoRefresh","Auto"), ("preferences.networks","Ui.Networks"), ("preferences.parallel","Parallel"),
         ("preferences.timeout","TimeoutSeconds"), ("preferences.interval","Interval"), ("preferences.autoUpdates","CheckUpdates"),
@@ -63,6 +64,30 @@ public sealed partial class DesktopSession
         return sets;
     }
 
+    internal static void MapProcessRules(JsonNode? node, bool export)
+    {
+        if (node is not JsonArray rules) return;
+        foreach (var rule in rules.OfType<JsonObject>().Where(r => r["Type"]?.ToString() == "PROCESS-NAME"))
+        {
+            var value = rule["Value"]!.GetValue<string>();
+            if (export)
+            {
+                if (value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                rule["Value"] = value switch
+                {
+                    "Google Chrome" => "chrome.exe", "Microsoft Edge" => "msedge.exe",
+                    "Firefox" => "firefox.exe", _ => value + ".exe"
+                };
+            }
+            else if (value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                rule["Value"] = value.ToLowerInvariant() switch
+                {
+                    "chrome.exe" => "Google Chrome", "msedge.exe" => "Microsoft Edge",
+                    "firefox.exe" => "Firefox", _ => value[..^4]
+                };
+        }
+    }
+
     internal static JsonObject ExportPortable(JsonObject mac)
     {
         var origins = new JsonArray();
@@ -85,11 +110,12 @@ public sealed partial class DesktopSession
                 if (line.Alias.Length != 0) remarks[key] = line.Alias;
                 if (selected.Contains(line.Id)) favorites.Add((JsonNode)key);
             }
-            var body = new JsonObject { ["proxies"] = nodes }.ToJsonString();
+            var body = source.OriginalBody ?? new JsonObject { ["proxies"] = nodes }.ToJsonString();
             if (nodes.Count == 0 || body.Length > 8_000_000 || signatures.Count > 3000)
                 throw new VaultProblem("来源为空或超过 Windows 5.1.2 备份限制");
             origins.Add((JsonNode)new JsonObject
             {
+                ["AutomaticTitle"] = source.AutomaticTitle, ["Integrity"] = source.Integrity?.DeepClone(),
                 ["Name"] = source.Name, ["Url"] = source.Url, ["Body"] = body, ["Hours"] = source.Hours,
                 ["Updated"] = JsonValue.Create(source.Updated ?? DateTime.MinValue), ["Remark"] = source.Remark,
                 ["RemainingPercent"] = source.Percent, ["Expires"] = JsonValue.Create(source.Expiry),
@@ -106,12 +132,21 @@ public sealed partial class DesktopSession
         {
             ["Sources"] = origins, ["Ui"] = ui, ["Favorites"] = favorites, ["NodeRemarks"] = remarks,
             ["Last"] = Sig(mac["active"]), ["ManualPrimary"] = Sig(mac["pinned"]), ["Selections"] = selections,
-            ["Backup"] = Sig(routing?["preferred"]), ["Backup2"] = Sig(routing?["secondary"]),
-            ["FailedPrimaries"] = new JsonObject { ["MAIN"] = JsonNodes.FromStrings(failed) },
+            ["Compact"] = mac["layout"]?.ToString() == "dense",
+            ["Backup"] = routing?["missing1"]?.ToString() ?? Sig(routing?["preferred"]),
+            ["Backup2"] = routing?["missing2"]?.ToString() ?? Sig(routing?["secondary"]),
+            ["StandbySelections"] = new JsonObject { ["MAIN"] = routing?["standbys"]?.DeepClone() ?? new JsonArray(),
+                ["GOOGLE"] = routing?["standbyGoogle"]?.DeepClone() ?? new JsonArray(),
+                ["AI"] = routing?["standbyAI"]?.DeepClone() ?? new JsonArray() },
+            ["FailedPrimaries"] = new JsonObject { ["MAIN"] = JsonNodes.FromStrings(failed),
+                ["GOOGLE"] = routing?["failedGoogle"]?.DeepClone() ?? new JsonArray(),
+                ["AI"] = routing?["failedAI"]?.DeepClone() ?? new JsonArray() },
             ["DirectMode"] = mode == MacRuleEngine.DirectMode, ["Global"] = mode == MacRuleEngine.GlobalMode,
             ["RemoteRuleSets"] = ConvertRuleSets(mac["rules"]?["remote"], true)
         };
         CopyPortable(mac, windows, true);
+        MapProcessRules(windows["Rules"], true);
+        foreach (var set in windows["RemoteRuleSets"]!.AsArray()) MapProcessRules(set?["Rules"], true);
         if (mac["speed"]?["latencyColors"] is JsonArray colors && colors.Count == 4)
             for (int i = 0; i < 4; i++) (i == 0 ? windows : ui)[DelayFields[i]] = (int)colors[i]!.GetValue<double>();
         return windows;
@@ -133,6 +168,7 @@ public sealed partial class DesktopSession
             var key = Guid.NewGuid().ToString("N");
             origins.Add((JsonNode)new JsonObject
             {
+                ["originalBody"] = source["Body"]?.GetValue<string>(), ["automaticTitle"] = source["AutomaticTitle"]?.ToString() ?? "", ["integrity"] = source["Integrity"]?.DeepClone(),
                 ["key"] = key, ["name"] = name, ["url"] = source["Url"]?.ToString() ?? "",
                 ["remark"] = source["Remark"]?.ToString() ?? "", ["hours"] = source["Hours"]?.DeepClone() ?? 24,
                 ["options"] = source["Request"]?.DeepClone() ?? JsonNode.Parse("""{"Mode":"auto","Headers":{},"UserAgent":"","CrossOrigin":false}"""),
@@ -175,6 +211,13 @@ public sealed partial class DesktopSession
             ["version"] = 1, ["sources"] = origins, ["lines"] = nodes, ["favorites"] = favorites, ["pinned"] = pinned,
             ["active"] = pinned ?? Id(selections?["MAIN"]) ?? Id(windows["Last"]),
             ["routing"] = new JsonObject { ["strategy"] = NewStrategy(), ["preferred"] = Id(windows["Backup"]),
+                ["missing1"] = Id(windows["Backup"]) == null && windows["Backup"]?.ToString() is { Length: > 0 } a ? a : null,
+                ["missing2"] = Id(windows["Backup2"]) == null && windows["Backup2"]?.ToString() is { Length: > 0 } b ? b : null,
+                ["standbys"] = windows["StandbySelections"]?["MAIN"]?.DeepClone(),
+                ["standbyGoogle"] = windows["StandbySelections"]?["GOOGLE"]?.DeepClone(),
+                ["standbyAI"] = windows["StandbySelections"]?["AI"]?.DeepClone(),
+                ["failedGoogle"] = windows["FailedPrimaries"]?["GOOGLE"]?.DeepClone(),
+                ["failedAI"] = windows["FailedPrimaries"]?["AI"]?.DeepClone(),
                 ["secondary"] = Id(windows["Backup2"]), ["failedPrimaries"] = JsonNodes.FromStrings(failed),
                 ["googleLine"] = Id(selections?["GOOGLE"]), ["aiLine"] = Id(selections?["AI"]) },
             ["rules"] = new JsonObject { ["mode"] = mode, ["user"] = new JsonArray(),
@@ -183,6 +226,9 @@ public sealed partial class DesktopSession
                 ["history"] = new JsonArray(), ["latencyColors"] = colors, ["downloadColors"] = new JsonArray(0.3, 1, 2, 5, 10) }
         };
         CopyPortable(mac, windows, false);
+        if (mac["layout"]?.ToString() is null or "") mac["layout"] = windows["Compact"]?.GetValue<bool>() == true ? "dense" : "list";
+        MapProcessRules(mac["rules"]!["user"], false);
+        foreach (var set in mac["rules"]!["remote"]!.AsArray()) MapProcessRules(set?["rules"], false);
         return mac;
     }
 }

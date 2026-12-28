@@ -7,6 +7,65 @@ namespace HiProx.PhaseOne;
 
 public sealed partial class DesktopSession
 {
+    private async Task NetworkAuditAsync()
+    {
+        var e = core;
+        static async Task<IPAddress[]> CoreAnswers(CoreProcess current, string host, CancellationToken token) => Answers(await QueryDnsAsync(current, host, null, token));
+        var result = new List<string>{DateTime.Now.ToString("HH:mm:ss")+" · "+networkLabel,
+    System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()?"本机有活动网络接口":"网络已断开，请先检查网卡",
+    e==null||e.Dead?"内核未运行，跳过代理对照":$"内核已运行 · {e.ProxyPort} · "+(e.TunActive?"TUN":ownedSystemProxy?"系统代理":"未接管")};
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        limit.CancelAfter(18000);
+        async Task<string?> Resolver(string name, Func<Task<IPAddress[]>> lookup)
+        {
+            try
+            {
+                var ips = (await lookup().WaitAsync(limit.Token)).Where(DnsProbe.Public).ToArray();
+                result.Add(name + " · " + (ips.Length == 0 ? "无可比公网地址" : string.Join(" / ", ips.Select(x => x.ToString()))));
+                return ips.FirstOrDefault()?.ToString();
+            }
+            catch (Exception error) { result.Add(name + " · 未取得结果 " + error.GetType().Name); return null; }
+        }
+        if (e?.TunSocket != null && !e.TunActive) result.Add("TUN 未开启但同名网卡仍活动，请检查是否有其他 HiProx 实例");
+        if (e == null || e.Dead)
+        {
+            try { var pair = CoreProcess.ReserveMixedPort(StrategyNumber("Port")); pair.Tcp.Dispose(); pair.Udp.Dispose(); }
+            catch (IOException ex) { result.Add(ex.Message); }
+        }
+        else if (smartDns && dnsPicks.Length == 3)
+        {
+            try { if (!DnsAnswered(await QueryDnsAsync(e, DnsProbe.Hosts[2], "node", limit.Token))) throw new IOException(); result.Add("节点 DNS · 测试域名可解析"); }
+            catch (Exception error) when (error is IOException or HttpRequestException) { result.Add("节点 DNS · 复核未通过，建议修复连接后复测"); }
+        }
+        const string host = "whoami.akamai.net";
+        var sys = await Resolver("系统递归出口", () => Dns.GetHostAddressesAsync(host, limit.Token));
+        if (e is { Dead: false })
+        {
+            var resolved = await Resolver("内核递归出口", () => CoreAnswers(e, host, limit.Token));
+            var desired = smartDns ? dnsPicks.ElementAtOrDefault(1) : StrategyDns("Dns").FirstOrDefault();
+            var target = desired == null ? null : await Resolver("首选递归出口", async () => new[] { await DnsProbe.Resolve(desired, host, limit.Token) });
+            result.Add(resolved == null || target == null || sys == null ? "DNS 泄露风险 · 对照不足，检查是否启用内核 DNS 或 TUN" :
+             resolved == target && sys != resolved ? "DNS 泄露风险 · 系统与内核出口不同，应用自行解析可能绕行" :
+             resolved == sys && resolved != target ? "DNS 泄露风险 · 内核与系统一致，偏离首选。检查分流和运营商转发" :
+             resolved == target ? "本轮出口一致，仍无法覆盖浏览器自带 DoH" : "出口存在差异，可能为递归集群轮换，建议复测");
+            using var http = new HttpClient(new HttpClientHandler { Proxy = new WebProxy("http://127.0.0.1:" + e.ProxyPort), AllowAutoRedirect = false, UseCookies = false });
+            foreach (string h in DnsProbe.Hosts.Take(2))
+            {
+                var r = await SiteRequestAsync(http, h, limit.Token);
+                result.Add(h + " · 混合端口 " + r["State"]?.ToString());
+            }
+        }
+        var tests = dnsReadings.Where(x => x.Error == "").ToArray();
+        if (tests.Length > 0)
+        {
+            double dns = tests.Average(x => x.Ms), tls = tests.Average(x => x.Connect);
+            result.Add($"最近候选均值 · DNS {dns:F0} ms · TCP + TLS {tls:F0} ms");
+            result.Add(dns > tls ? "解析用时占比较高，建议重新优选 DNS" : "连接阶段占比较高，可在网站面板比较不同线路");
+        }
+        else result.Add("尚无可用 DNS 样本，可先运行智能 DNS 优选");
+        diagnosis = string.Join("\n", result);
+    }
+
     private string toolsResult = "";
 
     private async Task SetRuntimePortAsync(int port)
@@ -69,8 +128,14 @@ public sealed partial class DesktopSession
         }
         catch (Exception e) when (IsProfileError(e) || e is SocketException or HttpRequestException or OperationCanceledException)
         { problem = e is InvalidDataException ? e.Message : "代理端口未能应用，请检查占用和授权。"; }
-        Send(new JsonObject { ["kind"] = "localPortReply", ["request"] = Int(message, "request"),
-            ["configured"] = StrategyNumber("Port"), ["port"] = JsonNodes.Value(core?.ProxyPort), ["error"] = problem });
+        Send(new JsonObject
+        {
+            ["kind"] = "localPortReply",
+            ["request"] = Int(message, "request"),
+            ["configured"] = StrategyNumber("Port"),
+            ["port"] = JsonNodes.Value(core?.ProxyPort),
+            ["error"] = problem
+        });
     }
 
     private async Task NetworkToolsAsync(string op, JsonElement message)
@@ -93,15 +158,30 @@ public sealed partial class DesktopSession
             if (core?.TunActive == true) return;
             var before = strategy.DeepClone().AsObject();
             var enabled = smartDns;
+            var oldPort = StrategyNumber("Port");
             try
             {
                 VaultSnapshotBeforeChange("settings");
                 strategy["Dns"] = strategy["NodeDns"] = "";
                 smartDns = false;
-                if (core is not null) await core.ReconfigureAsync(CoreSettings(), routePaused ? "REJECT" : active, lifetime.Token);
+                if (oldPort != 0 && (core == null || core.Dead || oldPort != core.ProxyPort))
+                {
+                    try { var ports = CoreProcess.ReserveMixedPort(oldPort); ports.Tcp.Dispose(); ports.Udp.Dispose(); }
+                    catch (IOException) { strategy["Port"] = 0; }
+                }
+                if (core?.Dead == true) { await core.DisposeAsync(); core = null; }
+                if (core == null && active != null)
+                {
+                    nextCachedStart = default;
+                    if (!await StartCachedCoreAsync(DateTime.UtcNow, lifetime.Token)) throw new IOException("内核无法启动");
+                }
+                else if (core is not null) await core.ReconfigureAsync(CoreSettings(), routePaused ? "REJECT" : active, lifetime.Token);
+                if (core != null && Connected && !await RoutesReadyAsync(core, lifetime.Token))
+                    throw new IOException("修复后线路仍不可用");
                 SaveProfile(sources, lines, active, pinned);
+                SafeStart = false;
                 dnsVerified = false;
-                Publish("已恢复默认解析设置。");
+                Publish(oldPort != StrategyNumber("Port") ? "固定端口不可用，已自动分配端口并恢复默认解析。" : "已恢复默认解析设置。");
             }
             catch (Exception e) when (IsProfileError(e) || e is HttpRequestException or OperationCanceledException)
             {
@@ -143,8 +223,12 @@ public sealed partial class DesktopSession
         }
         if (core is not null && !token.IsCancellationRequested)
         {
-            using var http = new HttpClient(new HttpClientHandler { Proxy = new WebProxy($"http://127.0.0.1:{core.ProxyPort}"),
-                AllowAutoRedirect = false, UseCookies = false });
+            using var http = new HttpClient(new HttpClientHandler
+            {
+                Proxy = new WebProxy($"http://127.0.0.1:{core.ProxyPort}"),
+                AllowAutoRedirect = false,
+                UseCookies = false
+            });
             try { report.Add("代理 HTTP · " + (await SiteRequestAsync(http, host, token).ConfigureAwait(false))["State"]); }
             catch (OperationCanceledException) { report.Add("代理 HTTP · 超时"); }
         }

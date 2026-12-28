@@ -22,8 +22,55 @@ internal static class ParityChecks
         if (!condition) throw new InvalidOperationException(name);
     }
 
+    private static async Task CheckLargeProfilesAsync()
+    {
+        foreach (var count in new[] { 100, 500, 1000, 3000 })
+        {
+            var origins = JsonNode.Parse("""[{"key":"test","name":"local","url":"","remark":"","agent":"","usage":"","options":{"Mode":"auto","UserAgent":"","Headers":{},"CrossOrigin":false}}]""");
+            var nodes = new JsonArray();
+            for (int i = 1; i <= count; i++)
+                nodes.Add((JsonNode)new JsonObject { ["name"] = $"JP-{i}", ["id"] = $"M{i}", ["source"] = "test", ["type"] = "http",
+                    ["config"] = new JsonObject { ["name"] = $"M{i}", ["server"] = $"node-{i}.invalid", ["port"] = 8080, ["type"] = "http" } });
+            var store = new MemoryStore { Data = new JsonObject { ["version"] = 1, ["sources"] = origins, ["lines"] = nodes, ["favorites"] = new JsonArray() } };
+            await using var view = new DesktopSession("unused", new Uri("http://fixture.invalid"), store) { SafeStart = true };
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            int size = 0;
+            view.Message += raw =>
+            {
+                var data = TestWire.Parse(raw);
+                Require(data.GetProperty("lines").GetArrayLength() == count && data.GetProperty("dead").GetBoolean(), "safe start profile");
+                size = System.Text.Encoding.UTF8.GetByteCount(raw);
+            };
+            await view.HandleAsync("""{"op":"ready"}""");
+            Require(size > 0 && view.CoreProcessId == null, "no live traffic in safe mode");
+            Console.WriteLine($"PASS: safe mode loaded {count} synthetic lines in {watch.ElapsedMilliseconds} ms, state {size} bytes.");
+            if (count != 3000) continue;
+            var rows = new JsonArray();
+            for (var i = 0; i < 1200; i++)
+                rows.Add((JsonNode)new JsonObject { ["metadata"] = new JsonObject(), ["id"] = Guid.NewGuid().ToString(),
+                    ["chains"] = new JsonArray("M1"), ["upload"] = 100L, ["download"] = 200L });
+            var mapped = view.MonitorRows(rows);
+            Require(mapped.Count == 1200 && mapped[1199]?["line"]?.ToString() == "JP-1", "monitor rows");
+            Console.WriteLine("PASS: 1200 synthetic connections retained and mapped to node names.");
+        }
+    }
+
     internal static async Task Run()
     {
+        var history = new DnsHistory();
+        var ok = new DnsReading("node", "first", 20, 50, "");
+        var old = history.Add(ok);
+        var other = ok with { Server = "second", Score = old.Score + 5 };
+        Require(DnsHistory.Choose([old, other], old.Server, 0) == old.Server, "DNS hysteresis");
+        for (int i = 1; i <= 3; i++)
+        {
+            var failedDns = history.Add(ok with { Error = "timeout" });
+            Require(DnsHistory.Choose([failedDns, other], old.Server, history.Failures) ==
+                (i < 3 ? old.Server : other.Server), "DNS failover threshold");
+        }
+        for (var i = 0; i < 12; i++) old = history.Add(ok);
+        Require(old.Rate == 100 && old.Failures == 0, "DNS window");
+        Console.WriteLine("PASS: DNS score hysteresis, fallback after three failures and rolling 12 samples.");
         var time = DateTime.UtcNow;
         var failed = new StabilityRecord { LastFailure = time, RecoveredCount = 4 };
         var restored = DesktopSession.ReadRecord(JsonNode.Parse(DesktopSession.ExitRecord(failed).ToJsonString())!.AsObject());
@@ -37,6 +84,7 @@ internal static class ParityChecks
         limits.Clear();
         Require(!limits.Active, "reset rate limit");
         Console.WriteLine("PASS: persisted cooldown needs both time and consecutive successes, origin limits cleared.");
+        await CheckLargeProfilesAsync();
         var ledger = new MemoryStore();
         var store = new MemoryStore { Fail = true };
         var quality = new MemoryStore();

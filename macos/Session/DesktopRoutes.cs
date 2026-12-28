@@ -175,7 +175,7 @@ public sealed partial class DesktopSession
         (uri.Scheme == Uri.UriSchemeHttps || !httpsOnly && uri.Scheme == Uri.UriSchemeHttp) &&
         uri.Host.Length > 0 && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0;
 
-    private void ChangeBackup(JsonElement message, string op)
+    private async Task ChangeBackupAsync(JsonElement message, string op)
     {
         var id = String(message, "id");
         if (op is "backup" or "backup2" && (id == active || !BackupOrder(false).Contains(id)))
@@ -183,7 +183,17 @@ public sealed partial class DesktopSession
             Publish("请选择当前主线以外的备用线路。");
             return;
         }
-        var previous = (preferredBackup, secondaryBackup);
+        if (op is "backup" or "backup2")
+        {
+            var other = op == "backup" ? secondaryBackup : preferredBackup;
+            if (id == null || core is null || speedStop != null || siteStop != null ||
+                other != null && SignatureOf(other) == SignatureOf(id))
+            { Publish("两个备用位置须使用不同节点，请先结束检测。"); return; }
+            if ((await ProbeRouteAsync(core, id, lifetime.Token).ConfigureAwait(false)).LastMs <= 0)
+            { Publish("备用线路探测失败，原设置已保留。"); return; }
+        }
+        var previous = (preferredBackup, secondaryBackup, missing1, missing2);
+        if (op is "backup" or "clearBackup") missing1 = null; else missing2 = null;
         if (op is "backup" or "clearBackup") preferredBackup = op == "backup" ? id : null;
         else secondaryBackup = op == "backup2" ? id : null;
         if (preferredBackup == secondaryBackup && id is not null)
@@ -191,14 +201,14 @@ public sealed partial class DesktopSession
             if (op == "backup") secondaryBackup = null;
             else preferredBackup = null;
         }
-        SaveAndPublish("备用线路设置已保存。", () => (preferredBackup, secondaryBackup) = previous);
+        SaveAndPublish("备用线路设置已保存。", () => (preferredBackup, secondaryBackup, missing1, missing2) = previous);
     }
 
     private IEnumerable<string> BackupOrder(bool restrictToConfigured = true)
     {
         var original = lines.FirstOrDefault(line => line.Id == active);
         var region = original?.Region;
-        var eligible = lines.Where(line => line.Id != active && !excluded.Contains(line.Id) &&
+        var eligible = lines.Where(line => !line.IsNotice && line.Id != active && !excluded.Contains(line.Id) &&
             line.Identity != original?.Identity &&
             (!restrictToConfigured || !StrategyBool("StopOnExhaustion") || line.Id == preferredBackup || line.Id == secondaryBackup) &&
             (!traffic.Strict || traffic.Region.Length == 0 || line.Region == traffic.Region) &&
@@ -206,7 +216,9 @@ public sealed partial class DesktopSession
         return eligible.OrderByDescending(line => line.Id == preferredBackup)
             .ThenByDescending(line => line.Id == secondaryBackup)
             .ThenByDescending(line => line.Region == traffic.Region)
-            .ThenByDescending(line => routeQuality.GetValueOrDefault(line.Id)?.Score ?? 0)
+            .ThenByDescending(line => standbySignatures.Contains(line.Identity))
+            .ThenBy(line => Diversity(line, original))
+            .ThenByDescending(line => exitJournal.GetValueOrDefault(line.Identity)?.Score ?? routeQuality.GetValueOrDefault(line.Id)?.Score ?? 0)
             .DistinctBy(line => line.Identity).Select(line => line.Id);
     }
 
@@ -222,7 +234,7 @@ public sealed partial class DesktopSession
     internal async Task MaintainRoutesAsync(DateTime now, CancellationToken token)
     {
         if (core is not { } current || active is not { } main || speedStop is not null) return;
-        if (allowMaintenance && !System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable()) return;
+        if (allowMaintenance && !PhysicalNetworkAvailable(current.TunActive)) return;
         if (lastHealthTick != default && now - lastHealthTick > TimeSpan.FromSeconds(70))
         {
             foreach (var quality in routeQuality.Values) quality.ResetFailureStreak();
@@ -237,6 +249,11 @@ public sealed partial class DesktopSession
         var tick = routePaused ? 5 : failures > 0 && pinned is null && StrategyMode != "manual"
             ? Math.Min(15, failures + 2) : probeInterval;
         var mainDue = now - lastHealthTick >= TimeSpan.FromSeconds(tick);
+        if (selectorUncertain)
+        {
+            await current.SelectLineAsync(routePaused ? "REJECT" : main, token).ConfigureAwait(false);
+            selectorUncertain = false;
+        }
         var standbyIds = BackupOrder().ToArray();
         var background = ReduceProbes && failures == 0 ? Array.Empty<string>() : standbyIds;
         var candidates = background.Select((id, slot) => (Id: id, Slot: slot, Quality: routeQuality.GetValueOrDefault(id)))
@@ -244,17 +261,23 @@ public sealed partial class DesktopSession
                 now - item.Quality.LastAt >= TimeSpan.FromSeconds(ProbePeriod(item.Slot, item.Quality.Failures))))
             .OrderBy(item => item.Slot < 2 ? item.Slot : 2)
             .ThenBy(item => item.Quality?.LastAt ?? default)
-            .Take(BackgroundLimit).Select(item => item.Id).ToArray();
+            .Take(backgroundBudget.Limit(BackgroundLimit)).Select(item => item.Id).ToArray();
         if (!mainDue && candidates.Length == 0) return;
         if (mainDue) lastHealthTick = now;
-        var services = mainDue ? ServiceRegions().Select(region => ServiceLine(region, lines, excluded))
+        var services = mainDue ? ServiceKeys().Select(key => ServiceLine(key, lines, excluded))
             .OfType<string>().Where(id => id != main).Distinct().ToArray() : [];
-        var ids = mainDue ? candidates.Prepend(main).Except(services).ToArray() : candidates;
+        var ids = mainDue ? candidates.Prepend(main).Concat(services).Distinct().ToArray() : candidates;
         var samples = await Task.WhenAll(ids.Select(async id =>
             (Id: id, Delay: await RouteDelayAsync(current, id, token).ConfigureAwait(false)))).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        foreach (var sample in samples) RecordRoute(sample.Id, sample.Delay, now);
-        foreach (var id in services) RecordRoute(id, await RouteDelayAsync(current, id, token).ConfigureAwait(false), now);
+        foreach (var sample in samples)
+        {
+            RecordRoute(sample.Id, sample.Delay, now);
+            if (sample.Id != main && !ReduceProbes) backgroundBudget.Observe(sample.Delay is > 0 and < 1500, BackgroundLimit);
+        }
+        var warm = standbyIds.Where(id => routeQuality.GetValueOrDefault(id)?.Ready(now) == true && Recovered(id, now))
+            .Take(2).Select(SignatureOf).ToArray();
+        if (warm.Length > 0 && !standbySignatures.SetEquals(warm)) { standbySignatures.Clear(); standbySignatures.UnionWith(warm); exitDirty = true; }
         if (mainDue) await MaintainServicesAsync(current, now, token).ConfigureAwait(false);
         if (!routeQuality.TryGetValue(main, out var health)) return;
         if (routePaused && health.ConsecutiveSuccesses >= StrategyNumber("RecoverySuccesses"))
@@ -276,6 +299,9 @@ public sealed partial class DesktopSession
                 await SwitchVerifiedAsync(current, id, now, token).ConfigureAwait(false);
                 if (active == id)
                 {
+                    failoverFrom = main;
+                    failoverAt = now;
+                    failoverRounds = health.ConfirmedFailures;
                     Quarantine(main, now);
                     failedPrimaries.Add(main);
                     if (preferredBackup == id) preferredBackup = main;
@@ -326,7 +352,7 @@ public sealed partial class DesktopSession
 
     private Uri MeasurementTarget => strategy["TestUrl"]!.GetValue<string>() is { Length: > 0 } custom ? new Uri(custom) : target;
 
-    private async Task<int> MeasureDelayAsync(CoreDelayClient client, string id, CancellationToken token)
+    private async Task<int> MeasureDelayAsync(CoreDelayClient client, string id, CancellationToken token, CoreProcess? process = null)
     {
         var primary = MeasurementTarget;
         var alternate = strategy["AlternateUrl"]!.GetValue<string>();
@@ -338,14 +364,14 @@ public sealed partial class DesktopSession
             token.ThrowIfCancellationRequested();
             if (!Uri.TryCreate(alternate, UriKind.Absolute, out var fallback) ||
                 fallback.IdnHost.Equals(primary.IdnHost, StringComparison.OrdinalIgnoreCase)) throw;
-            return await new CoreDelayClient(core!.Control, StrategyNumber("MainTimeoutSeconds") * 1000).MeasureAsync(id, fallback, token).ConfigureAwait(false);
+            return await new CoreDelayClient((process ?? core!).Control, StrategyNumber("MainTimeoutSeconds") * 1000).MeasureAsync(id, fallback, token).ConfigureAwait(false);
         }
     }
 
     private async Task<int> RouteDelayAsync(CoreProcess current, string id, CancellationToken token)
     {
         var client = new CoreDelayClient(current.Control, (id == active ? StrategyNumber("MainTimeoutSeconds") : probeTimeout) * 1000);
-        try { return await MeasureDelayAsync(client, id, token).ConfigureAwait(false); }
+        try { return await MeasureDelayAsync(client, id, token, current).ConfigureAwait(false); }
         catch (ProbeFailedException) { return 0; }
     }
 
@@ -353,12 +379,14 @@ public sealed partial class DesktopSession
     {
         if (!routeQuality.TryGetValue(id, out var quality)) routeQuality[id] = quality = new Quality();
         quality.Add(delay, now, confirmed: true);
+        if (delay > 0) missed.Clear();
+        else if (missed.Count < 3) missed.Add(SignatureOf(id));
         var record = JournalOf(id);
         record.Sample(delay, now);
         if (record.LastFailure != default && Recovered(id, now)) record.LastFailure = default;
         var hour = new DateTimeOffset(now).ToUnixTimeSeconds() / 3600;
         SampleQuality("", "", hour, delay);
-        if (lines.FirstOrDefault(line => line.Id == id) is { } line)
+        if (LineOf(id) is { } line)
             SampleQuality(line.Identity, line.Name, hour, delay);
         exitDirty = true;
         delays[id] = delay == 0 ? null : delay;
@@ -381,14 +409,17 @@ public sealed partial class DesktopSession
             routePolicy.Selected(now, StrategyNumber("ProtectionMinutes"));
             SaveAndPublish("已验证并切换主线路。");
         }
-        catch (HttpRequestException) { Publish("内核未确认线路切换。"); }
+        catch (HttpRequestException) { selectorUncertain = true; Publish("内核未确认线路切换。"); }
     }
 
-    private JsonObject SaveRouting() => new()
+    private JsonObject SaveRouting(Line[] nodes) => new()
     {
-        ["googleLine"] = serviceSelections.GetValueOrDefault(traffic.Google),
-        ["aiLine"] = serviceSelections.GetValueOrDefault(traffic.AI),
+        ["googleLine"] = serviceSelections.GetValueOrDefault("GOOGLE") ?? ServiceLine("GOOGLE", nodes, excluded),
+        ["aiLine"] = serviceSelections.GetValueOrDefault("AI") ?? ServiceLine("AI", nodes, excluded),
         ["failedPrimaries"] = JsonNodes.FromStrings(failedPrimaries),
+        ["standbys"] = JsonNodes.FromStrings(standbySignatures), ["missing1"] = missing1, ["missing2"] = missing2,
+        ["failedGoogle"] = JsonNodes.FromStrings(serviceFailed["GOOGLE"]), ["failedAI"] = JsonNodes.FromStrings(serviceFailed["AI"]),
+        ["standbyGoogle"] = JsonNodes.FromStrings(serviceStandbys["GOOGLE"]), ["standbyAI"] = JsonNodes.FromStrings(serviceStandbys["AI"]),
         ["strategy"] = strategy.DeepClone(), ["preferred"] = preferredBackup, ["secondary"] = secondaryBackup
     };
 
@@ -396,9 +427,21 @@ public sealed partial class DesktopSession
     {
         serviceSelections.Clear();
         if (saved["routing"] is not JsonObject routing || saved["traffic"] is not JsonObject filters) return;
+        missing1 = routing["missing1"]?.ToString();
+        missing2 = routing["missing2"]?.ToString();
+        standbySignatures.Clear();
+        standbySignatures.UnionWith(Strings(routing["standbys"]));
+        foreach (var key in new[] { "GOOGLE", "AI" })
+        {
+            var suffix = key == "AI" ? key : "Google";
+            serviceFailed[key].Clear();
+            serviceFailed[key].UnionWith(Strings(routing["failed" + suffix]));
+            serviceStandbys[key].Clear();
+            serviceStandbys[key].UnionWith(Strings(routing["standby" + suffix]));
+        }
         foreach (var key in new[] { "google", "ai" })
             if (filters[key]?.GetValue<string>() is { Length: > 0 } region &&
-                routing[key + "Line"]?.GetValue<string>() is { Length: > 0 } id) serviceSelections[region] = id;
+                routing[key + "Line"]?.GetValue<string>() is { Length: > 0 } id) serviceSelections[key.ToUpperInvariant()] = id;
     }
 
     private void RestoreRouting(JsonObject saved)

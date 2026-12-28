@@ -13,7 +13,7 @@ internal static class MacProfile
     {
         var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             "Library", "Application Support", "HiProx Mac", name);
-        return new EncryptedProfileStore(path, Key);
+        return new EncryptedProfileStore(path, Key, (name == "monitor-quality.bin" ? 48 : 64) * 1024 * 1024);
     }
 
     private static byte[] Key(bool create)
