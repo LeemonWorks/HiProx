@@ -93,5 +93,16 @@ ditto "$app" "$image/HiProx.app"
 ln -s /Applications "$image/Applications"
 cp "$root/macos/打不开？打开隐私与安全性.webloc" "$image/"
 cp "$root/macos/安装与使用说明.txt" "$image/安装与使用说明.txt"
-hdiutil create -srcfolder "$image" -volname "将 HiProx 拖到 Applications" -fs HFS+ -format UDZO "$output/$artifact"
+# DiskImages can briefly report EBUSY while the host indexes the staging tree.
+for attempt in 1 2 3; do
+    candidate="$temp/HiProx-$attempt.dmg"
+    if LC_MESSAGES=C hdiutil create -srcfolder "$image" -volname "将 HiProx 拖到 Applications" -fs HFS+ -format UDZO "$candidate" 2>"$temp/image.err"; then
+        hdiutil verify "$candidate"
+        mv "$candidate" "$output/$artifact"
+        break
+    fi
+    cat "$temp/image.err" >&2
+    if ((attempt == 3)) || ! grep -Fq 'Resource busy' "$temp/image.err"; then exit 1; fi
+    sleep $((attempt * 10))
+done
 (cd "$output" && shasum -a 256 "$artifact" > "$artifact.sha256")
