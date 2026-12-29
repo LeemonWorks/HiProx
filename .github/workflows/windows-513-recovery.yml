@@ -1,0 +1,106 @@
+name: Publish tested Windows 5.1.3 with verified Go archive
+on:
+  push:
+    branches: ['release/windows-5.1.3']
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'LeemonWorks/HiProx' && github.event.before == '1d6df59c994dc02d87ac4f7af02af8fa95640300'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.408'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify input archive and toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $zip="$env:RUNNER_TEMP/inputs.zip"
+          curl.exe --fail --location --retry 3 -o "$zip" https://github.com/LeemonWorks/HiProx/releases/download/v4.1.0/HiProx-4.1.0-inputs.zip
+          if ($LASTEXITCODE) { throw 'Input download failed' }
+          if ((Get-FileHash $zip).Hash -ne '07060a5639fa319a44151181ae3c84cb82c25b2bf1f93080555a0931838b4fd1') {throw 'Input archive mismatch'}
+          Expand-Archive $zip "$env:RUNNER_TEMP/inputs"
+          Copy-Item "$env:RUNNER_TEMP/inputs/vendor/Country.mmdb" vendor
+          git fetch --no-tags origin refs/tags/v5.1.3:refs/tags/v5.1.3
+          if($LASTEXITCODE){throw 'Tag fetch failed'}
+          if((git rev-parse 'v5.1.3^{commit}') -ne "1d6df59c994dc02d87ac4f7af02af8fa95640300"){throw 'Tag no longer identifies the tested source'}
+          git diff --exit-code v5.1.3 HEAD -- . ':(exclude)INPUTS.sha256' ':(exclude)core/build-hiprox.ps1' ':(exclude).github/workflows/windows-513-recovery.yml'
+          if($LASTEXITCODE){throw 'Change outside the reviewed build inputs'}
+          ./core/build-hiprox.ps1 -Output vendor/mihomo.exe -Test
+          $nsis="$env:RUNNER_TEMP/nsis.7z"
+          curl.exe --fail --location --retry 3 -o "$nsis" https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-3.0.4.1/nsis-3.0.4.1.7z
+          if ((Get-FileHash $nsis).Hash -ne '9877DF902530F96357D13A7A31AE2B9DF67F48B11FFC9A1700A7C961574EC5FA') {throw 'NSIS mismatch'}
+          7z x "$nsis" "-o$env:RUNNER_TEMP/nsis" -y
+          if ($LASTEXITCODE) {throw 'NSIS extraction'}
+      - name: Build the unified installer and verify the archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          '{"sdk":{"version":"8.0.408","rollForward":"disable"}}' | Set-Content global.json
+          dotnet --version
+          $boot="$env:RUNNER_TEMP/inputs/MicrosoftEdgeWebview2Setup.exe"
+          ./build.ps1 -NsisPath "$env:RUNNER_TEMP/nsis/makensis.exe" -WebBootstrapper $boot
+          if ($LASTEXITCODE) {throw 'Build failed'}
+          7z t dist/HiProx-Setup.exe
+          if($LASTEXITCODE){throw 'Installer archive test failed'}
+          $info=(Get-Content dist/releases.win.json -Raw|ConvertFrom-Json).Assets[0]
+          $version=([xml](Get-Content HiProx.csproj -Raw)).Project.PropertyGroup.Version
+          if($info.Version -ne $version -or $info.FileName -ne "HiProx-$version-full.nupkg" -or $info.SHA256 -ne (Get-FileHash "dist/HiProx-$version-full.nupkg").Hash){throw 'Update manifest mismatch'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HiProx-Windows-x64
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+  publish:
+    if: github.repository == 'LeemonWorks/HiProx' && github.event.before == '1d6df59c994dc02d87ac4f7af02af8fa95640300'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: HiProx-Windows-x64
+          path: dist
+      - name: Verify assets and publish the tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v5.1.3
+          git fetch --no-tags origin refs/tags/v5.1.3:refs/tags/v5.1.3
+          [[ "$(git rev-parse "$tag^{commit}")" == "1d6df59c994dc02d87ac4f7af02af8fa95640300" ]]
+          git diff --exit-code "$tag" HEAD -- . ':(exclude)INPUTS.sha256' ':(exclude)core/build-hiprox.ps1' ':(exclude).github/workflows/windows-513-recovery.yml'
+          version="${tag#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$previous" != "$tag" && "$(printf '%s\n' "$previous" "$tag" | sort -V | tail -1)" == "$tag" ]] || { echo "Version must exceed $previous"; exit 1; }
+          test -s "docs/release-$version.md"
+          test -f "dist/HiProx-$version-full.nupkg"
+          test -s dist/HiProx-Setup.exe
+          test -s dist/releases.win.json
+          (cd dist && sed 's/\r$//' SHA256SUMS | sha256sum --check)
+          git archive --format=zip --prefix="HiProx-$version/" -o "dist/HiProx-$version-source.zip" HEAD
+          core=$(sed -n 's/^# HiProx Core \([0-9.]*\).*/\1/p' core/HIPROX.md)
+          [[ "$core" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git archive --format=zip --prefix=HiProx-Core-$core/ -o dist/HiProx-Core-$core-source.zip HEAD:core
+          (cd dist && sha256sum *.exe *.nupkg *.json *.zip > SHA256SUMS)
+          gh release create "$tag" --draft --verify-tag --title "HiProx $version" --notes-file "docs/release-$version.md" dist/*
+          gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$tag\" and .draft)" > "$RUNNER_TEMP/assets.json"
+          for file in dist/*; do
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            jq -e --arg n "${file##*/}" --arg d "$digest" '.assets[] | select(.name == $n and .digest == $d)' "$RUNNER_TEMP/assets.json" > /dev/null
+          done
+          gh release edit "$tag" --draft=false --latest
