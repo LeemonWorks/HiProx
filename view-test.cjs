@@ -239,12 +239,12 @@ for(const action of ["addSource()"]){
 }
 assert.match($('hdr').innerHTML,/aria-label="订阅" aria-current="page"/)
 addSource();assert.match($('modal').innerHTML,/HTTPS 订阅地址/);hide()
- assert.match(settings(),/HiProx 5\\.1\\.2 · Windows/)
+ assert.ok(settings().includes('HiProx '+releaseVersion+' · Windows'))
 
 const settingsApp=$('app')
 go('settings')
 const settingsHtml=settingsApp.innerHTML
- assert.match(settingsHtml,/当前版本：HiProx 5\\.1\\.2/)
+ assert.ok(settingsHtml.includes('当前版本：HiProx '+releaseVersion))
 assert.ok(settingsHtml.indexOf('设置</h1>')<settingsHtml.indexOf('软件更新'))
 assert.ok(settingsHtml.indexOf('软件更新')<settingsHtml.indexOf('备份与恢复'))
 assert.match(settingsHtml,/GitHub Releases/)

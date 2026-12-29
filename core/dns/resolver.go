@@ -192,6 +192,17 @@ func (r *Resolver) ExchangeFresh(ctx context.Context, m *D.Msg) (*D.Msg, error) 
 	return r.exchangeWithoutCache(ctx, m)
 }
 
+// ProbeNameServer uses the active configuration's bootstrap resolver without
+// changing the live nameservers, policies, or cached answers.
+func (r *Resolver) ProbeNameServer(ctx context.Context, server NameServer, msg *D.Msg) (*D.Msg, error) {
+	clients := transform([]NameServer{server}, r.defaultResolver)
+	if len(clients) != 1 {
+		return nil, errors.New("DNS probe transport unavailable")
+	}
+	defer clients[0].ResetConnection()
+	return clients[0].ExchangeContext(ctx, msg)
+}
+
 // ExchangeWithoutCache a batch of dns request, and it do NOT GET from cache
 func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.Msg, err error) {
 	q := m.Question[0]

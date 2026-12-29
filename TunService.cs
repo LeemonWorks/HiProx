@@ -97,6 +97,10 @@ partial class Engine {
   "1.1.1.1" or "1.0.0.1" or "8.8.8.8" or "8.8.4.4"=>"https://"+server+"/dns-query",
   _=>server
  };
+ internal Task<DnsReading> MeasureResolver(int group,string server,bool intercepted,CancellationToken token)=>
+  intercepted?DnsProbe.MeasureThroughCore(group,server,ResolverPlan.Effective(server,PrepareTun),Api,token,
+   windowsMain:PrepareTun&&group==1&&!Pref.DirectMode)
+   :ResolverPlan.MeasureDesktop(group,server,token);
  internal void ConfigureTunResolvers(Map dns){
   var automatic=Pref.SmartDns.Enabled&&Pref.SmartDns.Picks.Length==3;
   if(!automatic&&Strategy.NameServers().Length==0){
@@ -105,6 +109,8 @@ partial class Engine {
   }
   foreach(var key in new[]{"nameserver","direct-nameserver","proxy-server-nameserver"})
    if(dns.GetValueOrDefault(key) is string[] group)dns[key]=group.Select(TunResolver).Distinct().ToArray();
+  if(automatic&&!Pref.DirectMode&&dns.GetValueOrDefault("nameserver") is string[] foreign)
+   dns["nameserver"]=foreign.Select(server=>server+"#MAIN").ToArray();
   if(dns.GetValueOrDefault("nameserver-policy") is Map policy)
    foreach(var key in policy.Keys.ToArray())if(policy[key] is string server)policy[key]=TunResolver(server);
   // Bootstrapping a DoH hostname via ordinary DNS would reintroduce the loop.
