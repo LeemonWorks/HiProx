@@ -1,17 +1,19 @@
-# HiProx 5.1.2
+# HiProx Windows 5.1.3
 
 HiProx 是免费开源的 Windows x64 代理客户端。无需注册 HiProx 账号，需自备订阅或线路。许可为 GPL-3.0-only。
 
 默认稳定优先，延迟短暂升高不会换线。连续确认失败达到阈值（默认 3 轮）后，先复测原线，再验证备用，通过才切。原线恢复不自动切回。切换不自动固定，固定主线或手动模式下需自行换线。上游仍可能轮换出口 IP。
 
-HiProx Core 1.2.2 基于 Mihomo 1.19.33，支持显式 DNS 复核时绕过本地缓存。客户端复核节点解析器时，三个公开域名至少两个通过才认可。普通账户首次授权安装服务后可以开关 TUN，按进程名分流仍需管理员模式。开启 TUN 时会检查不指定代理的 HTTPS 请求是否经过虚拟网卡，验证失败会撤销切换。
+HiProx Core 1.2.3 基于 Mihomo 1.19.33，支持显式 DNS 复核时绕过本地缓存。客户端复核节点解析器时，三个公开域名至少两个通过才认可。普通账户首次授权安装服务后可以开关 TUN，按进程名分流仍需管理员模式。开启 TUN 时会检查不指定代理的 HTTPS 请求是否经过虚拟网卡，验证失败会撤销切换。
 
-支持跨订阅多选、并发检测延迟、下载估速和最多 30 天的本地测速历史。下载测速占用线路流量，定时下载默认关闭。可选智能 DNS，保留网卡 DNS 设置。支持订阅更新预览、连接诊断和修复。首页组件可调整，常用网站每组 6 个，支持置顶排序。
+支持跨订阅多选、并发检测延迟、下载估速和最多 30 天的本地测速历史。下载测速占用线路流量，定时下载默认关闭。可选智能 DNS，保留网卡 DNS 设置。5.1.3 修复 TUN 开启时三组复核，关闭后内置候选继续使用已验证的加密解析。支持订阅更新预览、连接诊断和修复。首页组件可调整，常用网站每组 6 个，支持置顶排序。
 
 - 故障切换演示：https://leemonworks.github.io/HiProx/#stable
 - 内核说明：https://leemonworks.github.io/HiProx/#core
 - 选线演示：https://leemonworks.github.io/HiProx/#features
 - 官网：https://leemonworks.github.io/HiProx/
-- 下载：https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe
-- 发布页：https://github.com/LeemonWorks/HiProx/releases/latest
+- 下载：https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-Setup.exe
+- 发布页：https://github.com/LeemonWorks/HiProx/releases/tag/v5.1.3
 - 源码：https://github.com/LeemonWorks/HiProx
+
+- SHA-256 校验文件：https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/SHA256SUMS
