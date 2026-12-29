@@ -23,6 +23,12 @@ func queryDNS(w http.ResponseWriter, r *http.Request) {
 	selected := resolver.DefaultResolver
 	scope := r.URL.Query().Get("hiprox-resolver")
 	switch scope {
+	case "windows-foreign-probe":
+		probeSmartDNS(w, r, "github.com", "MAIN")
+		return
+	case "tun-probe":
+		probeTUNDNS(w, r)
+		return
 	case "", "default":
 	case "direct":
 		selected = resolver.DirectHostResolver

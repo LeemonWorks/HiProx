@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using System.Net.Security;
 using System.Buffers.Binary;
 using System.Net.Http.Headers;
+using System.Text.Json;
 
 record DnsReading(string Group,string Server,int Ms,int Connect,string Error,double Score=0,int Rate=0,int Jitter=0,int Failures=0);
 static class DnsProbe {
@@ -89,6 +90,25 @@ static class DnsProbe {
   return a.Length==4&&a[0] is not (0 or 10 or 127)&&a[0]<224&&!(a[0]==169&&a[1]==254)
    &&!(a[0]==172&&a[1]>=16&&a[1]<32)&&!(a[0]==192&&a[1]==168)&&!(a[0]==100&&a[1]>=64&&a[1]<128)
    &&!(a[0]==198&&a[1] is 18 or 19);
+ }
+ internal static async Task<DnsReading> MeasureThroughCore(int group,string server,string effectiveServer,HttpClient control,
+  CancellationToken token,bool windowsMain=false){
+  using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
+  deadline.CancelAfter(TimeSpan.FromSeconds(6));
+  try{
+   var scope=windowsMain?"windows-foreign-probe":"tun-probe&group="+group;
+   var path="dns/query?hiprox-resolver="+scope+"&server="+Uri.EscapeDataString(Format(effectiveServer));
+   using var response=await control.GetAsync(path,deadline.Token).ConfigureAwait(false);
+   using var data=JsonDocument.Parse(await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false));
+   if(response.IsSuccessStatusCode&&data.RootElement.TryGetProperty("resolve_ms",out var resolve)&&
+      data.RootElement.TryGetProperty("connect_ms",out var connect))
+    return new DnsReading(Groups[group],server,resolve.GetInt32(),connect.GetInt32(),"");
+   var reason=data.RootElement.TryGetProperty("message",out var message)?message.GetString():null;
+   return new DnsReading(Groups[group],server,0,0,reason??"Core 未确认完成 DNS 验证");
+  }catch(Exception error)when(!token.IsCancellationRequested&&
+   error is HttpRequestException or JsonException or IOException or OperationCanceledException or ObjectDisposedException){
+   return new DnsReading(Groups[group],server,0,0,"Core DNS 验证失败 · "+error.GetType().Name);
+  }
  }
  internal static async Task<DnsReading> Measure(int group,string server,CancellationToken token){
   using var stop=CancellationTokenSource.CreateLinkedTokenSource(token);stop.CancelAfter(5500);

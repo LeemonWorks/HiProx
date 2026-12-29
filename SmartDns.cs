@@ -32,14 +32,22 @@ sealed class ResolverPlan {
   if(!string.IsNullOrEmpty(key)&&(Networks.Count<32||Networks.ContainsKey(key)))Networks[key]=Picks;
   return true;
  }
+ // Keep the measured transport for built-in automatic candidates across TUN changes.
+ internal static string Effective(string server,bool tun)=>tun||IPAddress.TryParse(server,out _)
+  ?Engine.TunResolver(DnsProbe.Format(server)):DnsProbe.Format(server);
+ internal static async Task<DnsReading> MeasureDesktop(int group,string server,CancellationToken token){
+  var reading=await DnsProbe.Measure(group,Effective(server,false),token);
+  return reading with{Server=server};
+ }
  internal void Configure(Map cfg,bool tun,bool v6){
   if(!Enabled||Picks.Length!=3)return;
   Validate();
-  var active=Picks.Select(DnsProbe.Format).ToArray();
+  var active=Picks.Select(server=>Effective(server,tun)).ToArray();
   var policy=new Map();
   foreach(string suffix in Suffixes())policy["+."+suffix]=active[0];
   foreach(string suffix in new[]{"lan","local","home.arpa","localhost","in-addr.arpa","ip6.arpa"})policy["+."+suffix]="system";
   cfg["dns"]=new Map{["enable"]=true,["ipv6"]=v6,["cache-algorithm"]="arc",["enhanced-mode"]=tun?"fake-ip":"redir-host",
+   ["default-nameserver"]=new[]{"https://223.5.5.5/dns-query","https://1.1.1.1/dns-query"},
    ["fake-ip-range"]="198.18.0.1/16",["fake-ip-filter"]=new[]{"+.local","+.lan","+.home.arpa","localhost"},
    ["nameserver"]=new[]{active[1]},["nameserver-policy"]=policy,["direct-nameserver"]=new[]{active[0]},
    ["direct-nameserver-follow-policy"]=true,["proxy-server-nameserver"]=new[]{active[2]}};
@@ -83,7 +91,7 @@ partial class Shell {
   }
  }
  int networkGeneration;
- object DnsState()=>new{effective=live is {TunOn:true,Dead:false}&&pref.SmartDns.Enabled?pref.SmartDns.Picks.Select(Engine.TunResolver).ToArray():null,applied=pref.SmartDns.Enabled&&pref.SmartDns.Picks.Length==3&&live is {Dead:false},verified=dnsVerified&&live is {Dead:false},plan=new{pref.SmartDns.Enabled,pref.SmartDns.Minutes,pref.SmartDns.Candidates,pref.SmartDns.Picks,pref.SmartDns.Domestic},rows=dnsRows,status=dnsStatus,time=dnsTime,running=dnsRunning};
+ object DnsState()=>new{effective=live is {Dead:false}&&pref.SmartDns.Enabled?pref.SmartDns.Picks.Select(server=>ResolverPlan.Effective(server,live.TunOn)).ToArray():null,applied=pref.SmartDns.Enabled&&pref.SmartDns.Picks.Length==3&&live is {Dead:false},verified=dnsVerified&&live is {Dead:false},plan=new{pref.SmartDns.Enabled,pref.SmartDns.Minutes,pref.SmartDns.Candidates,pref.SmartDns.Picks,pref.SmartDns.Domestic},rows=dnsRows,status=dnsStatus,time=dnsTime,running=dnsRunning};
  void DnsNetworkChanged(){
   networkGeneration++;Array.Clear(coreFailures);dnsVerified=false;dnsTime="";if(pref.SmartDns.Enabled)dnsStatus="网络变化 · 等待复核";dnsStats.Clear();dnsRows=Array.Empty<DnsReading>();nextDns=DateTime.UtcNow.AddSeconds(8);
  }
@@ -112,16 +120,18 @@ partial class Shell {
   if(dnsRunning){Log("正在优选，请稍候");return;}
   var start=networkGeneration;var original=live;var old=pref;var plan=p.SmartDns;
   var key=networkId;var ct=dnsShutdown.Token;
+  var throughCore=original is {TunOn:true,Dead:false};
   dnsRunning=true;dnsStatus="正在验证解析与 HTTPS";nextDns=DateTime.UtcNow.AddMinutes(5);
   try{
    plan.Validate();
    using var slots=new SemaphoreSlim(3);
    var jobs=Enumerable.Range(0,3).SelectMany(i=>DnsProbe.Servers(plan.Candidates[i]).Select(async server=>{
     await slots.WaitAsync(ct);
-    try{return await DnsProbe.Measure(i,server,ct);}finally{slots.Release();}
+    try{return throughCore?await original.MeasureResolver(i,server,true,ct):await ResolverPlan.MeasureDesktop(i,server,ct);}
+    finally{slots.Release();}
    })).ToArray();
    var results=await Task.WhenAll(jobs);
-   if(start!=networkGeneration||old!=pref||original!=live||quitting||(!manual&&busy)){dnsStatus="环境变化，稍后重测";return;}
+   if(start!=networkGeneration||old!=pref||original!=live||(original?.TunOn==true)!=throughCore||quitting||(!manual&&busy)){dnsStatus="环境变化，稍后重测";return;}
    DnsHistory History(string group,string s){
     string id=group+" "+s;
     if(!dnsStats.TryGetValue(id,out var history))dnsStats[id]=history=new();
@@ -217,7 +227,7 @@ partial class Shell {
    dnsStatus="节点 DNS 复核失败，正在验证备用";
    var p=pref.Copy();
    var ct=dnsShutdown.Token;
-   if(!await p.SmartDns.RecoverNode(networkId,ct,s=>DnsProbe.Measure(2,s,ct))){
+   if(!await p.SmartDns.RecoverNode(networkId,ct,s=>engine.MeasureResolver(2,s,engine.TunOn,ct))){
     dnsStatus="节点 DNS 和备用均未通过，请尝试修复连接";Log(dnsStatus);return;
    }
    if(quitting||epoch!=networkGeneration||engine!=live||engine.Dead)return;

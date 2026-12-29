@@ -50,7 +50,7 @@ partial class Shell{
     try{await VerifyResolver(newCore,2);}
     catch(ResolverCheckFailed){
      var token=dnsShutdown.Token;
-     if(!await p.SmartDns.RecoverNode(networkId,token,s=>DnsProbe.Measure(2,s,token))){
+     if(!await p.SmartDns.RecoverNode(networkId,token,s=>newCore.MeasureResolver(2,s,wantTun||live?.TunOn==true,token))){
       Log("节点 DNS 未通过检测，未找到可用备用。可到诊断页修复连接");
      }else{
       if(quitting)return;
