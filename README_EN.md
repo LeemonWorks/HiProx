@@ -4,7 +4,9 @@ Bring your own subscription or proxy. No HiProx account required.
 
 **[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Website and documentation](https://leemonworks.github.io/HiProx/) · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-[Simulate a route failure](https://leemonworks.github.io/HiProx/#stable) · [Try 99 sample routes](https://leemonworks.github.io/HiProx/#features) · [What’s new in 5.1.2](docs/release-5.1.2.md)
+[Simulate a route failure](https://leemonworks.github.io/HiProx/#stable) · [Try 99 sample routes](https://leemonworks.github.io/HiProx/#features) · [Windows 5.1.3 release notes](https://github.com/LeemonWorks/HiProx/releases/tag/v5.1.3)
+
+**Windows 5.1.3** fixes Smart DNS checks with TUN enabled and keeps the verified encrypted resolvers after TUN is turned off. [5.1.3 installer SHA-256](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/SHA256SUMS)
 
 [![Latest release](https://img.shields.io/github/v/release/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/releases/latest)
 [![Installer downloads (all releases, HiProx-Setup.exe only)](https://img.shields.io/github/downloads/LeemonWorks/HiProx/HiProx-Setup.exe?label=installer%20downloads)](https://github.com/LeemonWorks/HiProx/releases)
@@ -23,7 +25,7 @@ Bring your own subscription or proxy. No HiProx account required.
 
 A provider can rotate your exit IP on the same route. Switching routes can interrupt active connections.
 
-## HiProx Core 1.2.2 · A successful probe, but the app is offline?
+## HiProx Core 1.2.3 · A successful probe, but the app is offline?
 
 A cached DNS answer can make a broken resolver look healthy. HiProx Core builds on [Mihomo 1.19.33](https://github.com/MetaCubeX/mihomo/tree/v1.19.33) and adds an explicit check that bypasses the local cache. Everyday lookups still use it.
 
@@ -138,7 +140,7 @@ I'll read every comment with an open mind and do my best to act on your feedback
 
 Copyright © 2026 LeemonWorks. HiProx’s own code is licensed under [GPL-3.0-only](LICENSE). When distributing a modified version, follow the GPL requirements for licensing, modification notices, and corresponding source. Third-party components retain their own licenses. See [third-party notices](THIRD_PARTY_NOTICES.md) and [trademarks](TRADEMARK.md).
 
-Powered by [HiProx Core 1.2.2](core/HIPROX.md), a fork of [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo) ([v1.19.33](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)). IP Geolocation by [DB-IP](https://db-ip.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Powered by [HiProx Core 1.2.3](https://github.com/LeemonWorks/HiProx/blob/v5.1.3/core/HIPROX.md), a fork of [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo) ([v1.19.33](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)). IP Geolocation by [DB-IP](https://db-ip.com/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Support the author
 

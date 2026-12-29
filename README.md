@@ -4,7 +4,9 @@
 
 **[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [官网与使用文档](https://leemonworks.github.io/HiProx/) · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-[模拟一次线路故障](https://leemonworks.github.io/HiProx/#stable) · [试选 99 条模拟线路](https://leemonworks.github.io/HiProx/#features) · [5.1.2 七项更新](docs/release-5.1.2.md)
+[模拟一次线路故障](https://leemonworks.github.io/HiProx/#stable) · [试选 99 条模拟线路](https://leemonworks.github.io/HiProx/#features) · [Windows 5.1.3 更新说明](https://github.com/LeemonWorks/HiProx/releases/tag/v5.1.3)
+
+**Windows 5.1.3** 修复开启 TUN 后的智能 DNS 复核，并在关闭 TUN 后沿用已验证的加密解析。[5.1.3 安装包 SHA-256](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/SHA256SUMS)
 
 [![最新版本](https://img.shields.io/github/v/release/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/releases/latest)
 [![安装包下载量（所有版本，仅 HiProx-Setup.exe）](https://img.shields.io/github/downloads/LeemonWorks/HiProx/HiProx-Setup.exe?label=installer%20downloads)](https://github.com/LeemonWorks/HiProx/releases)
@@ -23,7 +25,7 @@
 
 同一条线路的出口 IP 仍可能被服务商更换。实际换线时，已有连接可能中断。
 
-## HiProx Core 1.2.2 · 节点测得通，应用为什么还上不了网？
+## HiProx Core 1.2.3 · 节点测得通，应用为什么还上不了网？
 
 举个例子，DNS 缓存里还有旧答案，即使解析器已经失效，查询也可能显示成功。HiProx Core 基于 [Mihomo 1.19.33](https://github.com/MetaCubeX/mihomo/tree/v1.19.33) 开发，新增了绕过本地缓存的复核接口。平时访问网站仍然使用缓存。
 
@@ -138,7 +140,7 @@ HiProx 还在不断成长，难免会有考虑不周和做得不够好的地方�
 
 Copyright © 2026 LeemonWorks。HiProx 自有代码采用 [GPL-3.0-only](LICENSE)。分发修改版时，请遵守 GPL 对许可、修改说明和对应源码的要求。第三方组件分别遵循其原许可，详见[第三方声明](THIRD_PARTY_NOTICES.md)与[品牌说明](TRADEMARK.md)。
 
-使用 [HiProx Core 1.2.2](core/HIPROX.md)，基于 [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)。IP Geolocation by [DB-IP](https://db-ip.com/)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。
+使用 [HiProx Core 1.2.3](https://github.com/LeemonWorks/HiProx/blob/v5.1.3/core/HIPROX.md)，基于 [MetaCubeX/Mihomo](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.33)。IP Geolocation by [DB-IP](https://db-ip.com/)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。
 
 ## 支持作者
 
