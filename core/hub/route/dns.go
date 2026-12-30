@@ -2,8 +2,10 @@ package route
 
 import (
 	"context"
+	"encoding/hex"
 	"math"
 
+	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/resolver"
 
 	"github.com/metacubex/chi"
@@ -22,6 +24,17 @@ func dnsRouter() http.Handler {
 func queryDNS(w http.ResponseWriter, r *http.Request) {
 	selected := resolver.DefaultResolver
 	scope := r.URL.Query().Get("hiprox-resolver")
+	switch scope {
+	case "foreign-probe":
+		probeSmartDNS(w, r, "github.com", "HiProx-Session")
+		return
+	case "windows-foreign-probe":
+		probeSmartDNS(w, r, "github.com", "MAIN")
+		return
+	case "tun-probe":
+		probeTUNDNS(w, r)
+		return
+	}
 	switch scope {
 	case "", "default":
 	case "direct":
@@ -57,6 +70,11 @@ func queryDNS(w http.ResponseWriter, r *http.Request) {
 	var resp *dns.Msg
 	var err error
 	fresh := scope != "" && r.URL.Query().Get("fresh") == "1"
+	if trace := r.URL.Query().Get("hiprox-tun-trace"); scope == "node" && fresh && len(trace) == 32 {
+		if _, err := hex.DecodeString(trace); err == nil {
+			ctx = dialer.WithTunDNSTrace(ctx, trace)
+		}
+	}
 	if fresh {
 		live, ok := selected.(interface {
 			ExchangeFresh(context.Context, *dns.Msg) (*dns.Msg, error)

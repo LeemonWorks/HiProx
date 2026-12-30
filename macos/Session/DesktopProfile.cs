@@ -9,10 +9,64 @@ public sealed partial class DesktopSession
 {
     private bool profileRestored;
     private bool profileBlocked;
+    private bool profileKeychainBlocked, proxyKeychainBlocked;
 
-    private async Task RestoreProfileAsync()
+    internal Func<bool>? CanRetryProfileKeychain { get; init; }
+    internal Action? RetryProfileKeychain { get; init; }
+
+    private bool UsesProtectedProfile(string? op, JsonElement message) => op switch
     {
-        if (profileRestored || profileStore is null)
+        "commitImport" => pending is { } stage && stage.Expires > DateTime.UtcNow && stage.Token == String(message, "token"),
+        "previewImport" => message.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array && items.GetArrayLength() is >= 1 and <= 32,
+        "tun" => Bool(message, "enable") && profileKeychainBlocked,
+        "power" or "repairNetwork" or "update" or "updateOne" or
+        "saveSubscriptionRequest" or "settings" or "desktop" or "compact" or "strategySave" or
+        "localPortSave" or "routing" or "filters" or "global" or "saveRules" or "remoteRules" or
+        "smartDns" or "monitor" or "mainPeriod" or "clearHistory" or "speedBudget" or "siteSettings" => true,
+        _ => false
+    };
+
+    private async Task EnsureProfileKeychainAsync()
+    {
+        if (CanRetryProfileKeychain?.Invoke() != true || RetryProfileKeychain is null) return;
+        if (importing || speedStop is not null || siteStop is not null)
+            throw new IOException("请先结束当前操作，再继续需要钥匙串的操作。");
+
+        RetryProfileKeychain();
+        if (profileKeychainBlocked || proxyKeychainBlocked)
+            await RestoreProfileAsync(retryKeychain: true).ConfigureAwait(false);
+        if (profileBlocked) throw new IOException("本机配置仍无法读取，已保留原配置。");
+        if (autoBudgetBlocked)
+        {
+            autoBudgetBlocked = false;
+            LoadAutoBudget();
+        }
+        if (qualityBlocked)
+        {
+            qualityBlocked = false;
+            qualityError = "";
+            LoadQuality();
+        }
+    }
+
+    private void ReportProfileKeychainError(string? op, JsonElement message, string error)
+    {
+        if (op is "previewImport" or "commitImport" or "saveSubscriptionRequest")
+            IntakeError(message, error);
+        else if (op == "strategySave")
+            Send(new JsonObject { ["kind"] = "strategyReply", ["request"] = Int(message, "request"), ["error"] = error });
+        else if (op == "localPortSave")
+            Send(new JsonObject
+            {
+                ["kind"] = "localPortReply", ["request"] = Int(message, "request"), ["error"] = error,
+                ["configured"] = StrategyNumber("Port"), ["port"] = JsonNodes.Value(core?.ProxyPort)
+            });
+        else Publish(error);
+    }
+
+    private async Task RestoreProfileAsync(bool retryKeychain = false)
+    {
+        if (profileStore is null || profileRestored && !retryKeychain)
         {
             Publish();
             return;
@@ -21,12 +75,22 @@ public sealed partial class DesktopSession
         string? notice = null;
         try
         {
-            if (systemProxy is not null)
+            if (systemProxy is not null && (!retryKeychain || proxyKeychainBlocked))
             {
-                try { await systemProxy.RestoreAsync().ConfigureAwait(false); }
+                try
+                {
+                    await systemProxy.RestoreAsync().ConfigureAwait(false);
+                    proxyKeychainBlocked = proxyRestorePending = false;
+                }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                { notice = "上次系统代理未能自动恢复，请检查 macOS 网络设置。"; }
+                {
+                    proxyKeychainBlocked = error is ProfileKeychainException;
+                    proxyRestorePending = true;
+                    notice = "上次系统代理未能自动恢复。请在诊断页修复连接。";
+                }
             }
+            if (retryKeychain && !profileKeychainBlocked) return;
+            profileKeychainBlocked = profileBlocked = false;
             if (profileStore.Load() is not { } saved) return;
             if (saved["version"]?.GetValue<int>() != 1) throw new InvalidDataException("未知配置版本");
             RestoreExits(saved["exits"] as JsonObject);
@@ -68,7 +132,9 @@ public sealed partial class DesktopSession
             NullReferenceException or FormatException)
         {
             profileBlocked = true;
-            notice = "无法恢复本机配置，原配置已保留。请检查钥匙串或重新打开应用。";
+            profileKeychainBlocked = error is ProfileKeychainException;
+            notice = profileKeychainBlocked ? "HiProx 需要钥匙串密钥才能解密已有订阅和配置。原数据已保留，执行相关操作时可重新授权。"
+                : "无法恢复本机配置，原配置已保留。请检查钥匙串或重新打开应用。";
         }
         finally
         {

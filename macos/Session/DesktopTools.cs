@@ -146,7 +146,7 @@ public sealed partial class DesktopSession
             var path = files.ChooseSave($"HiProx-report-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
             if (path is not null)
             {
-                files.WriteFile(path, Encoding.UTF8.GetBytes($"HiProx 5.1.2 · {DateTime.Now}\n{toolsResult}\n系统代理 {ownedSystemProxy} · TUN {core?.TunActive == true}"));
+                files.WriteFile(path, Encoding.UTF8.GetBytes($"HiProx {MacVersion} · {DateTime.Now}\n{toolsResult}\n系统代理 {ownedSystemProxy} · TUN {core?.TunActive == true}"));
                 Publish("已导出网络诊断报告。");
             }
             return;
@@ -156,6 +156,13 @@ public sealed partial class DesktopSession
             if (siteStop is not null || speedStop is not null) { Publish("请先结束测速或站点检测。"); return; }
             if (core?.TunActive == true) await ToggleTunAsync(false).ConfigureAwait(false);
             if (core?.TunActive == true) return;
+            if (proxyRestorePending && systemProxy is not null)
+            {
+                try { await systemProxy.RestoreAsync().ConfigureAwait(false); }
+                catch (Exception error) when (IsProfileError(error))
+                { Publish("旧代理设置未能恢复，请检查 macOS 网络设置。"); return; }
+                proxyRestorePending = false;
+            }
             var before = strategy.DeepClone().AsObject();
             var enabled = smartDns;
             var oldPort = StrategyNumber("Port");

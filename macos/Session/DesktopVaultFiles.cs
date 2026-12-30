@@ -17,6 +17,9 @@ public interface IVaultFiles
     string? ChooseSave(string suggestedName);
     string? ChooseOpen(string title);
     JsonObject? ReadProfile(string path);
+    JsonObject? ReadProfileForStatus(string path) => ReadProfile(path);
+    void RetryKeychainAccess() { }
+    bool CanSaveSnapshotWithoutPrompt => true;
     void WriteProfile(string path, JsonObject profile);
     byte[] ReadFile(string path);
     void WriteFile(string path, byte[] bytes);
@@ -95,9 +98,11 @@ internal sealed class VaultSnapshots(IVaultFiles files)
         return success;
     }
 
-    internal (int Keep, bool Automatic, bool WebDav) Options()
+    internal (int Keep, bool Automatic, bool WebDav) Options(bool allowPrompt = true)
     {
-        if (files.ReadProfile(Path.Combine(files.Root, OptionFile)) is not { } saved) return (10, true, false);
+        var path = Path.Combine(files.Root, OptionFile);
+        var saved = allowPrompt ? files.ReadProfile(path) : files.ReadProfileForStatus(path);
+        if (saved is null) return (10, true, false);
         var keep = saved["keep"] is JsonValue value && value.TryGetValue<int>(out var number) ? number : 10;
         if (keep is < 1 or > 50) throw new VaultProblem("保险库设置无效");
         return (keep, Flag(saved, "automatic"), Flag(saved, "webDav"));

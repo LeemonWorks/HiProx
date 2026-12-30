@@ -76,7 +76,10 @@ func DialContext(ctx context.Context, network, address string, options ...Option
 	}
 }
 
-func ListenPacket(ctx context.Context, network, address string, rAddrPort netip.AddrPort, options ...Option) (net.PacketConn, error) {
+func ListenPacket(ctx context.Context, network, address string, rAddrPort netip.AddrPort, options ...Option) (_ net.PacketConn, err error) {
+	if trace := TunDNSTraceID(ctx); trace != "" && rAddrPort.IsValid() {
+		defer func() { traceSocket(trace, "listen-packet", network, rAddrPort.String(), "", err) }()
+	}
 	opt := applyOptions(options...)
 
 	lc, address, err := listenConfig(network, address, rAddrPort, opt)
@@ -137,10 +140,13 @@ func listenConfig(network, address string, rAddrPort netip.AddrPort, opt option)
 	return lc, address, nil
 }
 
-func dialContext(ctx context.Context, network string, destination netip.Addr, port string, opt option) (net.Conn, error) {
+func dialContext(ctx context.Context, network string, destination netip.Addr, port string, opt option) (_ net.Conn, err error) {
 	var address string
 	destination, port = resolver.LookupIP4P(destination, port)
 	address = net.JoinHostPort(destination.String(), port)
+	if trace := TunDNSTraceID(ctx); trace != "" {
+		defer func() { traceSocket(trace, "dial", network, address, opt.interfaceName, err) }()
+	}
 
 	netDialer := opt.netDialer
 	switch netDialer.(type) {

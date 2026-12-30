@@ -110,6 +110,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
           window.exitPanel = () => window.webkit.messageHandlers.hiprox.postMessage('{"op":"quit"}');
           window.tunDialog = () => {
             const enable = !d.tun;
+            if (enable && d.tunVersionApproval) { send('tun',{enable:true}); return; }
             const message = enable
               ? 'macOS 会请求管理员授权，创建临时虚拟网卡并接管 IPv4 和 IPv6 路由。其他 VPN 可能发生冲突。关闭窗口后继续运行，退出时移除网卡。'
               : '关闭后，未使用系统代理的应用可能直接连接。';
@@ -117,11 +118,21 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
               '<p>' + message + '</p>' + btn(enable ? '授权并开启' : '确认关闭',
                 "hide();send('tun',{enable:" + enable + "})", 'solid block') + btn('取消','hide()','outline block'));
           };
-          window.manageTun = () => toast('Mac 网络服务随 TUN 按需运行，关闭 TUN 后自动释放。');
+          window.openTunOnce = () => confirmPanel('仅授权开启这一次？',
+            '<p>macOS 会请求管理员授权。退出 HiProx 或关闭 TUN 后，本次授权的网络接管结束。</p>',
+            '授权并开启', ok => { if (ok) send('tun',{enable:true,perUse:true}); });
+          window.manageTun = () => confirmPanel('撤销网络服务授权？',
+            '<p>下次使用此网络服务时需要重新授权。</p>', '撤销授权',
+            ok => { if (ok) send('tunServiceRemove'); });
           const originalAudit = window.auditSection;
           window.auditSection = () => originalAudit().replace(
             /<p>服务仅负责虚拟网卡转发。[\s\S]*?(?=<div class="between"><h2>连接异常)/,
-            '<p>Mac 网络服务随 TUN 按需启动，关闭后释放虚拟网卡。</p>');
+            d.tunVersionApproval
+              ? '<p>首次使用本版本时需要管理员授权。关闭 TUN 会释放虚拟网卡。</p>' +
+                '<div class="between">' +
+                btn('本次授权开启','openTunOnce()','outline',d.busy||d.tun||d.dead?'disabled':'') +
+                btn('撤销网络服务授权','manageTun()','outline',d.busy||d.tun||d.system?'disabled':'') + '</div>'
+              : '<p>Mac 网络服务随 TUN 按需启动，关闭后释放虚拟网卡。</p>');
           const originalVaultOpen = window.vaultOpen;
           window.vaultOpen = op => {
             originalVaultOpen(op);
@@ -187,12 +198,15 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
         IProfileStore? storage = verificationFixture is { } fixture
             ? new EncryptedProfileStore(fixture + ".profile", _ => File.ReadAllBytes(fixture + ".key"))
             : verifyInitialState ? null : MacProfile.Open();
-        session = new DesktopSession(Path.GetFullPath(Path.Combine(resources, "..", "Helpers", "hiprox-core")),
+        var coreExecutable = Path.GetFullPath(Path.Combine(resources, "..", "Helpers", "hiprox-core"));
+        session = new DesktopSession(coreExecutable,
             verificationFixture is null ? null : new Uri("http://fixture.invalid/probe"),
             profileStore: storage,
             downloadFixture: verificationFixture is null ? null : new Uri("http://fixture.invalid/download"),
-            systemProxy: verifyInitialState ? null : new MacSystemProxy(MacProfile.Open("proxy-session.bin")))
+            systemProxy: verifyInitialState ? null : new MacSystemProxy(MacProfile.Open("proxy-session.bin"), coreExecutable))
         {
+            TunDiagnosticPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "Library", "Logs", "HiProx", "tun-last-attempt.jsonl"),
             WirelessNetwork = name => CoreWlan.CWWiFiClient.SharedWiFiClient.FromName(name)?.Ssid,
             SafeStart = !verifyInitialState && Arguments.Contains("--safe-mode"),
             ResumeProxy = !verifyInitialState && Arguments.Contains("--resume-proxy"),
@@ -202,6 +216,8 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             RememberUpdate = package => NSUserDefaults.StandardUserDefaults.SetString($"{package.Version} Build {package.Build}", "PendingVersion"),
             PrepareUpdate = PrepareMacUpdateAsync,
             OpenOnExit = path => BeginInvokeOnMainThread(() => { pendingDmg = path; Quit(); }),
+            CanRetryProfileKeychain = verifyInitialState ? null : () => MacProfile.CanRetry,
+            RetryProfileKeychain = verifyInitialState ? null : MacProfile.Retry,
             QualityStore = verifyInitialState ? null : MacProfile.Open("monitor-quality.bin"),
             BudgetStore = verifyInitialState ? null : MacProfile.Open("speed-budget.bin"),
             VaultFiles = verifyInitialState ? null : new MacVaultFiles(),

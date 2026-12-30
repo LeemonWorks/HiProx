@@ -82,7 +82,7 @@ public sealed partial class DesktopSession
         Send(reply);
     }
 
-    private async Task RuleCommandAsync(string action, JsonElement message)
+    private async Task RuleCommandAsync(string action, JsonElement message, bool allowPrompt = true)
     {
         if (action == "rulePreview") { RulePreview(message); return; }
         if (speedStop is not null || siteStop is not null) { Publish("请先结束当前测速或网站检测。"); return; }
@@ -108,7 +108,7 @@ public sealed partial class DesktopSession
                 await core.ReconfigureAsync(settings, routePaused ? "REJECT" : active, lifetime.Token).ConfigureAwait(false);
                 applied = true;
             }
-            VaultSnapshotBeforeChange("rules");
+            VaultSnapshotBeforeChange("rules", allowPrompt);
             SaveProfile(sources, lines, active, pinned);
             if (applied) ResetSites();
             if (action == "remoteRules")

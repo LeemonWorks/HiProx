@@ -30,6 +30,7 @@ public sealed partial class DesktopSession
             if (!VaultOptions().WebDav) throw new VaultProblem("请先在保险库设置中启用 WebDAV");
         }
         token.ThrowIfCancellationRequested();
+        await EnsureProfileKeychainAsync().ConfigureAwait(false);
         var profile = VaultCurrentProfile();
         var encrypted = await Task.Run(() =>
         {
@@ -73,6 +74,7 @@ public sealed partial class DesktopSession
             finally { CryptographicOperations.ZeroMemory(body); }
         }, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
+        await EnsureProfileKeychainAsync().ConfigureAwait(false);
         vaultPreview = VaultPreviewOf(profile, path ?? "WebDAV 加密备份");
         return path is null ? "已校验备份，等待确认恢复" : "已校验备份，等待确认恢复：" + path;
     }

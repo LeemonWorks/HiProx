@@ -8,7 +8,7 @@ function directMode(){
 }
 function controlStrip(){
  const toggle=(t,v,fn,disabled)=>`<div><b>${t}</b>${btn('<i></i>',fn,'knobR',`role="switch" aria-label="${t}" aria-checked="${!!v}" ${disabled?'disabled':''}`)}</div>`
- return `<section class="stripR" title="路由模式">${toggle('系统代理',d.system,"send('power')",d.busy||!d.system&&!usable(node(d.active)))}${toggle('虚拟网卡 TUN',d.tun,'tunDialog()',d.busy||d.dead&&!d.tun)}<div><b>代理模式</b>${modeTabs()}</div></section>`
+ return `<section class="stripR" title="路由模式">${toggle('系统代理',d.system,"send('power')",d.busy||!d.system&&!usable(node(d.active)))}${toggle('虚拟网卡 TUN',d.tun,'tunDialog()',d.busy||d.dead&&!d.tun)}<div><b>代理模式</b>${modeTabs()}${btn('ⓘ','modeHelp()','link','title="区别说明" aria-label="区别说明"')}</div></section>`
 }
 function moreR(){
  panel('更多操作',btn('运行记录','hide();logs()','outline block')+btn('调整首页','hide();homeWidgets()','outline block')+btn('主线路出口 IP','hide();exitDialog()','outline block')+btn('服务分流','hide();routing()','outline block')+btn('代理模式说明','hide();modeHelp()','outline block')+btn('退出程序','hide();exitPanel()','outline block'))

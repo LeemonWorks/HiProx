@@ -11,7 +11,7 @@ namespace HiProx.PhaseOne;
 
 public sealed partial class CoreProcess : IAsyncDisposable
 {
-    private const string MainGroup = "HiProx-Session";
+    internal const string MainGroup = "HiProx-Session";
     private const string BenchmarkGroup = "HiProx-Benchmark";
     private readonly Process process;
     private readonly DirectoryInfo directory;
@@ -69,22 +69,28 @@ public sealed partial class CoreProcess : IAsyncDisposable
     internal static string GeoPath(string executable) =>
         Path.Combine(Path.GetDirectoryName(Path.GetFullPath(executable))!, "..", "Resources", "Country.mmdb");
 
-    public static async Task<CoreProcess> StartAsync(
+    public static Task<CoreProcess> StartAsync(
         string executable, IReadOnlyList<Dictionary<string, object>> nodes, CancellationToken cancellationToken,
-        JsonObject? settings = null, bool prepareTun = false)
+        JsonObject? settings = null, bool prepareTun = false) =>
+        StartAsync(executable, nodes, cancellationToken, settings, prepareTun, null);
+
+    internal static async Task<CoreProcess> StartAsync(
+        string executable, IReadOnlyList<Dictionary<string, object>> nodes, CancellationToken cancellationToken,
+        JsonObject? settings, bool prepareTun, TunDiagnostic? tunDiagnostic)
     {
         for (var attempt = 0; ; attempt++)
         {
-            try { return await StartOnceAsync(executable, nodes, cancellationToken, settings, prepareTun).ConfigureAwait(false); }
-            catch (ListenerException) when (attempt < 2 && (settings?["mixed-port"]?.GetValue<int>() ?? 0) == 0)
+            try { return await StartOnceAsync(executable, nodes, cancellationToken, settings, prepareTun, tunDiagnostic).ConfigureAwait(false); }
+            catch (ListenerException) when (attempt < 2)
             {
+                // A listener can lose its reserved port during process startup. Keep any configured port on retry.
                 cancellationToken.ThrowIfCancellationRequested();
             }
         }
     }
 
     private static async Task<CoreProcess> StartOnceAsync(string executable, IReadOnlyList<Dictionary<string, object>> nodes,
-        CancellationToken cancellationToken, JsonObject? settings, bool prepareTun)
+        CancellationToken cancellationToken, JsonObject? settings, bool prepareTun, TunDiagnostic? tunDiagnostic)
     {
         executable = Path.GetFullPath(executable);
         if (!File.Exists(executable))
@@ -189,7 +195,8 @@ public sealed partial class CoreProcess : IAsyncDisposable
             Timeout = TimeSpan.FromSeconds(10)
         };
         control.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
-        var core = new CoreProcess(process, directory, control, proxyPort, benchmarkPort, config);
+        var core = new CoreProcess(process, directory, control, proxyPort, benchmarkPort, config)
+        { TunDiagnostic = tunDiagnostic };
         core.siteProxy = new SiteProxy(sitePort, Convert.ToBase64String(Encoding.ASCII.GetBytes("site:" + password)));
         var started = false;
         try
@@ -215,6 +222,11 @@ public sealed partial class CoreProcess : IAsyncDisposable
             // Drain both streams without logging imported addresses or credentials.
             process.OutputDataReceived += core.CheckListener;
             process.ErrorDataReceived += core.CheckListener;
+            if (tunDiagnostic is not null)
+            {
+                tunDiagnostic.Record("candidate-started", process.Id);
+                process.ErrorDataReceived += core.ReadTunDiagnostic;
+            }
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             await process.StandardInput.WriteAsync(config.ToJsonString().AsMemory(), cancellationToken).ConfigureAwait(false);
@@ -336,9 +348,9 @@ public sealed partial class CoreProcess : IAsyncDisposable
         configuration = next;
     }
 
-    internal async Task ChangePortAsync(int port, string? selected, CancellationToken token)
+    internal async Task ChangePortAsync(int port, string? selected, CancellationToken token, bool verifyUnchanged = false)
     {
-        if (port == ProxyPort) return;
+        if (port == ProxyPort && !verifyUnchanged) return;
         if (port == 0)
         {
             var pair = ReserveMixedPort(0);
@@ -351,18 +363,33 @@ public sealed partial class CoreProcess : IAsyncDisposable
         try
         {
             await PutConfigAsync(next, token, true).ConfigureAwait(false);
-            using var client = new TcpClient();
-            await client.ConnectAsync(IPAddress.Loopback, port, token).ConfigureAwait(false);
+            await VerifyProxyPortAsync(port, token).ConfigureAwait(false);
             if (selected is not null) await SelectLineAsync(selected, token).ConfigureAwait(false);
         }
-        catch
+        catch (Exception error) when (error is IOException or SocketException or HttpRequestException or OperationCanceledException or JsonException)
         {
-            await PutConfigAsync(configuration, CancellationToken.None, true).ConfigureAwait(false);
-            if (selected is not null) await SelectLineAsync(selected, CancellationToken.None).ConfigureAwait(false);
+            using var rollback = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            try
+            {
+                await PutConfigAsync(configuration, rollback.Token, true).ConfigureAwait(false);
+                await VerifyProxyPortAsync(ProxyPort, rollback.Token).ConfigureAwait(false);
+                if (selected is not null) await SelectLineAsync(selected, rollback.Token).ConfigureAwait(false);
+            }
+            catch (Exception restoreError) when (restoreError is IOException or SocketException or HttpRequestException or OperationCanceledException or JsonException)
+            { throw new IOException("代理端口切换失败，且内核未确认恢复原配置。", new AggregateException(error, restoreError)); }
             throw;
         }
         configuration = next;
         ProxyPort = port;
+    }
+
+    private async Task VerifyProxyPortAsync(int port, CancellationToken token)
+    {
+        using var state = JsonDocument.Parse(await Control.GetStringAsync("configs", token).ConfigureAwait(false));
+        if (!state.RootElement.TryGetProperty("mixed-port", out var actual) || !actual.TryGetInt32(out var value) || value != port)
+            throw new IOException($"Core 未能监听本地代理端口 {port}，请检查端口占用。");
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, port, token).ConfigureAwait(false);
     }
 
     private async Task PutConfigAsync(JsonObject candidate, CancellationToken token, bool force = false)

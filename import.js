@@ -163,6 +163,7 @@ function previewShow(data){
  for(const x of box.parentElement.children){x.dataset.wasHidden=String(x.hidden);x.hidden=x!==box&&x.id!=='inError'}
  const dup=rows.filter(x=>x.duplicate).length
  intake.token=token
+ intake.protectedDrop=!!data.protectedDrop
  box.innerHTML='<div class="in-count"><b>'+rows.length+' 个有效节点</b>'+nodeChip(dup+' 重复','node-protocol')+nodeChip(errors.length+' 异常','node-attention')+'</div>'+
    (data.replace?'<p class="import-overwrite" role="alert">将覆盖已有来源的节点配置。原有线路可能被移除，当前连接可能中断。</p>':'')+
   subscriptionReports(data.reports)+subscriptionDropNotice(data.protectedDrop)+
@@ -170,6 +171,7 @@ function previewShow(data){
  (errors.length?'<details open><summary>以下项目将跳过</summary><div class="in-issues">'+errors.map(esc).join('<br>')+'</div></details>':'')+
  '<div class="in-rows node-facts">'+rows.map(x=>'<div><b>'+esc(x.name)+'</b><small>'+esc(x.origin)+'</small><div class="node-chips">'+nodeChip(x.region,'node-region')+nodeChip(x.type.toUpperCase(),'node-protocol')+(x.duplicate?nodeChip('重复','node-attention'):'')+(x.filtered?nodeChip('已过滤'):'')+'</div></div>').join('')+'</div>'+
    '<div class="dialog-actions">'+btn('返回修改','previewBack()','outline','id="inPreviewBack"')+(token?btn(data.replace?'确认覆盖':intake.id?'保存修改':'确认导入 '+rows.length+' 个节点','commitIntake()','solid','id="inCommit" '+(data.protectedDrop?'disabled':'')):'')+'</div>'
+  syncIntakeCommit()
   $('inPreviewBack').focus()
 }
 function subscriptionFields(options={}){
@@ -223,7 +225,7 @@ function subscriptionReports(reports=[]){
 }
 function subscriptionDropNotice(protectedDrop){
  return protectedDrop?`<p role="alert">发现线路数减半、关键线路缺失或协议整体变更。异常更新不会自动覆盖缓存。</p>
-  <label><input id="inAcceptDrop" type="checkbox" onchange="$('inCommit').disabled=!this.checked">确认使用突降后的订阅，接受移除旧线路</label>`:''
+  <label><input id="inAcceptDrop" type="checkbox" onchange="syncIntakeCommit()">确认使用突降后的订阅，接受移除旧线路</label>`:''
 }
 function showSubscriptionPreview(data){
  const {token,reports,protectedDrop,error,failed}=data
@@ -232,16 +234,32 @@ function showSubscriptionPreview(data){
    ${token?subscriptionDropNotice(protectedDrop):''}<div id="inError" role="alert">${esc(error)}</div>`,'intake',
    btn(token?'保留缓存':'关闭','hide()','outline','id="cancelSubscriptionUpdate"')+
    (token?btn('确认更新','commitIntake()','solid','id="inCommit" '+(protectedDrop?'disabled':'')):''))
-  intake={token,subscription:true}
+  intake={token,subscription:true,protectedDrop}
+ syncIntakeCommit()
   $('cancelSubscriptionUpdate').focus()
 }
+function syncIntakeCommit(){
+ const button=$('inCommit')
+ if(!button)return
+ button.disabled=!intake?.token||!!d?.busy||intake.commitRequest!=null||
+  !!intake.protectedDrop&&$('inAcceptDrop')?.checked!==true
+}
 function commitIntake(){
- send('commitImport',{request:++intakeSeq,token:intake.token,acceptDrop:$('inAcceptDrop')?.checked===true})
+ if(activeDialog!=='intake'||!intake?.token||d?.busy||intake.commitRequest!=null)return
+ const acceptDrop=intake.protectedDrop&&$('inAcceptDrop')?.checked===true
+ if(intake.protectedDrop&&!acceptDrop)return
+ intake.commitRequest=++intakeSeq
+ syncIntakeCommit()
+ send('commitImport',{request:intake.commitRequest,token:intake.token,acceptDrop:!!acceptDrop})
 }
 function intakeResult(msg){
  if(msg.data.subscriptionPreview){showSubscriptionPreview(msg.data);return}
  if(msg.request!==intakeSeq)return
  const data=msg.data
+ if(intake?.commitRequest===msg.request){
+  intake.commitRequest=null
+  syncIntakeCommit()
+ }
  if(data.error)return inError(data.error)
  if(data.subscriptionRequest){showSubscriptionSettings(data.subscriptionRequest);return}
  if(data.done){if(activeDialog==='intake')hide();return}

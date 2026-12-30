@@ -85,19 +85,25 @@ jobs:
           dotnet run -c Release --project macos/SpeedSmoke/HiProx.PhaseOne.SpeedSmoke.csproj | tee verification/speed.txt
           dotnet run -c Release --project macos/Integration/HiProx.PhaseOne.Integration.csproj -- --verify-startup-contract | tee verification/startup-contract.txt
       - name: Build and package native binaries
+        id: package
         shell: bash
         env:
           BUILD_ARCH: ${{ inputs.arch }}
         run: |
           set -euo pipefail
+          plist=macos/App/Info.plist
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
+          build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")
+          package="HiProx-macOS-$version-build$build-$BUILD_ARCH"
           bash macos/package.sh "$BUILD_ARCH" "$PWD/macos/dist" 2>&1 | tee verification/build.txt
+          printf 'name=%s\n' "$package" >> "$GITHUB_OUTPUT"
       - name: Verify the packaged app and run Core integration
         shell: bash
         env:
           BUILD_ARCH: ${{ inputs.arch }}
         run: |
           set -euo pipefail
-          package="HiProx-macOS-5.1.2-build8-$BUILD_ARCH.dmg"
+          package="${{ steps.package.outputs.name }}.dmg"
           test -f "macos/dist/$package"
           test -f "macos/dist/$package.sha256"
           stage=$(mktemp -d "$RUNNER_TEMP/hiprox-verify.XXXXXX")
@@ -115,10 +121,10 @@ jobs:
       # jobs pass.
       - uses: actions/upload-artifact@v6
         with:
-          name: HiProx-macOS-5.1.2-build8-${{ inputs.arch }}
+          name: ${{ steps.package.outputs.name }}
           path: |
-            macos/dist/HiProx-macOS-5.1.2-build8-${{ inputs.arch }}.dmg
-            macos/dist/HiProx-macOS-5.1.2-build8-${{ inputs.arch }}.dmg.sha256
+            macos/dist/${{ steps.package.outputs.name }}.dmg
+            macos/dist/${{ steps.package.outputs.name }}.dmg.sha256
           if-no-files-found: error
           retention-days: 7
           compression-level: 0

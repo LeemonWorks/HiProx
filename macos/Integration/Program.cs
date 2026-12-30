@@ -14,29 +14,45 @@ if (args is ["--windows-vault", var assembly])
     return;
 }
 AppContext.SetSwitch("System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault", false);
-if (args is ["--verify-isolated-tun", var corePath])
+if (args is ["--verify-isolated-tun" or "--verify-authorized-tun" or "--verify-authorized-tun-crash", var corePath])
 {
     if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException();
-    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+    // The authorized check is opt-in for a Mac test console: it temporarily captures real routes.
+    var crash = args[0] == "--verify-authorized-tun-crash";
+    var authorized = crash || args[0] == "--verify-authorized-tun";
+    if (authorized && Environment.UserName == "root")
+        throw new InvalidOperationException("Run the authorized TUN check from a regular macOS desktop session.");
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(authorized ? 110 : 45));
+    var originalRoutes = authorized
+        ? await Task.WhenAll(CoreProcess.TunRouteTargets.Select(address => CoreProcess.SystemRouteInterfaceAsync(address, deadline.Token)))
+        : null;
     var nodes = new[] { new Dictionary<string, object>
         { ["name"] = "M1", ["type"] = "http", ["server"] = "127.0.0.1", ["port"] = 18081 } };
-    string device;
-    var existing = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
-        .Select(n => n.Name).ToHashSet();
-    await using (var current = await CoreProcess.StartAsync(corePath, nodes, deadline.Token, prepareTun: true))
+    var existing = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().Select(n => n.Name).ToHashSet();
+    Exception? activationFailure = null;
+    try
     {
-        var start = new ProcessStartInfo("/usr/bin/sudo") { UseShellExecute = false };
-        start.ArgumentList.Add("-n");
-        start.ArgumentList.Add(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(corePath))!, "hiprox-tun"));
-        start.ArgumentList.Add(current.TunSocket!);
-        start.ArgumentList.Add(current.ProcessId.ToString());
-        start.ArgumentList.Add("1380");
-        start.ArgumentList.Add("--isolated");
-        using var service = Process.Start(start) ?? throw new IOException("service startup failed");
-        await current.CompleteTunAsync(service, "M1", "mixed", 1380, 75, deadline.Token);
+        await using var current = await CoreProcess.StartAsync(corePath, nodes, deadline.Token, prepareTun: true);
+        if (authorized)
+        {
+            await current.EnableTunAsync(corePath, "M1", "mixed", 1380, 75, deadline.Token, perUse: true);
+        }
+        else
+        {
+            var start = new ProcessStartInfo("/usr/bin/sudo") { UseShellExecute = false };
+            start.ArgumentList.Add("-n");
+            start.ArgumentList.Add(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(corePath))!, "hiprox-tun"));
+            start.ArgumentList.Add(current.TunSocket!);
+            start.ArgumentList.Add(current.ProcessId.ToString());
+            start.ArgumentList.Add("1380");
+            start.ArgumentList.Add("--isolated");
+            using var service = Process.Start(start) ?? throw new IOException("service startup failed");
+            await current.CompleteTunAsync(service, "M1", "mixed", 1380, 75, deadline.Token);
+        }
         Check(current.TunActive, "Core accepted the utun descriptor");
-        Check(await current.TunRoutesValidAsync(deadline.Token, isolated: true), "isolated TUN watchdog");
-        device = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+        Check(await current.TunRoutesValidAsync(deadline.Token, isolated: !authorized),
+            authorized ? "authorized TUN routes" : "isolated TUN watchdog");
+        var device = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
             .Single(n => n.Name.StartsWith("utun") && !existing.Contains(n.Name) &&
                 n.GetIPProperties().UnicastAddresses.Any(a => a.Address.ToString() == "198.18.0.1")).Name;
         using var interfaceInfo = Process.Start(new ProcessStartInfo("/sbin/ifconfig", device)
@@ -45,18 +61,53 @@ if (args is ["--verify-isolated-tun", var corePath])
         await interfaceInfo.WaitForExitAsync(deadline.Token);
         Check(interfaceInfo.ExitCode == 0 && info.Contains("mtu 1380"), "utun MTU differs from selected MTU");
         Console.WriteLine("PASS: native utun MTU 1380, Core MTU 1380 and UDP timeout 75 verified.");
-        Console.WriteLine($"PASS: privileged service passed {device} to the unprivileged Core without default routes.");
-    }
-    for (var i = 0; i < 50; i++)
-    {
-        if (!System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().Any(n => n.Name == device))
+        Console.WriteLine(authorized
+            ? $"PASS: interactive authorization handed off {device}; IPv4 and IPv6 route lookups use this interface."
+            : $"PASS: privileged service passed {device} to the unprivileged Core without default routes.");
+        if (crash)
         {
-            Console.WriteLine("PASS: temporary utun released after Core shutdown.");
-            return;
+            using var child = Process.GetProcessById(current.ProcessId);
+            child.Kill();
+            await child.WaitForExitAsync(deadline.Token);
+            Check(current.Dead, "test Core exited after fault injection");
+            Console.WriteLine("PASS: terminated only the test Core after IPv4 and IPv6 routes were active.");
         }
-        await Task.Delay(100, deadline.Token);
     }
-    throw new InvalidOperationException("temporary utun survived shutdown");
+    catch (Exception error) when (authorized)
+    {
+        activationFailure = error;
+        throw;
+    }
+    finally
+    {
+        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        try
+        {
+            for (var i = 0; ; i++)
+            {
+                var lingering = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                    .Any(n => n.Name.StartsWith("utun", StringComparison.Ordinal) && !existing.Contains(n.Name) &&
+                        n.GetIPProperties().UnicastAddresses.Any(a => a.Address.ToString() == "198.18.0.1"));
+                if (!lingering)
+                {
+                    if (originalRoutes is null) break;
+                    var restoredRoutes = await Task.WhenAll(CoreProcess.TunRouteTargets
+                        .Select(address => CoreProcess.SystemRouteInterfaceAsync(address, cleanup.Token)));
+                    if (originalRoutes.SequenceEqual(restoredRoutes))
+                    {
+                        Console.WriteLine("PASS: IPv4 and IPv6 route interfaces returned to baseline.");
+                        break;
+                    }
+                }
+                if (i == 49) throw new InvalidOperationException("temporary utun or changed routes survived shutdown");
+                await Task.Delay(100, cleanup.Token);
+            }
+            Console.WriteLine("PASS: temporary utun released after Core shutdown.");
+        }
+        catch (Exception cleanupError) when (activationFailure is not null)
+        { throw new AggregateException("TUN activation and rollback verification both failed.", activationFailure, cleanupError); }
+    }
+    return;
 }
 if (args is ["--verify-startup-contract"])
 {
@@ -80,6 +131,13 @@ if (args is ["--verify-startup-contract"])
         state.GetProperty("ui").GetProperty("TrayRate").GetBoolean(), "Windows 5.1.2 defaults");
     Check(state.GetProperty("speed").GetProperty("queue").ValueKind == JsonValueKind.Null, "empty queue state");
     Console.WriteLine("PASS: initial state contract with the JSON reflection resolver disabled.");
+    return;
+}
+
+if (args is ["--verify-core-recovery", var recoveryCore])
+{
+    using var recoveryDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+    await CheckFailoverAsync(recoveryCore, recoveryDeadline.Token);
     return;
 }
 
@@ -113,7 +171,7 @@ if (packagedApp is not null)
 if (args.Length == 1)
 {
     await UpdateChecks.Run();
-    await ParityChecks.Run();
+    await ParityChecks.Run(args[0]);
 }
 var proxyDriver = new TestSystemProxy();
 var lowPower = false;
@@ -143,6 +201,13 @@ await Send(new { op = "commitImport", generation, request = 2, token });
 var committed = await WaitFor(value => value.TryGetProperty("generation", out var next) && next.GetInt32() > generation);
 generation = committed.GetProperty("generation").GetInt32();
 Check(committed.GetProperty("lines").GetArrayLength() == 3, "commit exposes imported lines");
+await Send(new { op = "commitImport", generation = generation - 1, request = 3, token });
+var duplicateRejected = false;
+while (replies.Reader.TryRead(out var reply))
+    if (Kind(reply, "intake") && reply.GetProperty("request").GetInt32() == 3 &&
+        reply.GetProperty("data").TryGetProperty("error", out _)) duplicateRejected = true;
+Check(duplicateRejected, "a late commit gets a matching error reply instead of leaving the UI waiting");
+Console.WriteLine("PASS: late import confirmation rejected with a matching reply.");
 Check(!committed.GetProperty("system").GetBoolean() && !committed.GetProperty("tun").GetBoolean(), "no system capture");
 var processId = desktop.CoreProcessId ?? throw new InvalidOperationException("Core did not start");
 using var process = Process.GetProcessById(processId);
@@ -357,18 +422,39 @@ static async Task CheckFailoverAsync(string executable, CancellationToken token)
     Console.WriteLine("PASS: Google and AI service failover retained strict region and matched displayed selectors.");
     await SendLocal(new { op = "power", generation = state.GetProperty("generation").GetInt32() });
     Check(proxy.Port == lost.ProxyPort, "proxy before crash");
+    var recoveryPort = lost.ProxyPort;
+    var proxyWrites = proxy.SetAttempts;
+    var crashRestores = proxy.RestoreAttempts;
+    proxy.Deny = true;
+    await session.NetworkChangedAsync(token);
+    Check(proxy.SetAttempts == proxyWrites && state.GetProperty("system").GetBoolean(),
+        "network change must retain an owned proxy without requesting authorization");
     using (var child = Process.GetProcessById(lost.ProcessId))
     {
         child.Kill();
         await child.WaitForExitAsync(token);
     }
     var attempted = await session.RecoverCoreAsync(DateTime.UtcNow, token);
-    Check(attempted && session.CurrentCore is { Dead: false } replacement &&
-        replacement != lost && replacement.ProxyPort == proxy.Port && state.GetProperty("active").GetString() == "M3",
-        "recover dead Core with working proxy and selection");
+    var replacement = session.CurrentCore!;
+    Check(attempted && !replacement.Dead && replacement != lost && state.GetProperty("active").GetString() == "M3",
+        "recover dead Core and selected line even when proxy writes are denied");
+    var reusedPort = replacement.ProxyPort == recoveryPort;
+    Check(state.GetProperty("system").GetBoolean() == reusedPort &&
+        proxy.SetAttempts == proxyWrites + (reusedPort ? 0 : 1) && proxy.RestoreAttempts == crashRestores,
+        "recovery may request a proxy update only if the local endpoint moved, without a second authorization request");
+    proxy.Deny = false;
+    if (!reusedPort)
+    {
+        await SendLocal(new { op = "repairNetwork", generation = state.GetProperty("generation").GetInt32() });
+        await SendLocal(new { op = "power", generation = state.GetProperty("generation").GetInt32() });
+        Check(proxy.Port == replacement.ProxyPort, "manual repair and re-enable after automatic port fallback");
+        proxyWrites = proxy.SetAttempts;
+    }
     using var socket = new TcpClient();
     await socket.ConnectAsync(IPAddress.Loopback, proxy.Port, token);
-    Console.WriteLine("PASS: killed fixture Core, restored listener, system proxy and verified selection.");
+    Console.WriteLine(reusedPort
+        ? "PASS: killed fixture Core, reused the proxy endpoint without another authorization."
+        : "PASS: killed fixture Core, recovered on a new port and verified manual proxy repair.");
     generation = state.GetProperty("generation").GetInt32();
     await SendLocal(new { op = "strategySave", generation, request = 43, strategy = new { Mode = "stable", DownloadMinutes = 60 } });
     await SendLocal(new { op = "speedBudget", generation, source = "Cloudflare", mib = 1, autoBudgetMiB = 1 });
@@ -392,6 +478,73 @@ static async Task CheckFailoverAsync(string executable, CancellationToken token)
     Check(standby.DownloadRequests == 1 && ledger.Data!["used"]!.GetValue<long>() == 1048576,
         "one automatic download actually reached selected line and settled to wire bytes");
     Console.WriteLine("PASS: low power deferred scheduled work, one real automatic download verified and charged.");
+    proxy.ExternalChange = true;
+    proxy.Deny = true;
+    var restoreAttempts = proxy.RestoreAttempts;
+    await session.NetworkChangedAsync(token);
+    Check(!state.GetProperty("system").GetBoolean() && proxy.RestoreAttempts == restoreAttempts + 1,
+        "lost proxy ownership must be released even when cleanup authorization is denied");
+    await session.NetworkChangedAsync(token);
+    Check(proxy.RestoreAttempts == restoreAttempts + 1 && proxy.SetAttempts == proxyWrites,
+        "later network notifications must not repeat denied proxy cleanup");
+    proxy.Deny = false;
+    await SendLocal(new { op = "repairNetwork", generation = state.GetProperty("generation").GetInt32() });
+    Check(proxy.RestoreAttempts == restoreAttempts + 2 && proxy.Port == 0,
+        "explicit network repair must retry pending proxy cleanup");
+    Console.WriteLine("PASS: wake avoids redundant proxy writes; denied cleanup waits for explicit repair.");
+
+    // Force automatic-port recovery with the old endpoint held by a different process.
+    proxy.ExternalChange = false;
+    var prior = session.CurrentCore!;
+    recoveryPort = RandomNumberGenerator.GetInt32(20000, 45000);
+    await prior.ChangePortAsync(recoveryPort, "M3", token);
+    await SendLocal(new { op = "power", generation = state.GetProperty("generation").GetInt32() });
+    Check(proxy.Port == recoveryPort, "proxy before occupied-port recovery");
+    using (var child = Process.GetProcessById(prior.ProcessId))
+    {
+        child.Kill();
+        await child.WaitForExitAsync(token);
+    }
+    // Process exit notification can precede the operating system releasing its bound sockets.
+    using var occupied = new UdpClient(AddressFamily.InterNetwork);
+    for (var attempt = 0; ; attempt++)
+    {
+        try { occupied.Client.Bind(new IPEndPoint(IPAddress.Loopback, recoveryPort)); break; }
+        catch (SocketException error) when (error.SocketErrorCode == SocketError.AddressAlreadyInUse && attempt < 19)
+        { await Task.Delay(50, token); }
+    }
+    proxyWrites = proxy.SetAttempts;
+    restoreAttempts = proxy.RestoreAttempts;
+    proxy.Deny = true;
+    await session.RecoverCoreAsync(DateTime.UtcNow.AddSeconds(13), token);
+    Check(session.CurrentCore is { Dead: false } recovered && recovered.ProxyPort != recoveryPort &&
+        !state.GetProperty("system").GetBoolean() && proxy.SetAttempts == proxyWrites + 1 &&
+        proxy.RestoreAttempts == restoreAttempts, "denied proxy update must keep recovered Core, without a second authorization");
+    proxy.Deny = false;
+    await SendLocal(new { op = "repairNetwork", generation = state.GetProperty("generation").GetInt32() });
+    Check(proxy.Port == 0 && proxy.RestoreAttempts == restoreAttempts + 1, "explicit repair after denied proxy update");
+    Console.WriteLine("PASS: occupied-port recovery retains the new Core after proxy denial and defers cleanup.");
+    var unresponsive = session.CurrentCore!;
+    var fixedPort = unresponsive.ProxyPort;
+    await SendLocal(new { op = "localPortSave", generation = state.GetProperty("generation").GetInt32(), port = fixedPort, request = 46 });
+    Check(state.GetProperty("strategy").GetProperty("Port").GetInt32() == fixedPort, "fixed port saved before recovery");
+    await SendLocal(new { op = "power", generation = state.GetProperty("generation").GetInt32() });
+    Check(proxy.Port == fixedPort, "proxy bound to fixed port before control channel failure");
+    proxyWrites = proxy.SetAttempts;
+    restoreAttempts = proxy.RestoreAttempts;
+    proxy.Deny = true;
+    // Simulate exhaustion of control API retries while the Core still holds the proxy listener.
+    typeof(DesktopSession).GetField("controlFailures", System.Reflection.BindingFlags.Instance |
+        System.Reflection.BindingFlags.NonPublic)!.SetValue(session, 4);
+    try { await session.RecoverCoreAsync(DateTime.UtcNow.AddSeconds(26), token); }
+    finally { proxy.Deny = false; }
+    Check(session.CurrentCore is { Dead: false } fixedCore && fixedCore != unresponsive &&
+        fixedCore.ProxyPort == fixedPort && state.GetProperty("system").GetBoolean() &&
+        proxy.Port == fixedPort && proxy.SetAttempts == proxyWrites && proxy.RestoreAttempts == restoreAttempts,
+        "an unresponsive Core with a fixed listener must recover without another proxy authorization");
+    using var fixedSocket = new TcpClient();
+    await fixedSocket.ConnectAsync(IPAddress.Loopback, fixedPort, token);
+    Console.WriteLine("PASS: fixed listener recovered after control failures without another system proxy authorization.");
     Console.WriteLine("PASS: strict same-region backup, exhaustion pause, consecutive recovery, verified failover and network-change retention.");
 }
 
@@ -407,7 +560,8 @@ async Task DesktopLifecycleCheck()
     await Send(new { op = "power", generation });
     var denied = await WaitFor(value => value.TryGetProperty("notice", out var text) &&
         text.GetString()?.Contains("授权") == true);
-    Check(!denied.GetProperty("system").GetBoolean() && proxyDriver.Port == 0, "denied proxy stays off");
+    Check(!denied.GetProperty("system").GetBoolean() && proxyDriver.Port == 0 &&
+        proxyDriver.ServiceApprovalAttempts == 1, "manual enable may request approval, but denial keeps the proxy off");
     using (var occupied = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
     {
         var unavailable = ((IPEndPoint)occupied.Client.LocalEndPoint!).Port;
@@ -424,7 +578,8 @@ async Task DesktopLifecycleCheck()
     Check(copied == $"127.0.0.1:{mixedPort}", "copy proxy after denial");
     proxyDriver.Deny = false;
     await Send(new { op = "power", generation });
-    Check(proxyDriver.Port == mixedPort, "proxy uses live mixed port");
+    Check(proxyDriver.Port == mixedPort && proxyDriver.ServiceApprovalAttempts == 2,
+        "confirmed manual enable reaches the live mixed port through the authorization-capable operation");
     await Send(new { op = "nodeShare", generation, id = "M1", request = 61 });
     var share = await WaitFor(v => Kind(v, "intake") && v.GetProperty("request").GetInt32() == 61);
     Check(share.GetProperty("data").GetProperty("qr").GetString()!.StartsWith("iVBOR"), "node PNG QR");
@@ -699,20 +854,27 @@ static async Task CheckSubscriptionsAndSpeedAsync(string core, string fixture, L
             Console.WriteLine("PASS: renamed connection retained pin and favorite, different endpoint required confirmation.");
         }
         var cached = new MemoryStore { Data = store.Load() };
-        using (var blocked = new TcpListener(IPAddress.Loopback, 0))
+        foreach (var blockUdp in new[] { false, true })
         {
-            blocked.Start();
-            var port = ((IPEndPoint)blocked.LocalEndpoint).Port;
+            var pair = CoreProcess.ReserveMixedPort(0);
+            using var tcp = pair.Tcp;
+            using var udp = pair.Udp;
+            var port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+            if (blockUdp) tcp.Stop();
+            else udp.Dispose();
+            var protocol = blockUdp ? "UDP" : "TCP";
             cached.Data!["routing"]!["strategy"]!["Port"] = port;
             await using var offline = new DesktopSession(core, target, cached);
             JsonElement state = default;
             offline.Message += json => state = TestWire.Parse(json);
             await offline.HandleAsync("""{"op":"ready"}""");
-            Check(offline.CurrentCore == null && state.GetProperty("lines").GetArrayLength() == 3, "busy port leaves cache readable");
-            blocked.Stop();
+            Check(offline.CurrentCore == null && state.GetProperty("lines").GetArrayLength() == 3,
+                $"busy fixed {protocol} port leaves cache readable");
+            if (blockUdp) udp.Dispose();
+            else tcp.Stop();
             Check(await offline.StartCachedCoreAsync(DateTime.UtcNow.AddMinutes(2), token) && offline.CurrentCore!.ProxyPort == port,
-                "start cached selection after fixed port released");
-            Console.WriteLine("PASS: busy port retained all cached lines, retried on configured port after release.");
+                $"start cached selection after fixed {protocol} port released");
+            Console.WriteLine($"PASS: fixed {protocol} port retained all cached lines, retried on configured port after release.");
         }
         using var vault = new TestVaultFiles(key);
         byte[]? remote = null;
@@ -931,15 +1093,33 @@ sealed class LocalProxy : IAsyncDisposable
 sealed class TestSystemProxy : ISystemProxy
 {
     public bool Deny { get; set; }
+    public bool ExternalChange { get; set; }
     public int Port { get; private set; }
+    public int SetAttempts { get; private set; }
+    public int ServiceApprovalAttempts { get; private set; }
+    public int RestoreAttempts { get; private set; }
+    public bool Owns(int port) => !ExternalChange && Port == port;
+    public Task SetAsync(int port, bool allowServiceApproval)
+    {
+        if (allowServiceApproval) ServiceApprovalAttempts++;
+        return SetAsync(port);
+    }
+
     public Task SetAsync(int port)
     {
+        SetAttempts++;
         if (Deny) throw new UnauthorizedAccessException();
         Port = port;
         return Task.CompletedTask;
     }
 
-    public Task RestoreAsync() => SetAsync(0);
+    public Task RestoreAsync()
+    {
+        RestoreAttempts++;
+        if (Deny) throw new UnauthorizedAccessException();
+        Port = 0;
+        return Task.CompletedTask;
+    }
 }
 
 sealed class TestVaultFiles(byte[] key) : IVaultFiles, IDisposable

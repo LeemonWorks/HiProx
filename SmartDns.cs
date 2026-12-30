@@ -112,16 +112,18 @@ partial class Shell {
   if(dnsRunning){Log("正在优选，请稍候");return;}
   var start=networkGeneration;var original=live;var old=pref;var plan=p.SmartDns;
   var key=networkId;var ct=dnsShutdown.Token;
+  var throughCore=original is {TunOn:true,Dead:false};
   dnsRunning=true;dnsStatus="正在验证解析与 HTTPS";nextDns=DateTime.UtcNow.AddMinutes(5);
   try{
    plan.Validate();
    using var slots=new SemaphoreSlim(3);
    var jobs=Enumerable.Range(0,3).SelectMany(i=>DnsProbe.Servers(plan.Candidates[i]).Select(async server=>{
     await slots.WaitAsync(ct);
-    try{return await DnsProbe.Measure(i,server,ct);}finally{slots.Release();}
+    try{return throughCore?await original.MeasureResolver(i,server,true,ct):await DnsProbe.Measure(i,server,ct);}
+    finally{slots.Release();}
    })).ToArray();
    var results=await Task.WhenAll(jobs);
-   if(start!=networkGeneration||old!=pref||original!=live||quitting||(!manual&&busy)){dnsStatus="环境变化，稍后重测";return;}
+   if(start!=networkGeneration||old!=pref||original!=live||(original?.TunOn==true)!=throughCore||quitting||(!manual&&busy)){dnsStatus="环境变化，稍后重测";return;}
    DnsHistory History(string group,string s){
     string id=group+" "+s;
     if(!dnsStats.TryGetValue(id,out var history))dnsStats[id]=history=new();
@@ -217,7 +219,7 @@ partial class Shell {
    dnsStatus="节点 DNS 复核失败，正在验证备用";
    var p=pref.Copy();
    var ct=dnsShutdown.Token;
-   if(!await p.SmartDns.RecoverNode(networkId,ct,s=>DnsProbe.Measure(2,s,ct))){
+   if(!await p.SmartDns.RecoverNode(networkId,ct,s=>engine.MeasureResolver(2,s,engine.TunOn,ct))){
     dnsStatus="节点 DNS 和备用均未通过，请尝试修复连接";Log(dnsStatus);return;
    }
    if(quitting||epoch!=networkGeneration||engine!=live||engine.Dead)return;

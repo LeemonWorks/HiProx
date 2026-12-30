@@ -22,7 +22,7 @@ public sealed partial class DesktopSession : IAsyncDisposable
     private readonly Func<int, HttpMessageHandler>? subscriptionTransport;
     private readonly bool allowMaintenance;
     private readonly ISystemProxy? systemProxy;
-    private bool ownedSystemProxy;
+    private bool ownedSystemProxy, proxyRestorePending;
     internal bool SafeStart { get; set; }
     internal bool ResumeProxy { get; init; }
     internal bool ResumeTun { get; init; }
@@ -86,7 +86,29 @@ public sealed partial class DesktopSession : IAsyncDisposable
         {
             if (disposed) return;
             var op = String(message, "op");
-            if (op is not ("ready" or "forgetImport" or "removeAnswer" or "monitorView") && Int(message, "generation") != generation) return;
+            if (op is not ("ready" or "forgetImport" or "removeAnswer" or "monitorView") && Int(message, "generation") != generation)
+            {
+                if (op == "commitImport") IntakeError(message, "配置已变化，请重新预览。");
+                return;
+            }
+
+            if (CanRetryProfileKeychain?.Invoke() == true && UsesProtectedProfile(op, message))
+            {
+                var restoringProfile = profileKeychainBlocked;
+                try { await EnsureProfileKeychainAsync().ConfigureAwait(false); }
+                catch (IOException error)
+                {
+                    ReportProfileKeychainError(op, message, error is ProfileKeychainException
+                        ? "此操作需要钥匙串密钥来解密已有订阅和配置。原数据已保留，再执行此操作时可授权。"
+                        : error.Message);
+                    return;
+                }
+                if (restoringProfile && op is "settings" or "desktop" or "strategySave" or "routing" or "filters" or "saveRules" or "siteSettings" or "smartDns")
+                {
+                    ReportProfileKeychainError(op, message, "已读取本机配置，请核对当前设置后再保存。");
+                    return;
+                }
+            }
 
             switch (op)
             {
@@ -94,7 +116,8 @@ public sealed partial class DesktopSession : IAsyncDisposable
                     var initial = !profileRestored;
                     await RestoreProfileAsync().ConfigureAwait(false);
                     if (initial) { LoadAutoBudget(); LoadQuality(); }
-                    if (initial && !SafeStart && allowMaintenance && (connectOnStart || ResumeProxy) && !ownedSystemProxy && core is not null && active is not null &&
+                    if (initial && !SafeStart && allowMaintenance && (connectOnStart || ResumeProxy) &&
+                        !ownedSystemProxy && !proxyRestorePending && core is not null && active is not null &&
                         (await ProbeRouteAsync(core, active, lifetime.Token).ConfigureAwait(false)).LastMs > 0)
                         await ToggleSystemProxyAsync().ConfigureAwait(false);
                     if (initial && !SafeStart && ResumeTun && core != null) await ToggleTunAsync(true).ConfigureAwait(false);
@@ -123,7 +146,18 @@ public sealed partial class DesktopSession : IAsyncDisposable
                     SaveMaintenancePreferences(message);
                     break;
                 case "tun":
-                    await ToggleTunAsync(Bool(message, "enable")).ConfigureAwait(false);
+                    await ToggleTunAsync(Bool(message, "enable"), Bool(message, "perUse")).ConfigureAwait(false);
+                    break;
+                case "tunServiceRemove":
+                    if (core?.TunActive == true || ownedSystemProxy || proxyRestorePending)
+                    { Publish("请先关闭 TUN 并恢复系统代理，再撤销服务授权。"); break; }
+                    if (!CoreProcess.SupportsTunBroker(executable)) break;
+                    try
+                    {
+                        await CoreProcess.RemoveTunBrokerAsync(executable, lifetime.Token).ConfigureAwait(false);
+                        Publish("TUN 网络服务授权已撤销。");
+                    }
+                    catch (IOException error) { Publish(error.Message); }
                     break;
                 case "quickMain":
                     if (core != null && active != null && speedStop == null && siteStop == null)
@@ -133,7 +167,7 @@ public sealed partial class DesktopSession : IAsyncDisposable
                     }
                     break;
                 case "power":
-                    await ToggleSystemProxyAsync().ConfigureAwait(false);
+                    await ToggleSystemProxyAsync(allowServiceApproval: true).ConfigureAwait(false);
                     break;
                 case "routing":
                 case "filters":
@@ -292,6 +326,15 @@ public sealed partial class DesktopSession : IAsyncDisposable
                     await MonitorCommandAsync(op, message).ConfigureAwait(false);
                     break;
                 case "vaultRefresh":
+                    if (VaultFiles is not null)
+                    {
+                        try
+                        {
+                            VaultFiles.RetryKeychainAccess();
+                            VaultOptions();
+                        }
+                        catch (Exception error) when (IsVaultError(error)) { }
+                    }
                     Publish();
                     break;
                 case string vaultOp when vaultOp.StartsWith("vault", StringComparison.Ordinal):
@@ -409,6 +452,7 @@ public sealed partial class DesktopSession : IAsyncDisposable
                 ["system"] = ownedSystemProxy,
                 ["tun"] = core?.TunActive == true,
                 ["tunService"] = core?.TunActive == true ? "运行中" : "按需授权",
+                ["tunVersionApproval"] = CoreProcess.SupportsTunBroker(executable),
                 ["global"] = routingMode == MacRuleEngine.GlobalMode,
                 ["direct"] = routingMode == MacRuleEngine.DirectMode,
                 ["busy"] = importing,
@@ -525,7 +569,9 @@ public sealed partial class DesktopSession : IAsyncDisposable
         finally { commands.Release(); }
     }
 
-    private async Task ToggleTunAsync(bool enable)
+    internal string? TunDiagnosticPath { get; init; }
+
+    private async Task ToggleTunAsync(bool enable, bool perUse = false)
     {
         var previous = core;
         if (previous is null || active is null) { Publish("请先导入可用线路。"); return; }
@@ -533,6 +579,17 @@ public sealed partial class DesktopSession : IAsyncDisposable
         if (!OperatingSystem.IsMacOS()) { Publish("TUN 需要 macOS 网络服务。"); return; }
         if (speedStop is not null || siteStop is not null) { Publish("请先结束测速或站点检测。"); return; }
         CoreProcess? candidate = null;
+        CoreProcess? tracedCore = null;
+        var tunTrace = enable && TunDiagnosticPath is not null ? new TunDiagnostic() : null;
+        tunTrace?.Record("enable-requested", previous.ProcessId);
+        var selection = routePaused ? "REJECT" : active;
+        var originalPort = previous.ProxyPort;
+        var fixedPort = StrategyNumber("Port");
+        var targetPort = fixedPort != 0 ? fixedPort : ownedSystemProxy ? originalPort : 0;
+        var portHandoffStarted = false;
+        var proxyUpdateAttempted = false;
+        var committed = false;
+        var stage = "启动候选内核";
         string? notice = null;
         importing = true;
         Publish();
@@ -541,44 +598,122 @@ public sealed partial class DesktopSession : IAsyncDisposable
             var settings = CoreSettings(tun: enable);
             settings["mixed-port"] = 0;
             candidate = await CoreProcess.StartAsync(executable, lines.Select(line => line.Config).ToArray(),
-                lifetime.Token, settings, prepareTun: enable).ConfigureAwait(false);
-            var selection = routePaused ? "REJECT" : active;
+                lifetime.Token, settings, prepareTun: enable, tunDiagnostic: tunTrace).ConfigureAwait(false);
+            tracedCore = candidate;
             await candidate.SelectLineAsync(selection, lifetime.Token).ConfigureAwait(false);
             if (enable)
             {
+                stage = "验证主线和服务线路";
                 if (!await RoutesReadyAsync(candidate, lifetime.Token).ConfigureAwait(false))
                     throw new IOException("主线或服务线路验证失败，未接管网络。");
-                await candidate.EnableTunAsync(executable, selection, strategy["TunStack"]!.GetValue<string>(), StrategyNumber("Mtu"), StrategyNumber("UdpTimeout"), lifetime.Token).ConfigureAwait(false);
+                stage = "授权并配置 TUN";
+                await candidate.EnableTunAsync(executable, selection, strategy["TunStack"]!.GetValue<string>(), StrategyNumber("Mtu"), StrategyNumber("UdpTimeout"), lifetime.Token, perUse).ConfigureAwait(false);
+                stage = "复核 TUN 路由";
+                if (!await candidate.TunRoutesValidAsync(lifetime.Token).ConfigureAwait(false))
+                    throw new IOException("TUN 网卡或系统路由与预期不符。");
+                stage = "复核 TUN DNS 和连通性";
                 await VerifyNetworkPathAsync(candidate, lifetime.Token).ConfigureAwait(false);
             }
-            if (ownedSystemProxy && systemProxy is not null)
+            if (targetPort != 0)
+            {
+                stage = "交接本地代理端口";
+                // Retain the system proxy endpoint without requesting authorization to rewrite it.
+                if (targetPort == originalPort)
+                {
+                    portHandoffStarted = true;
+                    await previous.ChangePortAsync(0, selection, lifetime.Token).ConfigureAwait(false);
+                }
+                await candidate.ChangePortAsync(targetPort, selection, lifetime.Token).ConfigureAwait(false);
+                if (enable && !await candidate.TunRoutesValidAsync(lifetime.Token).ConfigureAwait(false))
+                    throw new IOException("代理端口交接后，TUN 网卡或系统路由失效。");
+            }
+            if (ownedSystemProxy && systemProxy is not null && candidate.ProxyPort != originalPort)
+            {
+                stage = "更新系统代理";
+                proxyUpdateAttempted = true;
                 await systemProxy.SetAsync(candidate.ProxyPort).ConfigureAwait(false);
+            }
             lock (sync)
             {
                 core = candidate;
                 candidate = null;
                 generation++;
             }
-            await previous.DisposeAsync().ConfigureAwait(false);
-            ResetNetworkMeasurements();
-            if (StrategyNumber("Port") != 0)
-                await SetRuntimePortAsync(StrategyNumber("Port")).ConfigureAwait(false);
+            committed = true;
             notice = enable ? "TUN 虚拟网卡已开启。" : "TUN 已关闭。";
+            ResetNetworkMeasurements();
+            try { await previous.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception error) when (IsProfileError(error) || error is System.ComponentModel.Win32Exception)
+            { notice += "旧内核清理失败，请在诊断页检查网络状态。"; }
         }
-        catch (Exception error) when (IsProfileError(error) || error is HttpRequestException or
-            System.ComponentModel.Win32Exception or OperationCanceledException)
+        catch (Exception error) when (IsTunSwitchError(error))
         {
-            notice = error is IOException ? error.Message : "TUN 切换未完成，请检查授权与网络状态。";
+            tunTrace?.Record("rollback-trigger", candidate?.ProcessId, stage, error);
+            var reason = error switch
+            {
+                IOException or UnauthorizedAccessException => error.Message,
+                HttpRequestException http when http.StatusCode is { } status => $"请求失败（HTTP {(int)status}）。",
+                OperationCanceledException => "操作取消或超时。",
+                _ => "内核或系统操作失败。"
+            };
+            notice = $"TUN 切换未完成（{stage}）。{reason}";
+        }
+        catch (Exception error)
+        {
+            tunTrace?.Record("enable-exception", candidate?.ProcessId, stage, error);
+            throw;
         }
         finally
         {
-            if (candidate is not null) await candidate.DisposeAsync().ConfigureAwait(false);
+            if (!committed)
+            {
+                notice ??= $"TUN 切换未完成（{stage}）。";
+                var candidatePort = candidate?.ProxyPort;
+                if (candidate is not null)
+                {
+                    try { await candidate.DisposeAsync().ConfigureAwait(false); }
+                    catch (Exception cleanup) when (IsTunSwitchError(cleanup))
+                    {
+                        tunTrace?.Record("candidate-cleanup-failed", error: cleanup);
+                        notice += "候选内核或网卡清理失败。";
+                    }
+                }
+                try
+                {
+                    using var rollback = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                    if (!previous.Dead && portHandoffStarted)
+                        await previous.ChangePortAsync(originalPort, selection, rollback.Token, verifyUnchanged: true).ConfigureAwait(false);
+                    if (!previous.Dead && proxyUpdateAttempted && candidatePort is int port && systemProxy?.Owns(port) == true)
+                        await systemProxy.SetAsync(originalPort).ConfigureAwait(false);
+                    notice += previous.Dead ? "原内核已停止，请在诊断页修复连接。" : "已保留原内核。";
+                }
+                catch (Exception rollbackError) when (IsTunSwitchError(rollbackError))
+                {
+                    tunTrace?.Record("previous-restore-failed", error: rollbackError);
+                    notice += "原端口或系统代理未能恢复，请在诊断页修复连接。";
+                }
+            }
+            if (tunTrace is not null)
+            {
+                if (tracedCore is not null) tracedCore.TunDiagnostic = null;
+                tunTrace.Record(committed ? "switch-committed" : "rollback-finished", detail: notice);
+                try { tunTrace.Save(TunDiagnosticPath!); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    Console.Error.WriteLine(error);
+                    notice += "TUN 诊断文件未能保存。";
+                }
+            }
             importing = false;
             Publish(notice);
         }
     }
 
-    private async Task ToggleSystemProxyAsync()
+    private static bool IsTunSwitchError(Exception error) =>
+        IsProfileError(error) || error is HttpRequestException or System.ComponentModel.Win32Exception or OperationCanceledException
+            or System.Net.Sockets.SocketException;
+
+    private async Task ToggleSystemProxyAsync(bool allowServiceApproval = false)
     {
         if (systemProxy is null) { Publish("当前宿主没有系统代理权限接口。"); return; }
         try
@@ -593,8 +728,9 @@ public sealed partial class DesktopSession : IAsyncDisposable
             {
                 if (!await RoutesReadyAsync(runningCore, lifetime.Token).ConfigureAwait(false))
                 { Publish("主线或服务线路尚未通过检测，未开启系统代理。"); return; }
-                await systemProxy.SetAsync(runningCore.ProxyPort).ConfigureAwait(false);
+                await systemProxy.SetAsync(runningCore.ProxyPort, allowServiceApproval).ConfigureAwait(false);
                 ownedSystemProxy = true;
+                proxyRestorePending = false;
             }
             else { Publish("请先导入可用线路。"); return; }
             Publish(ownedSystemProxy ? "系统代理已启用。" : "此前的系统代理设置已恢复。");

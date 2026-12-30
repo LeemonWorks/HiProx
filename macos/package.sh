@@ -24,7 +24,10 @@ if [[ $(go env GOVERSION) != go1.26.12 ]]; then
     exit 2
 fi
 
-artifact="HiProx-macOS-5.1.2-build8-$1.dmg"
+plist="$root/macos/App/Info.plist"
+version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
+build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")
+artifact="HiProx-macOS-$version-build$build-$1.dmg"
 if [[ -e "$output/$artifact" || -e "$output/$artifact.sha256" ]]; then
     echo "Output already exists. Choose a new output directory." >&2
     exit 2
@@ -49,6 +52,8 @@ fi
 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
 echo "Checking host $executable in $app"
 test "$(lipo -archs "$app/Contents/MacOS/$executable")" = "$machine"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")" = "$build"
 
 (
     cd "$root"
@@ -80,12 +85,21 @@ done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/HiProx.icns"
 mkdir -p "$app/Contents/Helpers"
 install -m 755 "$temp/hiprox-core" "$app/Contents/Helpers/hiprox-core"
+broker_build=$(uuidgen)
+xcrun clang -arch "$machine" -mmacosx-version-min=15.0 -Wall -Werror -O2 -fobjc-arc -c \
+    "$root/macos/Native/proxy-service.m" -o "$temp/hiprox-proxy.o"
 xcrun clang -arch "$machine" -mmacosx-version-min=15.0 -Wall -Werror -O2 \
-    "$root/macos/Native/tun-service.c" -o "$app/Contents/Helpers/hiprox-tun"
-codesign --force --sign - "$app/Contents/Helpers/hiprox-tun"
+    -DHIPROX_TUN_BROKER "-DHIPROX_TUN_BUILD_ID=\"$broker_build\"" \
+    "$root/macos/Native/tun-service.c" "$root/macos/Native/tun-broker.c" \
+    "$temp/hiprox-proxy.o" -framework CoreFoundation -framework Foundation -framework Security \
+    -framework SystemConfiguration -o "$app/Contents/Helpers/hiprox-tun"
+install -m 644 "$root/macos/Native/tun-install.sh" "$app/Contents/Resources/install-tun-service.sh"
+codesign --force --options runtime --sign - "$app/Contents/Helpers/hiprox-tun"
 codesign --force --sign - "$app/Contents/Helpers/hiprox-core"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
+"$app/Contents/Helpers/hiprox-tun" --broker-validate-build
+"$app/Contents/Helpers/hiprox-tun" --broker-proxy-validate
 
 image="$temp/image"
 mkdir "$image"

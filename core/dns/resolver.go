@@ -10,6 +10,7 @@ import (
 	"github.com/metacubex/mihomo/common/arc"
 	"github.com/metacubex/mihomo/common/lru"
 	"github.com/metacubex/mihomo/common/singleflight"
+	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/component/trie"
 	C "github.com/metacubex/mihomo/constant"
@@ -192,14 +193,32 @@ func (r *Resolver) ExchangeFresh(ctx context.Context, m *D.Msg) (*D.Msg, error) 
 	return r.exchangeWithoutCache(ctx, m)
 }
 
+// ProbeNameServer uses the active configuration's bootstrap resolver without
+// changing the live nameservers, policies, or cached answers.
+func (r *Resolver) ProbeNameServer(ctx context.Context, server NameServer, msg *D.Msg) (*D.Msg, error) {
+	clients := transform([]NameServer{server}, r.defaultResolver)
+	if len(clients) != 1 {
+		return nil, errors.New("DNS probe transport unavailable")
+	}
+	defer clients[0].ResetConnection()
+	return clients[0].ExchangeContext(ctx, msg)
+}
+
 // ExchangeWithoutCache a batch of dns request, and it do NOT GET from cache
 func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.Msg, err error) {
 	q := m.Question[0]
 
+	requestKey := q.String()
+	upstreamContext := context.Background()
+	if trace := dialer.TunDNSTraceID(ctx); trace != "" {
+		requestKey += "\x00hiprox-tun:" + trace
+		upstreamContext = dialer.WithTunDNSTrace(upstreamContext, trace)
+	}
+
 	retryNum := 0
 	retryMax := 3
 	fn := func() (result *D.Msg, err error) {
-		ctx, cancel := context.WithTimeout(context.Background(), resolver.DefaultDNSTimeout) // reset timeout in singleflight
+		ctx, cancel := context.WithTimeout(upstreamContext, resolver.DefaultDNSTimeout) // reset timeout in singleflight
 		defer cancel()
 		cache := false
 
@@ -230,7 +249,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
 		return
 	}
 
-	ch := r.group.DoChan(q.String(), fn)
+	ch := r.group.DoChan(requestKey, fn)
 
 	var result singleflight.Result[*D.Msg]
 
@@ -246,7 +265,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
 				result := <-ch
 				ret, err, shared := result.Val, result.Err, result.Shared
 				if err != nil && !shared && ret.Opcode < retryMax { // retry
-					r.group.DoChan(q.String(), fn)
+					r.group.DoChan(requestKey, fn)
 				}
 			}()
 			return nil, ctx.Err()
@@ -255,7 +274,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
 
 	ret, err, shared := result.Val, result.Err, result.Shared
 	if err != nil && !shared && ret.Opcode < retryMax { // retry
-		r.group.DoChan(q.String(), fn)
+		r.group.DoChan(requestKey, fn)
 	}
 
 	if err == nil {

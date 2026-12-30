@@ -91,6 +91,7 @@
     ['严格锁定指定地区', ['Lock to chosen region', '嚴格鎖定指定地區']],
     ['路由模式', ['Routing mode', '路由模式']],
     ['全局', ['Global', '全域']],
+    ['最近两次检测的出口 IP 相同', ['Same exit IP in the last two checks', '最近兩次檢測的出口 IP 相同']],
     ['区别说明', ['Compare modes', '差異說明']],
     ['公网流量走主线路 · 服务分流暂停', ['Public traffic uses the primary route · service routing paused', '公網流量走主線路 · 服務分流暫停']],
     ['按规则分流 · 国内默认直连', ['Route by rule · domestic traffic is direct by default', '按規則分流 · 國內預設直連']],
@@ -498,6 +499,7 @@
     button[onclick^="ruleDirty=false;go("], button[onclick^="dirty=false;go("]
   ))`
   const textSlots = [
+    '#app .exit-reading .ok,#app .exit-reading .site-last-check span',
     '#busy', '#foot :is(#foot-status,.foot-port > span,.foot-count > span,.foot-rates span)', '#toast .toast-card > span:last-child',
     '#hdr nav > button[onclick^="go("] > span', '.clayScope :is(.state,.change,h2,.badge,.ok,.seg button,.retest,.rates small,.route small,.addr,.runtimeLine b)', '#hdr button:is([onclick="palette()"],[onclick="logs()"])',
     '#app .bigtitle', '#app > .hero:not(.compact) > :is(h1,p)', '#app > .hero > .row > button',

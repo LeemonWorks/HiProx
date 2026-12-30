@@ -71,7 +71,7 @@ public sealed partial class DesktopSession
                 var reload = tunChanged || Changed("Dns") || Changed("NodeDns") || Changed("KeepAliveSeconds") ||
                     Changed("KeepAliveIdle") || Changed("TcpConcurrent");
                 if (tunChanged && core?.TunActive == true)
-                    throw new InvalidDataException("更改虚拟网卡参数需要重新授权。请先关闭 TUN，保存后再开启。");
+                    throw new InvalidDataException("请先关闭 TUN，保存虚拟网卡参数后再开启。");
                 strategy = next;
                 strategy["Port"] = previous["Port"]!.DeepClone();
                 VaultSnapshotBeforeChange("routing");

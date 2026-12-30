@@ -262,6 +262,7 @@ public sealed partial class DesktopSession
         var stage = pending;
         if (stage is null || stage.Expires <= DateTime.UtcNow || stage.Token != String(message, "token")) { IntakeError(message, "预览已过期，请重新预览。"); return; }
         if (stage.Protected && !Bool(message, "acceptDrop")) { IntakeError(message, "请先确认更新会移除原线路。"); return; }
+        if (speedStop is not null || siteStop is not null) { IntakeError(message, "请先结束测速或站点检测。"); return; }
         pending = null;
         await ApplySourcesAsync(stage.Sources, stage.Lines, message).ConfigureAwait(false);
     }
@@ -287,7 +288,7 @@ public sealed partial class DesktopSession
         return traffic with { Exclude = filters.ToArray() };
     }
 
-    private async Task ApplySourcesAsync(Source[] nextSources, Line[] nextLines, JsonElement? message)
+    private async Task ApplySourcesAsync(Source[] nextSources, Line[] nextLines, JsonElement? message, bool allowPrompt = true)
     {
         if (speedStop is not null || siteStop is not null) { Publish("请先结束测速或站点检测。"); return; }
         importing = true;
@@ -330,7 +331,7 @@ public sealed partial class DesktopSession
                 if (reuse) { await candidate.DisposeAsync().ConfigureAwait(false); candidate = null; }
                 else await candidate.SelectLineAsync(nextActive, lifetime.Token).ConfigureAwait(false);
             }
-            VaultSnapshotBeforeChange("sources");
+            VaultSnapshotBeforeChange("sources", allowPrompt);
             lock (sync) SaveProfile(nextSources, nextLines, nextActive, nextPinned);
             try
             {

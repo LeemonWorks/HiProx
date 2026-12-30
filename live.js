@@ -155,7 +155,7 @@ function home(){
  let status=d.paused?'主线已暂停':fresh?'添加第一份订阅':d.dead?'内核未就绪':!a?'正在寻找线路':a.fail>=failLimit()?'连接异常':a.fail?'正在复查':d.on?'已连接':'未连接'
  let tip=d.paused?'正在复测，恢复前拒绝该组新连接':fresh?'支持从本机 Clash Verge 导入，也可以添加订阅地址。':d.dead?'请检查订阅或查看运行记录':!a?'后台正在检测可用节点':a.fail>=failLimit()?(d.pinned||d.strategy?.Mode==="manual"?"手动固定，请自行选择其他线路":"等待可用的备用线路"):a.fail?`连续 ${a.fail} 次未响应，保持当前线路`:d.on?captureLabel():'开启系统代理后，应用可通过当前线路连接'
  let hero=clayHero(a,fresh,status,tip)
- return composeHome(hero,`<section class="panel stack"><div class="between"><h2>线路质量</h2>${btn('服务分流'+ico('right'),'routing()','link')}</div>${[a,...bs.slice(0,2)].map((x,i)=>x?btn(`<span class="role">${i?'备用 '+i:'主线路'}</span>${marker(x.region)}<b>${short(x)}${sourceChip(x.sourceIndex)}</b>${nodeReadings(x)}${ico('right')}`,`details('${x.id}')`,'track',`title="${esc(x.name)} · ${esc(sourceLabel(x))}"`):'<p>等待检测结果</p>').join('')}<div class="between rule"><span>${policyLabel()}</span><small>${bs.length?bs.length+' 条备用':'正在寻找备用'}</small></div></section>`+(!d.global&&(d.settings.Google||d.settings.AI)?service():''))
+ return composeHome(hero,`<section class="panel stack"><div class="between"><h2>线路质量</h2>${btn((d.global||d.direct?'服务分流暂停':'服务分流')+ico('right'),'routing()','link')}</div>${[a,...bs.slice(0,2)].map((x,i)=>x?btn(`<span class="role">${i?'备用 '+i:'主线路'}</span>${marker(x.region)}<b>${short(x)}${sourceChip(x.sourceIndex)}</b>${nodeReadings(x)}${ico('right')}`,`details('${x.id}')`,'track',`title="${esc(x.name)} · ${esc(sourceLabel(x))}"`):'<p>等待检测结果</p>').join('')}<div class="between rule"><span>${policyLabel()}</span><small>${bs.length?bs.length+' 条备用':'正在寻找备用'}</small></div></section>`+(!d.global&&(d.settings.Google||d.settings.AI)?service():''))
 }
 let sourcePick=-1
 function sourceChip(i){
@@ -1301,6 +1301,7 @@ function receive(next){
    if(budget&&d.speed&&budget.textContent!==speedBudgetSummary())budget.textContent=speedBudgetSummary()
   }
  if(activeDialog==='strategy')refreshStrategy()
+ if(activeDialog==='intake')syncIntakeCommit()
  if(d.notice)toast(d.notice)
  $('busy').hidden=!d.busy
  refreshFoot()

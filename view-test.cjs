@@ -65,7 +65,15 @@ siteSettings();selectSites(false);$('website0').checked=true;$('sitePeriod').val
 header()
 assert.match($('hdr').innerHTML,/诊断/)
 assert.match(home(),/主线路出口 IP/);assert.doesNotMatch(home(),/Claude 出口/)
-assert.match(home(),/自定义规则/)
+d.mainExit={kind:'Same',at:'2026-12-29T08:30:01Z',ip:'192.0.2.10'}
+const exitRow=home().match(/class="row under exit-only"[^]*?<\\/button>/)[0]
+assert.match(exitRow,/最近两次检测的出口 IP 相同/)
+assert.match(exitRow,/上次检测<\\/span> \\d/)
+assert.doesNotMatch(exitRow,/自定义规则|区别说明|服务分流/)
+assert.match(controlStrip(),/代理模式[^]*modeHelp\\(\\)/)
+assert.match(home(),/线路质量[^]*routing\\(\\)/)
+delete d.mainExit
+assert.match($('hdr').innerHTML,/aria-label="规则"/)
 assert.match(home(),/线路质量/)
 switch51('L1')
 assert.match($('modal').innerHTML,/继续使用当前策略/)
@@ -238,7 +246,47 @@ for(const action of ["addSource()"]){
  assert.ok($('app').innerHTML.includes('onclick="'+action+'"'))
 }
 assert.match($('hdr').innerHTML,/aria-label="订阅" aria-current="page"/)
-addSource();assert.match($('modal').innerHTML,/HTTPS 订阅地址/);hide()
+addSource();assert.match($('modal').innerHTML,/HTTPS 订阅地址/)
+$('inPreview').parentElement={children:[]}
+receive({...d,busy:true})
+const previewRequest=++intakeSeq
+receive({kind:'intake',request:previewRequest,data:{rows:[{name:'Fixture',type:'http'}],errors:[],token:'local-preview'}})
+assert.match($('inPreview').innerHTML,/确认导入 1 个节点/)
+assert.equal($('inCommit').disabled,true)
+const beforeCommit=sent.length
+commitIntake()
+assert.equal(sent.length,beforeCommit)
+assert.equal(intakeSeq,previewRequest)
+receive({...d,busy:false})
+assert.equal($('inCommit').disabled,false)
+commitIntake()
+commitIntake()
+receive({...d,busy:true})
+commitIntake()
+assert.equal(sent.length,beforeCommit+1)
+const localCommit=sent.at(-1)
+assert.equal(localCommit.op,'commitImport')
+assert.equal(localCommit.token,'local-preview')
+assert.equal($('inCommit').disabled,true)
+receive({kind:'intake',request:localCommit.request,data:{done:true}})
+assert.equal(activeDialog,'')
+receive({...d,busy:false})
+showSubscriptionPreview({token:'protected-preview',reports:[],protectedDrop:true})
+$('inAcceptDrop').checked=false
+syncIntakeCommit()
+assert.equal($('inCommit').disabled,true)
+const beforeProtected=sent.length
+commitIntake()
+assert.equal(sent.length,beforeProtected)
+$('inAcceptDrop').checked=true
+syncIntakeCommit()
+commitIntake()
+const updateCommit=sent.at(-1)
+assert.equal(updateCommit.acceptDrop,true)
+receive({kind:'intake',request:updateCommit.request,data:{error:'请先结束测速或站点检测。'}})
+assert.equal($('inError').textContent,'请先结束测速或站点检测。')
+assert.equal($('inCommit').disabled,false)
+hide()
  assert.match(settings(),/HiProx 5\\.1\\.2 · Windows/)
 
 const settingsApp=$('app')

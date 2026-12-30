@@ -2,6 +2,11 @@ const fs = require('node:fs')
 const bundle = require('../bundle.cjs')
 
 function macView(machine) {
+  const plist = fs.readFileSync(require('node:path').join(__dirname, 'App/Info.plist'), 'utf8')
+  const build = plist.match(/<key>CFBundleVersion<\/key>\s*<string>(\d+)<\/string>/)?.[1]
+  const version = plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>(\d+\.\d+\.\d+)<\/string>/)?.[1]
+  const desktopUpdates = fs.readFileSync(require('node:path').join(__dirname, 'Session/DesktopUpdates.cs'), 'utf8')
+  if (!version || !desktopUpdates.includes('MacVersion = "' + version + '";')) throw new Error('Mac version mismatch')
   const phrases = [
     ['通用与外观','General & appearance','一般與外觀'],
     ['代理与端口','Proxy & ports','代理與連接埠'],
@@ -24,7 +29,7 @@ function macView(machine) {
     ['更新前快照','Before update','更新前快照'],
     ['将保存配置快照并将旧版复制到「下载」，恢复网络并退出。打开 DMG 后请将 HiProx 拖到「应用程序」替换。','HiProx will save a snapshot, copy the old app to Downloads, restore networking and quit. Drag HiProx from the DMG into Applications to replace it.','將儲存設定快照並複製舊版至「下載項目」，還原網路後退出。請將 DMG 中的 HiProx 拖到「應用程式」替換。']
   ]
-  const html = bundle()
+  const html = bundle(version)
     .replace('const copy = new Map([', 'const copy = new Map([' + phrases.map(([key,en,tw])=>JSON.stringify([key,[en,tw]])).join(',') + ',')
     .replace('const textSlots = [', "const textSlots = ['#hdr .title51','#hdr .mast button','#app .app-update-entry > div:first-child > p',")
     .replace("placeholder: '#app :is(#q,", "placeholder: '#app :is(#prefSearch,#q,")
@@ -34,7 +39,7 @@ function macView(machine) {
     .replace("btn(label,\"send('appUpdatePick')\"", "btn(label,d.downloading?\"send('appUpdateCancel')\":\"send('appUpdatePick')\"")
     .replace('!!d.downloading||appUpdatePending', '!d.downloading&&appUpdatePending')
     .replaceAll('安装并重启', '打开安装包')
-    .replace('· 安装版', '· Build 8')
+    .replace('· 安装版', '· Build ' + build)
     .replace('打开最新正式发布页，自行下载 HiProx-Setup.exe，退出 HiProx 后运行安装包，可升级或修复同版本。','自动匹配 Mac 架构。若系统拦截，请核对来源后查看映像中的安装说明。')
     .replace('更新将自动重启 HiProx，网络可能短暂断开，现有配置会保留。','将保存配置快照并将旧版复制到「下载」，恢复网络并退出。打开 DMG 后请将 HiProx 拖到「应用程序」替换。')
     .replace("'quit','appUpdatePick'", "'quit','appUpdateCancel','appUpdatePick'")
@@ -63,10 +68,8 @@ function macView(machine) {
       !html.includes('!activeDialog&&(e.metaKey||e.ctrlKey)') ||
       !html.includes('row.process?`<option value="PROCESS-NAME">'))
     throw new Error('Mac process rules or shortcut adaptation missing')
-  const plist = fs.readFileSync(require('node:path').join(__dirname, 'App/Info.plist'), 'utf8')
-  const build = plist.match(/<key>CFBundleVersion<\/key>\s*<string>(\d+)<\/string>/)?.[1]
   if (!build || !html.includes('· Build ' + build) ||
-      !fs.readFileSync(require('node:path').join(__dirname, 'Session/DesktopUpdates.cs'), 'utf8').includes('MacBuild = ' + build + ';'))
+      !desktopUpdates.includes('MacBuild = ' + build + ';'))
     throw new Error('Mac Build mismatch')
   return html
 }

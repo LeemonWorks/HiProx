@@ -22,6 +22,69 @@ internal static class ParityChecks
         if (!condition) throw new InvalidOperationException(name);
     }
 
+    private sealed class KeychainRestrictedStore : IProfileStore
+    {
+        internal int Reads, Saves;
+        internal bool Approved;
+        public JsonObject? Load()
+        {
+            Reads++;
+            if (!Approved) throw new ProfileKeychainException("Keychain permission declined");
+            return JsonNode.Parse("""
+                {"version":1,"sources":[{"key":"test","name":"local","url":"","remark":"","agent":"","usage":"",
+                  "options":{"Mode":"auto","UserAgent":"","Headers":{},"CrossOrigin":false}}],
+                 "lines":[{"name":"test","id":"M1","source":"test","type":"http",
+                  "config":{"name":"M1","server":"node.invalid","port":8080,"type":"http"}}],"favorites":[]}
+                """)!.AsObject();
+        }
+        public void Save(JsonObject profile) => Saves++;
+    }
+
+    private static async Task CheckKeychainRetryAsync(string corePath)
+    {
+        var store = new KeychainRestrictedStore();
+        var requests = 0;
+        await using var view = new DesktopSession(corePath, new Uri("http://fixture.invalid"), store)
+        {
+            SafeStart = true,
+            CanRetryProfileKeychain = () => !store.Approved,
+            RetryProfileKeychain = () =>
+            {
+                if (++requests == 1) throw new ProfileKeychainException("Keychain permission declined again");
+                store.Approved = true;
+            }
+        };
+        JsonElement state = default, intake = default;
+        view.Message += raw =>
+        {
+            var response = TestWire.Parse(raw);
+            if (response.TryGetProperty("lines", out _)) state = response;
+            if (response.TryGetProperty("kind", out var kind) && kind.GetString() == "intake") intake = response;
+        };
+        await view.HandleAsync("""{"op":"ready"}""");
+        var generation = state.GetProperty("generation").GetInt32();
+        await view.HandleAsync("""{"op":"ready"}""");
+        await view.HandleAsync($$"""{"op":"speedHistory","generation":{{generation}},"ids":[]}""");
+        Require(requests == 0 && store.Reads == 1 && state.GetProperty("lines").GetArrayLength() == 0,
+            "opening or refreshing the UI may not retry Keychain permission");
+        string Preview(int request) => $$"""
+            {"op":"previewImport","generation":{{generation}},"request":{{request}},
+             "items":[{"text":"proxies: [{name: sample, type: http, server: 127.0.0.1, port: 28181}]"}]}
+            """;
+        await view.HandleAsync(Preview(1));
+        Require(requests == 1 && store.Reads == 1 && intake.GetProperty("request").GetInt32() == 1 &&
+            intake.GetProperty("data").TryGetProperty("error", out _),
+            "the original import action gets its own reply if permission is denied");
+        await view.HandleAsync(Preview(2));
+        Require(requests == 2 && store.Reads == 2 && store.Saves == 0 && state.GetProperty("lines").GetArrayLength() == 1 &&
+            intake.GetProperty("request").GetInt32() == 2 &&
+            intake.GetProperty("data").GetProperty("rows").GetArrayLength() == 1,
+            "an approved retry restores saved lines and continues the original preview without applying it");
+        await view.HandleAsync(Preview(3));
+        Require(requests == 2, "another operation uses the existing grant");
+        Console.WriteLine("PASS: only an operation needing the saved profile prompts again; approval restores the profile and continues the preview.");
+    }
+
     private static async Task CheckLargeProfilesAsync()
     {
         foreach (var count in new[] { 100, 500, 1000, 3000 })
@@ -55,7 +118,7 @@ internal static class ParityChecks
         }
     }
 
-    internal static async Task Run()
+    internal static async Task Run(string corePath)
     {
         var history = new DnsHistory();
         var ok = new DnsReading("node", "first", 20, 50, "");
@@ -84,6 +147,7 @@ internal static class ParityChecks
         limits.Clear();
         Require(!limits.Active, "reset rate limit");
         Console.WriteLine("PASS: persisted cooldown needs both time and consecutive successes, origin limits cleared.");
+        await CheckKeychainRetryAsync(corePath);
         await CheckLargeProfilesAsync();
         using (var files = new TestVaultFiles(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)))
         {

@@ -6,8 +6,9 @@ using ObjCRuntime;
 namespace HiProx.PhaseOne;
 
 // Only the loopback proxy fields owned by this application are changed.
-internal sealed class MacSystemProxy(IProfileStore journal) : ISystemProxy
+internal sealed class MacSystemProxy(IProfileStore journal, string coreExecutable) : ISystemProxy
 {
+    private const string BrokerLease = "/Library/PrivilegedHelperTools/com.leemonworks.hiprox.tun.proxy.plist";
     private const string Sc = "/System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration";
     private const string Cf = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
     private const string Security = "/System/Library/Frameworks/Security.framework/Security";
@@ -34,15 +35,39 @@ internal sealed class MacSystemProxy(IProfileStore journal) : ISystemProxy
         return snapshot != null && !Automatic(snapshot) && JsonNode.DeepEquals(Read(snapshot), Desired(port));
     }
 
-    public Task SetAsync(int port) => Task.Run(() =>
+    public Task SetAsync(int port) => SetAsync(port, allowServiceApproval: false);
+
+    public async Task SetAsync(int port, bool allowServiceApproval)
     {
         if (port is < 1024 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
+        var supportsBroker = CoreProcess.SupportsTunBroker(coreExecutable);
+        var heldByBroker = File.Exists(BrokerLease);
+        if (heldByBroker && Owns(port)) return;
+        if (heldByBroker || supportsBroker && await Task.Run(() => Journal().Count == 0).ConfigureAwait(false))
+        {
+            if (await CoreProcess.TryChangeProxyThroughBrokerAsync(coreExecutable, port).ConfigureAwait(false)) return;
+            if (heldByBroker || File.Exists(BrokerLease))
+                throw new IOException("本机代理由网络服务接管，请先恢复该服务的代理设置。");
+            if (!allowServiceApproval)
+                throw new IOException("请手动开启系统代理，并完成本版本的首次网络服务授权。");
+
+            await CoreProcess.AuthorizeNetworkServiceAsync(coreExecutable, CancellationToken.None).ConfigureAwait(false);
+            if (await CoreProcess.TryChangeProxyThroughBrokerAsync(coreExecutable, port).ConfigureAwait(false)) return;
+            throw new IOException("无法连接已授权的网络服务，系统代理未开启。");
+        }
+        if (supportsBroker && allowServiceApproval)
+            throw new IOException("请先在诊断页修复连接，恢复旧版的系统代理设置。");
+        await SetWithSystemAuthorizationAsync(port).ConfigureAwait(false);
+    }
+
+    private Task SetWithSystemAuthorizationAsync(int port) => Task.Run(() =>
+    {
         var applied = Desired(port);
         Change((prefs, services) =>
         {
             var old = Journal();
             var entries = new JsonArray();
-            var changes = new List<(Service Service, JsonObject Target)>();
+            var changes = new List<(Service Service, JsonObject Previous)>();
             foreach (var service in services)
             {
                 if (!service.Enabled) continue;
@@ -57,26 +82,44 @@ internal sealed class MacSystemProxy(IProfileStore journal) : ISystemProxy
                     ["before"] = lease?["before"]?.DeepClone() ?? previous,
                     ["applied"] = applied.DeepClone()
                 });
-                changes.Add((service, applied));
+                if (!JsonNode.DeepEquals(previous, applied)) changes.Add((service, previous));
             }
-            if (changes.Count == 0) throw new IOException("未找到可配置的网络服务");
+            if (entries.Count == 0) throw new IOException("未找到可配置的网络服务");
             foreach (var lease in old)
-                if (lease is not null && !changes.Any(c => c.Service.Id == lease["service"]?.GetValue<string>()))
+                if (lease is not null && !entries.Any(entry =>
+                    entry?["service"]?.GetValue<string>() == lease["service"]?.GetValue<string>()))
                     entries.Add(lease.DeepClone());
-            foreach (var (service, target) in changes) Write(service, target);
-            journal.Save(new JsonObject { ["services"] = entries });
-            try { Commit(prefs); }
-            catch (IOException)
+            foreach (var (service, _) in changes) Write(service, applied);
+            if (!JsonNode.DeepEquals(entries, old)) journal.Save(new JsonObject { ["services"] = entries });
+            if (changes.Count == 0) return;
+            if (SCPreferencesCommitChanges(prefs) == 0)
             {
-                foreach (var (service, _) in changes) Write(service, Read(service.Configuration));
+                journal.Save(new JsonObject { ["services"] = old.DeepClone() });
+                throw new IOException("系统代理设置未获授权或提交失败。");
+            }
+            if (SCPreferencesApplyChanges(prefs) == 0)
+            {
+                // Only a committed change needs a second write to restore the previous values.
+                foreach (var (service, previous) in changes) Write(service, previous);
                 Commit(prefs);
                 journal.Save(new JsonObject { ["services"] = old.DeepClone() });
-                throw;
+                throw new IOException("系统代理未能生效，已恢复此前设置。");
             }
         });
     });
 
-    public Task RestoreAsync() => Task.Run(() =>
+    public async Task RestoreAsync()
+    {
+        if (File.Exists(BrokerLease))
+        {
+            if (!await CoreProcess.TryChangeProxyThroughBrokerAsync(coreExecutable, null).ConfigureAwait(false))
+                throw new IOException("无法连接管理系统代理的网络服务，请先恢复该服务或按原设置还原代理。");
+            return;
+        }
+        await RestoreWithSystemAuthorizationAsync().ConfigureAwait(false);
+    }
+
+    private Task RestoreWithSystemAuthorizationAsync() => Task.Run(() =>
     {
         var entries = Journal();
         if (entries.Count == 0) return;
@@ -86,7 +129,8 @@ internal sealed class MacSystemProxy(IProfileStore journal) : ISystemProxy
             foreach (var service in services)
             {
                 var entry = entries.FirstOrDefault(x => x?["service"]?.GetValue<string>() == service.Id);
-                if (entry is null || !JsonNode.DeepEquals(Read(service.Configuration), entry["applied"])) continue;
+                if (entry is null || !JsonNode.DeepEquals(Read(service.Configuration), entry["applied"]) ||
+                    JsonNode.DeepEquals(entry["applied"], entry["before"])) continue;
                 Write(service, entry["before"]!.AsObject());
                 changed = true;
             }

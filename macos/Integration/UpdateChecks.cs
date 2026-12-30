@@ -8,6 +8,9 @@ internal static class UpdateChecks
 {
     internal static async Task Run()
     {
+        var currentVersion = DesktopSession.MacVersion;
+        var nextBuild = DesktopSession.MacBuild + 1;
+        var expected = $"{currentVersion} Build {nextBuild}";
         var payload = new byte[400000];
         var digest = Convert.ToHexString(SHA256.HashData(payload));
         var arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture ==
@@ -20,7 +23,7 @@ internal static class UpdateChecks
         }
         var releases = new JsonArray(new JsonObject { ["tag_name"] = "windows", ["assets"] = new JsonArray() },
             new JsonObject { ["tag_name"] = "mac-test", ["assets"] = new JsonArray(
-                Asset("5.1.2", DesktopSession.MacBuild, arch), Asset("5.1.2", 9, arch), Asset("5.1.1", 12, arch),
+                Asset(currentVersion, DesktopSession.MacBuild, arch), Asset(currentVersion, nextBuild, arch), Asset("5.1.1", 12, arch),
                 Asset("5.1.3", 1, arch == "arm64" ? "x64" : "arm64")) }).ToJsonString();
         var fallbackAssets = JsonNode.Parse(releases)!.AsArray()[1]!.DeepClone();
         var checksumAssets = fallbackAssets["assets"]!.AsArray();
@@ -43,7 +46,7 @@ internal static class UpdateChecks
             fallback.Message += message =>
             {
                 var state = JsonNode.Parse(message)!;
-                if (state["downloading"]?.GetValue<bool>() == false) done.TrySetResult(state["updateVersion"]?.ToString() == "5.1.2 Build 9");
+                if (state["downloading"]?.GetValue<bool>() == false) done.TrySetResult(state["updateVersion"]?.ToString() == expected);
             };
             await fallback.HandleAsync("""{"op":"appUpdatePick","generation":1}""");
             if (!await done.Task.WaitAsync(TimeSpan.FromSeconds(10))) throw new Exception("release fallback");
@@ -64,7 +67,7 @@ internal static class UpdateChecks
                 if (calls == 3) return new(HttpStatusCode.OK) { Content = new StreamContent(new BlockedStream()) };
                 return new(HttpStatusCode.OK) { Content = new ByteArrayContent(calls == 4 ? [1, 2] : payload) };
             }),
-            PrepareUpdate = (path, package) => package.Build == 9 && File.Exists(path) ? Task.CompletedTask : throw new Exception(),
+            PrepareUpdate = (path, package) => package.Build == nextBuild && File.Exists(path) ? Task.CompletedTask : throw new Exception(),
             OpenOnExit = path => opened = path
         };
         session.Message += raw => responses.Writer.TryWrite(JsonNode.Parse(raw)!);
@@ -81,7 +84,7 @@ internal static class UpdateChecks
         await Until("限流");
         await Pick();
         var found = await Until("发现新版本");
-        if (found["updateVersion"]!.ToString() != "5.1.2 Build 9") throw new Exception("wrong package");
+        if (found["updateVersion"]!.ToString() != expected) throw new Exception("wrong package");
         await Pick();
         await session.HandleAsync("""{"op":"appUpdateCancel","generation":1}""");
         await Until("已取消");

@@ -86,15 +86,10 @@ public sealed partial class DesktopSession
             ResetNetworkMeasurements();
             if (await RecoverCoreAsync(DateTime.UtcNow, token).ConfigureAwait(false)) return;
             if (core is null || active is null) { Publish(); return; }
-            if (ownedSystemProxy && systemProxy is not null)
-            {
-                try { await systemProxy.SetAsync(core.ProxyPort).ConfigureAwait(false); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                { Publish("系统代理未能重新确认，请检查网络设置。"); }
-            }
+            var proxyNotice = await ReleaseChangedProxyAsync(core.ProxyPort).ConfigureAwait(false);
             if (core.TunActive) await VerifyNetworkPathAsync(core, token).ConfigureAwait(false);
             var health = await ProbeRouteAsync(core, active, token).ConfigureAwait(false);
-            Publish(health.LastMs > 0 ? "网络已恢复，原线路验证通过。" : "原线路尚未恢复，等待重试。");
+            Publish(proxyNotice ?? (health.LastMs > 0 ? "网络已恢复，原线路验证通过。" : "原线路尚未恢复，等待重试。"));
         }
         catch (Exception e) when (IsProfileError(e) || e is HttpRequestException or OperationCanceledException)
         { if (!token.IsCancellationRequested) Publish("网络恢复检测未完成，稍后重试。"); }
@@ -119,17 +114,24 @@ public sealed partial class DesktopSession
     {
         if (core is not { Dead: false } current || now < nextNetworkWatch) return;
         nextNetworkWatch = now.AddSeconds(10);
-        if (ownedSystemProxy && systemProxy != null && !systemProxy.Owns(current.ProxyPort))
-        {
-            await systemProxy.RestoreAsync().ConfigureAwait(false);
-            ownedSystemProxy = false;
-            Publish("系统代理已由外部修改，已停止接管。");
-        }
+        var proxyNotice = await ReleaseChangedProxyAsync(current.ProxyPort).ConfigureAwait(false);
         if (current.TunSocket != null && !await current.TunRoutesValidAsync(token).ConfigureAwait(false))
         {
             controlFailures = 4;
-            Publish("TUN 网卡或路由失效，正在退出接管并恢复内核。");
+            Publish("TUN 网卡或路由失效，正在退出接管并恢复内核。" + proxyNotice);
         }
+        else if (proxyNotice is not null) Publish(proxyNotice);
+    }
+
+    private async Task<string?> ReleaseChangedProxyAsync(int port)
+    {
+        if (!ownedSystemProxy || systemProxy is null) return null;
+        try { if (systemProxy.Owns(port)) return null; }
+        catch (Exception error) when (IsProfileError(error))
+        { return "无法确认系统代理所有权，请检查 macOS 网络设置。"; }
+        // Stop background authorization retries even when lease cleanup is denied.
+        var cleanupNotice = await ReleaseOwnedProxyAsync().ConfigureAwait(false);
+        return "系统代理已由外部修改，已停止接管。" + cleanupNotice;
     }
 
     private int controlFailures, restartCount;
@@ -147,8 +149,9 @@ public sealed partial class DesktopSession
         if (++restartCount > 3)
         {
             nextRestart = restartWindow;
-            if (prior.Dead) await RestoreDeadProxyAsync().ConfigureAwait(false);
-            Publish("内核连续恢复失败，暂停重试至 " + nextRestart.ToLocalTime().ToString("HH:mm:ss"));
+            if (!prior.Dead && prior.TunSocket is not null) await prior.DisposeAsync().ConfigureAwait(false);
+            var cleanupNotice = prior.Dead ? await ReleaseOwnedProxyAsync().ConfigureAwait(false) : null;
+            Publish("内核连续恢复失败，暂停重试至 " + nextRestart.ToLocalTime().ToString("HH:mm:ss") + "。" + cleanupNotice);
             return true;
         }
         nextRestart = now.AddSeconds(12);
@@ -156,24 +159,53 @@ public sealed partial class DesktopSession
         if (running is not null) await running.ConfigureAwait(false);
         if (siteJob is not null) await siteJob.ConfigureAwait(false);
         bool hadTun = prior.TunSocket is not null;
+        var previousPort = prior.ProxyPort;
         var settings = CoreSettings(tun: false);
         var fixedPort = StrategyNumber("Port");
-        settings["mixed-port"] = prior.Dead ? prior.ProxyPort : 0;
         CoreProcess? replacement = null;
+        string? proxyNotice = null;
         try
         {
+            // Stop a stale utun and release the fixed listener before starting its replacement.
+            var releaseFixedPort = fixedPort != 0 && fixedPort == previousPort && !prior.Dead;
+            if (!prior.Dead && (hadTun || releaseFixedPort)) await prior.DisposeAsync().ConfigureAwait(false);
+            settings["mixed-port"] = fixedPort != 0 ? fixedPort : prior.Dead ? previousPort : 0;
             var nodes = lines.Select(line => line.Config).ToArray();
-            try { replacement = await CoreProcess.StartAsync(executable, nodes, token, settings).ConfigureAwait(false); }
-            catch (IOException error) when (fixedPort == 0 && prior.Dead && error.InnerException is System.Net.Sockets.SocketException)
+            for (var attempt = 0; ; attempt++)
             {
-                // The OS may retain the old socket after a crash. Only an automatic port can move.
-                settings["mixed-port"] = 0;
-                replacement = await CoreProcess.StartAsync(executable, nodes, token, settings).ConfigureAwait(false);
+                try
+                {
+                    replacement = await CoreProcess.StartAsync(executable, nodes, token, settings).ConfigureAwait(false);
+                    break;
+                }
+                catch (IOException error) when (releaseFixedPort && attempt < 5 &&
+                    error.InnerException is System.Net.Sockets.SocketException
+                        { SocketErrorCode: System.Net.Sockets.SocketError.AddressAlreadyInUse })
+                {
+                    // Process exit can precede release of its TCP or UDP listener.
+                    await Task.Delay(100, token).ConfigureAwait(false);
+                }
+                catch (IOException error) when (fixedPort == 0 && prior.Dead && error.InnerException is System.Net.Sockets.SocketException)
+                {
+                    settings["mixed-port"] = 0;
+                    replacement = await CoreProcess.StartAsync(executable, nodes, token, settings).ConfigureAwait(false);
+                    break;
+                }
             }
             await replacement.SelectLineAsync(routePaused ? "REJECT" : active, token).ConfigureAwait(false);
+            proxyNotice = await ReleaseChangedProxyAsync(previousPort).ConfigureAwait(false);
             if (ownedSystemProxy && !routePaused && !await RoutesReadyAsync(replacement, token).ConfigureAwait(false))
                 throw new IOException("恢复后线路未通过检测。");
-            if (ownedSystemProxy && systemProxy is not null) await systemProxy.SetAsync(replacement.ProxyPort).ConfigureAwait(false);
+            if (ownedSystemProxy && proxyNotice is null && systemProxy is not null && replacement.ProxyPort != previousPort)
+            {
+                try { await systemProxy.SetAsync(replacement.ProxyPort).ConfigureAwait(false); }
+                catch (Exception error) when (prior.Dead && IsProfileError(error))
+                {
+                    ownedSystemProxy = false;
+                    proxyRestorePending = true;
+                    proxyNotice = "系统代理未能更新到新端口，请在诊断页修复连接。";
+                }
+            }
             lock (sync)
             {
                 core = replacement;
@@ -187,24 +219,31 @@ public sealed partial class DesktopSession
         }
         catch (Exception error) when (IsProfileError(error) || error is HttpRequestException or OperationCanceledException or System.ComponentModel.Win32Exception)
         {
-            if (prior.Dead) await RestoreDeadProxyAsync().ConfigureAwait(false);
-            Publish("内核未能恢复，将稍后重试。");
+            var cleanupNotice = prior.Dead ? await ReleaseOwnedProxyAsync().ConfigureAwait(false) : null;
+            var failure = hadTun && prior.Dead ? "TUN 已断开，内核未能恢复，将稍后重试。" : "内核未能恢复，将稍后重试。";
+            Publish(failure + (error is IOException ? error.Message : "") + proxyNotice + cleanupNotice);
             return true;
         }
         finally { if (replacement is not null) await replacement.DisposeAsync().ConfigureAwait(false); }
         await prior.DisposeAsync().ConfigureAwait(false);
-        if (fixedPort != 0 && core.ProxyPort != fixedPort) await SetRuntimePortAsync(fixedPort).ConfigureAwait(false);
-        var notice = hadTun ? "内核已恢复。TUN 已断开，请重新授权开启。" : "内核已恢复，保留原线路。";
-        if (prior.ProxyPort != core.ProxyPort) notice += $"本地端口已改为 {core.ProxyPort}。";
-        Publish(notice);
+        var notice = hadTun ? "内核已恢复。TUN 已断开，可手动重新开启。" : "内核已恢复，保留原线路。";
+        if (previousPort != core.ProxyPort) notice += $"本地端口已改为 {core.ProxyPort}。";
+        Publish(notice + proxyNotice);
         return true;
     }
 
-    private async Task RestoreDeadProxyAsync()
+    private async Task<string?> ReleaseOwnedProxyAsync()
     {
-        if (!ownedSystemProxy || systemProxy is null) return;
-        await systemProxy.RestoreAsync().ConfigureAwait(false);
+        if (!ownedSystemProxy || systemProxy is null) return null;
         ownedSystemProxy = false;
+        try { await systemProxy.RestoreAsync().ConfigureAwait(false); }
+        catch (Exception error) when (IsProfileError(error))
+        {
+            proxyRestorePending = true;
+            return "旧代理设置未能清理，请在诊断页修复连接。";
+        }
+        proxyRestorePending = false;
+        return null;
     }
 
     private void StartMaintenance()
@@ -278,7 +317,7 @@ public sealed partial class DesktopSession
                     if (SafeStart) continue;
                     if (core is null && await StartCachedCoreAsync(DateTime.UtcNow, token).ConfigureAwait(false))
                     {
-                        if (connectOnStart && !ownedSystemProxy && core is not null && active is not null &&
+                        if (connectOnStart && !ownedSystemProxy && !proxyRestorePending && core is not null && active is not null &&
                             (await ProbeRouteAsync(core, active, token).ConfigureAwait(false)).LastMs > 0)
                             await ToggleSystemProxyAsync().ConfigureAwait(false);
                         Publish("内核已启动，已恢复缓存线路。");
@@ -321,7 +360,7 @@ public sealed partial class DesktopSession
                     if (DueRule(now) is { } due)
                     {
                         using var request = JsonDocument.Parse(new JsonObject { ["command"] = "update", ["id"] = due }.ToJsonString());
-                        await RuleCommandAsync("remoteRules", request.RootElement).ConfigureAwait(false);
+                        await RuleCommandAsync("remoteRules", request.RootElement, allowPrompt: false).ConfigureAwait(false);
                     }
                     if (!ReduceProbes)
                     {
@@ -373,7 +412,7 @@ public sealed partial class DesktopSession
                     throw new InvalidDataException("发现线路明显变化，请手动预览更新后确认");
                 var nextSources = sources.ToArray();
                 nextSources[index] = replacement with { Integrity = Integrity(before, next, issues.Count, false) };
-                await ApplySourcesAsync(nextSources, lines.Where(line => line.SourceKey != source.Key).Concat(next).ToArray(), null).ConfigureAwait(false);
+                await ApplySourcesAsync(nextSources, lines.Where(line => line.SourceKey != source.Key).Concat(next).ToArray(), null, allowPrompt: false).ConfigureAwait(false);
             }
             finally { commands.Release(); }
         }

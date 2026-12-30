@@ -109,6 +109,9 @@ body:not([data-dark=yes]) #app .routeband .routecard:first-child,body:not([data-
 #app .clayScope .c .route .row{white-space:nowrap}
 #app .clayScope .c .route .badge{flex:none}
 #app .clayScope .c .exit .addr strong{max-width:230px}
+#app .clayScope .c .exit-only .exit{width:100%}
+#app .clayScope .c .exit .exit-reading{margin-left:auto;min-width:0;text-align:right}
+#app .clayScope .c .exit .exit-reading .site-last-check{display:block;line-height:1.3}
 #app .clayScope .c .dial .power:disabled{opacity:.65;cursor:progress}
 #app .clayScope .c .rates strong{white-space:nowrap}
 #app .clayScope .c .rates{max-width:41%;align-items:flex-start}

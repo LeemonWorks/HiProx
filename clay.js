@@ -9,7 +9,7 @@ function header(){
  $('hdr').innerHTML=`<div class="c"><div class="row mast"><div class="title51">${({connections:"活动连接",diagnostics:"网络诊断",tools:"工具箱",events:"时间线",vault:"备份与恢复"})[page]||menu.find(([p])=>p===active)?.[1]} ${page==='lines'?'<small id="totalR"></small>':''} ${btn('ⓘ','pageHelp51()','helpBtn51','title="使用说明" aria-label="使用说明"')}</div><div class="tools flex">${actions}</div></div><div class="dock"><div class="brand flex">${artLogo}HiProx</div>${btn(ico('search',17)+' 搜索','palette()','searchR','title="搜索功能或线路"')}<nav aria-label="主导航">${dock}</nav><div class="theme51">${['light','dark','system'].map((v,i)=>btn(['☼','☾','▣'][i],`saveUi({Theme:'${v}'})`,d.ui?.Theme===v?'active':'',`title="${['浅色','深色','跟随系统'][i]}" aria-pressed="${d.ui?.Theme===v}"`)).join('')}</div><small class="verR">HiProx ${appVersion}</small></div></div>`
 }
 const mainExitLabels={
- Baseline:'首次观测',Same:'本次与上次相同',AddressChanged:'同节点 IP 变化',
+ Baseline:'首次观测',Same:'最近两次检测的出口 IP 相同',AddressChanged:'同节点 IP 变化',
  FamilyChanged:'IPv4 / IPv6 切换',RouteBaseline:'线路变化 · 已重建基线',
  Failed:'检测失败 · 无法确认',Gap:'观测间断 · 无法确认'
 }
@@ -35,10 +35,12 @@ function mainBadge(){
  const x=d.mainExit||{},ip=d.on&&x.ip
  const label=!d.on?'未接管':x.running?'检测中':x.stale?'已过期':mainExitLabels[x.kind]||'点击检测'
  const tone=x.running?'neutral checking':x.stale?'neutral stale':'neutral'
- return btn(`<span class="world">${artIcon('globe',21)}</span><span class="addr">主线路出口 IP<strong>${esc(ip||'—')}</strong></span><span class="ok ${tone}">${esc(label)}</span>${artIcon('arrow',16)}`,'exitDialog()','exit',`title="${esc(ip||'主线路出口')} · ${esc(label)}"`)
+ const checkedAt=d.on&&x.at?new Date(x.at):null
+ const timestamp=checkedAt&&Number.isFinite(+checkedAt)?siteLastCheck(checkedAt.toLocaleTimeString()):''
+ return btn(`<span class="world">${artIcon('globe',21)}</span><span class="addr">主线路出口 IP<strong>${esc(ip||'—')}</strong></span><span class="exit-reading"><span class="ok ${tone}">${esc(label)}</span>${timestamp}</span>${artIcon('arrow',16)}`,'exitDialog()','exit',`title="${esc(ip||'主线路出口')} · ${esc(label)}"`)
 }
 function clayModes(){
- return `<div class="modes flex" title="${d.global?'全局 · 服务分流暂停':'路由模式'}">${modeTabs()}${btn(`TUN<i class="toggle ${d.tun?'yes':''}"></i>`,'tunDialog()','tun',`aria-pressed="${!!d.tun}" title="TUN ${d.tun?'已开启':'已关闭'}" ${d.dead&&!d.tun?'disabled':''}`)}${btn(ico('rules',17),"go('rules')",'glyph','title="自定义规则" aria-label="自定义规则"')}${btn(artIcon('dots',19),'modeHelp()','glyph','title="区别说明" aria-label="区别说明"')}</div>`
+ return `<div class="modes flex" title="${d.global?'全局 · 服务分流暂停':'路由模式'}">${modeTabs()}${btn(`TUN<i class="toggle ${d.tun?'yes':''}"></i>`,'tunDialog()','tun',`aria-pressed="${!!d.tun}" title="TUN ${d.tun?'已开启':'已关闭'}" ${d.dead&&!d.tun?'disabled':''}`)}${btn(artIcon('dots',19),'modeHelp()','glyph','title="区别说明" aria-label="区别说明"')}</div>`
 }
 
 function clayRateTrend(){
@@ -168,7 +170,7 @@ function clayHome(hero,parts){
  let html=hero
  const chart=layout.includes('traffic')?traffic51():''
  if(standard){
-  html+=controlStrip()+(layout.includes('route')?parts.route():'')+claySites()+chart+frequent51()+clayWrap('<div class="row under">'+mainBadge()+btn('自定义规则',"go('rules')",'link')+btn('区别说明','modeHelp()','link')+btn(d.global||d.direct?'服务分流暂停':'服务分流','routing()','link')+'</div>')
+  html+=controlStrip()+(layout.includes('route')?parts.route():'')+claySites()+chart+frequent51()+clayWrap('<div class="row under exit-only">'+mainBadge()+'</div>')
  }
  for(let i=0;!standard&&i<layout.length;i++){
   const k=layout[i]
@@ -176,7 +178,7 @@ function clayHome(hero,parts){
   if(k==='traffic'){html+=chart;continue}
   if(k==='health'||k==='mode'){
    const other=k==='health'?'mode':'health',both=layout[i+1]===other
-   html+=clayWrap(`<div class="row under">${(both?[k,other]:[k]).map(x=>x==='health'?mainBadge():clayModes()).join('')}</div>`)
+   html+=clayWrap(`<div class="row under${k==='health'&&!both?' exit-only':''}">${(both?[k,other]:[k]).map(x=>x==='health'?mainBadge():clayModes()).join('')}</div>`)
    if(both)i++
   }else html+=parts[k]()
  }

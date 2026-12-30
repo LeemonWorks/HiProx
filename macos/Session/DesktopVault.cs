@@ -41,7 +41,7 @@ public sealed partial class DesktopSession
         {
             try
             {
-                (keep, automatic, webDav) = VaultOptions();
+                (keep, automatic, webDav) = VaultOptions(allowPrompt: false);
                 foreach (var row in VaultStore().List())
                     snapshots.Add((JsonNode)new JsonObject
                     {
@@ -114,6 +114,10 @@ public sealed partial class DesktopSession
         {
             vaultResult = new VaultResult(request, "error", op == "vaultUpload" ? "WebDAV 连接失败，远端写入状态可能未知" : "WebDAV 连接失败");
         }
+        catch (ProfileKeychainException)
+        {
+            vaultResult = new VaultResult(request, "error", "此操作需要钥匙串密钥来解密本机数据。原数据已保留，再执行此操作时可授权。");
+        }
         catch (InvalidDataException invalid) { vaultResult = new VaultResult(request, "error", invalid.Message); }
         catch (IOException)
         {
@@ -137,20 +141,27 @@ public sealed partial class DesktopSession
             case "vaultOptions":
             {
                 var keep = Int(message, "keep");
+                if (keep is < 1 or > 50) throw new VaultProblem("快照保留数量必须为 1–50");
+                VaultFiles?.RetryKeychainAccess();
                 VaultStore().SaveOptions(keep, Bool(message, "automatic"), Bool(message, "webDav"));
                 vaultSettings = (keep, Bool(message, "automatic"), Bool(message, "webDav"));
                 return VaultStore().Prune(keep) ? "已保存保险库设置" : "已保存设置，部分旧快照未能清理";
             }
             case "vaultSnapshot":
             {
-                var id = VaultStore().Save(VaultCurrentProfile(), "manual");
+                await EnsureProfileKeychainAsync().ConfigureAwait(false);
+                var current = VaultCurrentProfile();
+                VaultFiles?.RetryKeychainAccess();
+                var id = VaultStore().Save(current, "manual");
                 var clean = VaultStore().Prune(VaultOptions().Keep);
                 return (clean ? "已创建手动快照：" : "部分旧快照未能清理；已创建快照：") + Path.Combine(VaultStore().Root, id);
             }
             case "vaultPreviewSnapshot":
             {
                 var id = VaultText(message, "snapshot", 96);
+                VaultFiles?.RetryKeychainAccess();
                 var profile = await Task.Run(() => VaultStore().Read(id), token).ConfigureAwait(false);
+                await EnsureProfileKeychainAsync().ConfigureAwait(false);
                 vaultPreview = VaultPreviewOf(profile, "本机快照");
                 return "已生成快照回滚预览";
             }
@@ -173,11 +184,15 @@ public sealed partial class DesktopSession
     }
 
     // Called by the other partial commands before they apply a change; the vault kind names match the UI list.
-    private void VaultSnapshotBeforeChange(string kind)
+    private void VaultSnapshotBeforeChange(string kind, bool allowPrompt = true)
     {
         try
         {
-            if (VaultFiles is null || !VaultOptions().Automatic) return;
+            if (VaultFiles is not { } files) return;
+            if (allowPrompt) files.RetryKeychainAccess();
+            if (!VaultOptions(allowPrompt).Automatic) return;
+            if (!allowPrompt && !files.CanSaveSnapshotWithoutPrompt)
+                throw new IOException("保险库尚未授权保存自动快照。");
             VaultStore().Save(VaultCurrentProfile(), kind is "sources" or "rules" or "routing" or "settings" ? kind : "apply");
             VaultStore().Prune(VaultOptions().Keep);
         }
@@ -187,10 +202,10 @@ public sealed partial class DesktopSession
     private VaultSnapshots VaultStore() =>
         vaultStore ??= VaultFiles is { } files ? new VaultSnapshots(files) : throw new VaultProblem("保险库文件接口未就绪");
 
-    private (int Keep, bool Automatic, bool WebDav) VaultOptions()
+    private (int Keep, bool Automatic, bool WebDav) VaultOptions(bool allowPrompt = true)
     {
         if (vaultSettings is { } cached) return cached;
-        var options = VaultStore().Options();
+        var options = VaultStore().Options(allowPrompt);
         vaultSettings = options;
         return options;
     }
@@ -215,12 +230,14 @@ public sealed partial class DesktopSession
     {
         var preview = vaultPreview;
         vaultPreview = null;
-        if (preview is null || preview.Expires <= DateTime.UtcNow || String(message, "token") != preview.Token ||
-            VaultBasis() != preview.Basis)
+        if (preview is null || preview.Expires <= DateTime.UtcNow || String(message, "token") != preview.Token)
             throw new VaultProblem("预览已过期或当前配置已变化，请重新预览");
         if (speedStop is not null || siteStop is not null || core?.TunActive == true)
             throw new VaultProblem("请先结束测速、站点检测并关闭 TUN，再恢复配置。");
         if (profileStore is not { } store) throw new VaultProblem("本机配置存储未就绪");
+        await EnsureProfileKeychainAsync().ConfigureAwait(false);
+        if (VaultBasis() != preview.Basis) throw new VaultProblem("预览已过期或当前配置已变化，请重新预览");
+        VaultFiles?.RetryKeychainAccess();
         if (preview.Profile["speed"] is JsonObject speed)
         {
             speed["autoDay"] = JsonValue.Create(autoBudgetDay);

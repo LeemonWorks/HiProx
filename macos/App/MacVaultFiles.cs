@@ -1,7 +1,6 @@
 using AppKit;
 using CoreGraphics;
 using Foundation;
-using Security;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 
@@ -11,16 +10,25 @@ namespace HiProx.PhaseOne;
 // snapshots encrypted with a keychain key (the macOS replacement for Windows DPAPI).
 internal sealed class MacVaultFiles : IVaultFiles
 {
-    private const string Service = "com.leemonworks.hiprox.macos.phase1";
-    private const string Account = "vault-snapshot-key";
+    private static readonly MacKeychainKey SnapshotKey = new("vault-snapshot-key", "保险库");
     private const int Limit = 32 * 1024 * 1024 + 4096;
 
     public string Root { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         "Library", "Application Support", "HiProx Mac", "vault");
 
-    public JsonObject? ReadProfile(string path) => new EncryptedProfileStore(path, Key).Load();
+    public JsonObject? ReadProfile(string path) => new EncryptedProfileStore(path, SnapshotKey.Read).Load();
 
-    public void WriteProfile(string path, JsonObject profile) => new EncryptedProfileStore(path, Key).Save(profile);
+    public JsonObject? ReadProfileForStatus(string path)
+    {
+        if (!File.Exists(path)) return null;
+        if (!SnapshotKey.IsLoaded) throw new IOException("保险库钥匙串密钥尚未读取");
+        return ReadProfile(path);
+    }
+
+    public void RetryKeychainAccess() => SnapshotKey.Retry();
+    public bool CanSaveSnapshotWithoutPrompt => SnapshotKey.IsLoaded;
+
+    public void WriteProfile(string path, JsonObject profile) => new EncryptedProfileStore(path, SnapshotKey.Read).Save(profile);
 
     public byte[] ReadFile(string path)
     {
@@ -235,22 +243,5 @@ internal sealed class MacVaultFiles : IVaultFiles
         done.Wait();
         if (failure is not null) throw new IOException("无法显示文件选择窗口", failure);
         return result;
-    }
-
-    private static byte[] Key(bool create)
-    {
-        using var query = new SecRecord(SecKind.GenericPassword) { Service = Service, Account = Account };
-        using var existing = SecKeyChain.QueryAsRecord(query, out var status);
-        if (status == SecStatusCode.Success && existing?.ValueData is { Length: 32 } bytes) return bytes.ToArray();
-        if (status != SecStatusCode.ItemNotFound || !create)
-            throw new IOException("无法读取 HiProx 保险库的钥匙串密钥");
-        var key = RandomNumberGenerator.GetBytes(32);
-        using var value = NSData.FromArray(key);
-        using var record = new SecRecord(SecKind.GenericPassword) { Service = Service, Account = Account, ValueData = value };
-        var added = SecKeyChain.Add(record);
-        if (added == SecStatusCode.Success) return key;
-        CryptographicOperations.ZeroMemory(key);
-        if (added == SecStatusCode.DuplicateItem) return Key(false);
-        throw new IOException("无法将 HiProx 保险库密钥保存到钥匙串");
     }
 }

@@ -73,14 +73,26 @@ public sealed partial class DesktopSession
     private string dnsNetworkKey = "";
     private bool dnsRunning;
 
-    private static async Task<DnsReading[]> MeasureResolversAsync(string[][] groups, CancellationToken token)
+    private bool RouteForeignDns => routingMode != MacRuleEngine.DirectMode;
+
+    private static async Task<DnsReading[]> MeasureResolversAsync(string[][] groups, CoreProcess? current,
+        bool routeForeign, CancellationToken token)
     {
+        if (routeForeign && current is null)
+            throw new InvalidDataException("请先启动可用线路，再验证国外组 DNS。");
+        var useCore = current?.TunActive == true;
         using (var slots = new SemaphoreSlim(3))
         {
             var jobs = Enumerable.Range(0, 3).SelectMany(group => groups[group].Select(async server =>
             {
                 await slots.WaitAsync(token).ConfigureAwait(false);
-                try { return await DnsProbe.Measure(group, server, token).ConfigureAwait(false); }
+                try
+                {
+                    var foreignProxy = group == 1 && routeForeign;
+                    return useCore || foreignProxy
+                        ? await DnsProbe.MeasureThroughCore(group, server, server, current!.Control, token, foreignProxy).ConfigureAwait(false)
+                        : await DnsProbe.Measure(group, server, token).ConfigureAwait(false);
+                }
                 finally { slots.Release(); }
             })).ToArray();
             return await Task.WhenAll(jobs).ConfigureAwait(false);
@@ -92,11 +104,15 @@ public sealed partial class DesktopSession
     {
         try
         {
-            var rows = await MeasureResolversAsync(original.Select(DnsProbe.Servers).ToArray(), token).ConfigureAwait(false);
+            var current = core;
+            var routeForeign = RouteForeignDns;
+            var rows = await MeasureResolversAsync(original.Select(DnsProbe.Servers).ToArray(), current, routeForeign, token)
+                .ConfigureAwait(false);
             await commands.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                if (!smartDns || networkId != network || dnsCandidates != original || speedStop != null || siteStop != null)
+                if (!smartDns || networkId != network || dnsCandidates != original || core != current ||
+                    RouteForeignDns != routeForeign || speedStop != null || siteStop != null)
                 { nextDnsCheck = default; return; }
                 await SetSmartDnsAsync(request, rows).ConfigureAwait(false);
                 Publish();
@@ -152,7 +168,8 @@ public sealed partial class DesktopSession
             dnsRunning = true;
             diagnosis = "正在验证 DNS 解析与连通性…";
             Publish();
-            var measured = measurements ?? await MeasureResolversAsync(groups, lifetime.Token).ConfigureAwait(false);
+            var measured = measurements ?? await MeasureResolversAsync(groups, core, RouteForeignDns, lifetime.Token)
+                .ConfigureAwait(false);
             DnsHistory History(string group, string server)
             {
                 var id = group + " " + server;
@@ -165,18 +182,18 @@ public sealed partial class DesktopSession
             DnsReading? Alternate(int group, string except) => scored
                 .Where(r => r.Group == DnsProbe.Groups[group] && r.Error.Length == 0 && r.Server != except)
                 .OrderByDescending(r => r.Score).FirstOrDefault();
+            dnsReadings = scored;
             var choices = new string[3];
             var retry = false;
             for (var group = 0; group < choices.Length; group++)
             {
-                var previous = prior.ElementAtOrDefault(group) ?? "";
+                var previous = group == 1 && RouteForeignDns && !wasEnabled ? "" : prior.ElementAtOrDefault(group) ?? "";
                 var current = scored.Where(r => r.Group == DnsProbe.Groups[group]).ToArray();
                 var server = DnsHistory.Choose(current, previous, History(DnsProbe.Groups[group], previous).Failures)
                     ?? throw new InvalidDataException(DnsProbe.Groups[group] + "组没有通过验证的 DNS");
                 if (current.Any(r => r.Server == server && r.Error.Length > 0)) retry = true;
                 choices[group] = server;
             }
-            dnsReadings = scored;
             if (retry)
             {
                 dnsChecked = DateTime.UtcNow;
@@ -203,15 +220,26 @@ public sealed partial class DesktopSession
                         applied = true;
                     }
                     var failed = -1;
+                    string? failureDetail = null;
                     for (var i = 0; i < scopes.Length && failed < 0; i++)
-                        if (!DnsAnswered(await QueryDnsAsync(running, DnsProbe.Hosts[i], scopes[i], lifetime.Token).ConfigureAwait(false)))
+                    {
+                        try
+                        {
+                            if (!DnsAnswered(await QueryDnsAsync(running, DnsProbe.Hosts[i], scopes[i], lifetime.Token).ConfigureAwait(false)))
+                                failed = i;
+                        }
+                        catch (HttpRequestException error) when (running.TunActive)
+                        {
                             failed = i;
+                            failureDetail = error.StatusCode is { } code ? $"（HTTP {(int)code}）" : "";
+                        }
+                    }
                     if (failed < 0) { Array.Clear(dnsCoreFailures); break; }
                     var failures = ++dnsCoreFailures[failed];
                     var alternate = Alternate(failed, dnsPicks[failed]);
                     // 已启用状态下复核失败未满 3 次视为瞬时异常：保留原配置，1 分钟后重试；否则换备用复核。
                     if ((wasEnabled && failures < 3) || alternate is null || attempt >= 2)
-                        throw new InvalidDataException(DnsProbe.Groups[failed] + "组内核 DNS 复核未通过，已恢复原解析设置，1 分钟后重试。");
+                        throw new InvalidDataException(DnsProbe.Groups[failed] + "组内核 DNS 复核未通过" + failureDetail + "，已恢复原解析设置，1 分钟后重试。");
                     dnsPicks[failed] = alternate.Server;
                 }
             }
@@ -247,10 +275,26 @@ public sealed partial class DesktopSession
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
         if (current.TunActive || smartDns || StrategyDns("NodeDns").Length > 0)
         {
-            var answer = await QueryDnsAsync(current, DnsProbe.Hosts[2], "node", timeout.Token).ConfigureAwait(false);
-            if (!DnsAnswered(answer)) throw new IOException("节点 DNS 实时复核失败，检查解析器后重试。");
+            JsonObject answer;
+            try
+            {
+                var trace = current.TunDiagnostic;
+                trace?.Record("node-dns-start", current.ProcessId, DnsProbe.Hosts[2]);
+                answer = await QueryDnsAsync(current, DnsProbe.Hosts[2], "node", timeout.Token, trace).ConfigureAwait(false);
+            }
+            catch (HttpRequestException error)
+            {
+                var status = error.StatusCode is { } code ? $"（HTTP {(int)code}）" : "";
+                throw new IOException($"节点 DNS 实时查询失败{status}。", error);
+            }
+            catch (OperationCanceledException error) when (!token.IsCancellationRequested)
+            {
+                throw new IOException("等待节点 DNS 实时查询超时。", error);
+            }
+            if (!DnsAnswered(answer)) throw new IOException("节点 DNS 实时复核失败：未收到可用的 IPv4 地址。");
         }
         if (!current.TunActive) return;
+        var tunTrace = current.TunDiagnostic;
         using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, UseCookies = false, AllowAutoRedirect = false });
         var fallback = AlternateTarget();
         var targets = fallback is null ? new[] { MeasurementTarget } : new[] { MeasurementTarget, fallback };
@@ -262,10 +306,15 @@ public sealed partial class DesktopSession
             {
                 using var request = new HttpRequestMessage(HttpMethod.Head, url);
                 using var result = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, probe.Token).ConfigureAwait(false);
+                tunTrace?.Record("tun-connectivity-response", current.ProcessId,
+                    $"host={url.IdnHost} http={(int)result.StatusCode}");
                 if (result.StatusCode == HttpStatusCode.NoContent) return;
             }
             catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
-            { token.ThrowIfCancellationRequested(); }
+            {
+                tunTrace?.Record("tun-connectivity-error", current.ProcessId, url.IdnHost, error);
+                token.ThrowIfCancellationRequested();
+            }
         }
         throw new IOException("TUN 应用连通性复核失败，请检查 DNS 与路由。");
     }
@@ -275,11 +324,27 @@ public sealed partial class DesktopSession
             .Select(row => IPAddress.TryParse(row?["data"]?.ToString(), out var ip) ? ip : null).OfType<IPAddress>().ToArray() : [];
     private static bool DnsAnswered(JsonObject result) => Answers(result).Any(DnsProbe.Public);
 
-    private static async Task<JsonObject> QueryDnsAsync(CoreProcess process, string host, string? group, CancellationToken token)
+    private static async Task<JsonObject> QueryDnsAsync(CoreProcess process, string host, string? group, CancellationToken token,
+        TunDiagnostic? trace = null)
     {
         var path = "dns/query?type=A&name=" + Uri.EscapeDataString(host);
         if (group is not null) path += "&hiprox-resolver=" + Uri.EscapeDataString(group) + "&fresh=1";
+        if (trace is not null) path += "&hiprox-tun-trace=" + trace.Id;
         using var response = await process.Control.GetAsync(path, token).ConfigureAwait(false);
+        if (trace is not null)
+        {
+            trace.Record("node-dns-response", process.ProcessId, $"http={(int)response.StatusCode}");
+            if (!response.IsSuccessStatusCode)
+            {
+                try
+                {
+                    trace.Record("node-dns-core-error", process.ProcessId,
+                        await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+                }
+                catch (Exception error) when (error is IOException or HttpRequestException or OperationCanceledException)
+                { trace.Record("node-dns-error-body-unavailable", process.ProcessId, error: error); }
+            }
+        }
         response.EnsureSuccessStatusCode();
         var data = JsonNode.Parse(await response.Content.ReadAsStringAsync(token).ConfigureAwait(false))!.AsObject();
         if (group != null && (data["resolver"]?.ToString() != group || data["fresh"]?.GetValue<bool>() != true))
@@ -296,7 +361,8 @@ public sealed partial class DesktopSession
         foreach (var suffix in new[] { "lan", "local", "localhost", "home.arpa", "in-addr.arpa", "ip6.arpa" }) policy["+." + suffix] = "system";
         dns["enhanced-mode"] ??= "redir-host";
         dns["cache-algorithm"] = "arc";
-        dns["nameserver"] = JsonNodes.FromStrings([applied[1]]);
+        // Use the same Core selector as the foreign-probe query. The node resolver remains separate.
+        dns["nameserver"] = JsonNodes.FromStrings([RouteForeignDns ? applied[1] + "#" + CoreProcess.MainGroup : applied[1]]);
         dns["nameserver-policy"] = policy;
         dns["direct-nameserver"] = JsonNodes.FromStrings([applied[0]]);
         dns["direct-nameserver-follow-policy"] = true;

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -85,17 +86,31 @@ func handleTunService(conn *net.UnixConn, dir string) {
 		unix.Close(fd)
 		return
 	}
+	tunHandshakeEvent("fd-published", nil)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
 			if _, err = conn.Write([]byte("R")); err != nil {
+				tunHandshakeEvent("send-R-failed", err)
 				return
 			}
+			tunHandshakeEvent("R-sent", nil)
 			var ack [1]byte
-			if _, err = conn.Read(ack[:]); err == nil && ack[0] == 'A' {
-				_ = os.WriteFile(filepath.Join(dir, "active"), []byte("1"), 0600)
+			if _, err = conn.Read(ack[:]); err != nil {
+				tunHandshakeEvent("receive-A-failed", err)
+			} else if ack[0] != 'A' {
+				tunHandshakeEvent("unexpected-ack", nil)
+			} else {
+				tunHandshakeEvent("A-received", nil)
+				tunHandshakeEvent("write-active", os.WriteFile(filepath.Join(dir, "active"), []byte("1"), 0600))
 			}
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	tunHandshakeEvent("ready-timeout", nil)
+}
+
+func tunHandshakeEvent(stage string, err error) {
+	fmt.Fprintf(os.Stderr, "HIPROX_TUN_CORE time=%s stage=%s error=%q\n",
+		time.Now().UTC().Format(time.RFC3339Nano), stage, fmt.Sprint(err))
 }

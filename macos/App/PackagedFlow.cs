@@ -18,7 +18,7 @@ internal sealed partial class MacDesktop
                 document.getElementById('url').dispatchEvent(new Event('input', {bubbles:true}));
                 document.getElementById('readNodes').click();
                 """);
-            await WaitForUiAsync("!!document.getElementById('inCommit')", "import preview");
+            await WaitForUiAsync("document.getElementById('inCommit')?.disabled === false && !d.busy", "import preview ready to confirm");
             await ExecuteUiAsync("document.getElementById('inCommit').click()");
             await WaitForUiAsync("d.lines.length === 3 && !d.busy && Number.isInteger(d.port)", "imported lines and loopback port");
             using var runtime = System.Text.Json.JsonDocument.Parse(await session!.CurrentCore!.Control.GetStringAsync("configs"));
@@ -29,7 +29,7 @@ internal sealed partial class MacDesktop
             var pid = session?.CoreProcessId ?? throw new InvalidOperationException("Core PID missing after import");
             Console.WriteLine($"Core evidence: {pid} {port}");
             Console.WriteLine("PASS: packaged WKWebView previewed and imported three synthetic lines.");
-            await WaitForUiAsync($"d.runtime.build==={DesktopSession.MacBuild} && d.runtime.cpus>0 && d.runtime.web==='WKWebView' && appUpdateEntry().includes('Build {DesktopSession.MacBuild}')",
+            await WaitForUiAsync($"d.runtime.build==={DesktopSession.MacBuild} && d.runtime.cpus>0 && d.runtime.web==='WKWebView' && appVersion==='{DesktopSession.MacVersion}' && appUpdateEntry().includes('{DesktopSession.MacVersion} · Build {DesktopSession.MacBuild}')",
                 "native build and runtime details");
             var menuJson = (await EvaluateUiAsync("JSON.stringify({...d,ui:{...d.ui,Private:true,Mini:false}})"))?.ToString()
                 ?? throw new InvalidOperationException("Missing menu state");

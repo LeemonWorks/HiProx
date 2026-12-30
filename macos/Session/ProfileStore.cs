@@ -4,6 +4,8 @@ using System.Text.Json.Nodes;
 
 namespace HiProx.PhaseOne;
 
+internal sealed class ProfileKeychainException(string message, Exception? inner = null) : IOException(message, inner);
+
 public interface IProfileStore
 {
     JsonObject? Load();
