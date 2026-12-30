@@ -15,12 +15,15 @@ Bring your own subscription or proxy. No HiProx account required.
 
 Verify the SHA-256 checksum, then drag HiProx from the DMG to Applications. If macOS blocks the app on first launch, see the installation guide in the DMG.
 
-[Simulate a route failure](https://leemonworks.github.io/HiProx/#stable) · [Try 99 sample routes](https://leemonworks.github.io/HiProx/#features) · [Windows 5.1.3 release notes](https://github.com/LeemonWorks/HiProx/releases/tag/v5.1.3)
+[Simulate a route failure](https://leemonworks.github.io/HiProx/#stable) · [Try 99 sample routes](https://leemonworks.github.io/HiProx/#features) · [Read the full 5.1.3 release notes](https://github.com/LeemonWorks/HiProx/releases/tag/v5.1.3)
 
-**Windows 5.1.3** fixes Smart DNS checks with TUN enabled and keeps the verified encrypted resolvers after TUN is turned off. [5.1.3 installer SHA-256](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/SHA256SUMS)
+- **First macOS release · 5.1.3 Build 10.** Available for Apple Silicon and Intel, with HiProx Core 1.2.2. [Mac downloads](https://leemonworks.github.io/HiProx/#macos)
+- **Windows 5.1.3.** Fixes Smart DNS checks with TUN enabled and keeps the verified encrypted resolvers after TUN is turned off. [Windows SHA-256 checksums](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/SHA256SUMS)
 
 [![Latest release](https://img.shields.io/github/v/release/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/releases/latest)
-[![Installer downloads (all releases, HiProx-Setup.exe only)](https://img.shields.io/github/downloads/LeemonWorks/HiProx/HiProx-Setup.exe?label=installer%20downloads)](https://github.com/LeemonWorks/HiProx/releases)
+[![Windows x64 installer downloads across releases](https://img.shields.io/github/downloads/LeemonWorks/HiProx/HiProx-Setup.exe?label=Windows%20x64%20downloads&displayAssetName=false)](https://github.com/LeemonWorks/HiProx/releases)
+[![Apple Silicon Build 10 downloads](https://img.shields.io/github/downloads/LeemonWorks/HiProx/v5.1.3/HiProx-macOS-5.1.3-build10-arm64.dmg?label=Mac%20ARM64%20downloads&displayAssetName=false)](https://github.com/LeemonWorks/HiProx/releases/tag/v5.1.3)
+[![Intel Mac Build 10 downloads](https://img.shields.io/github/downloads/LeemonWorks/HiProx/v5.1.3/HiProx-macOS-5.1.3-build10-x64.dmg?label=Mac%20Intel%20downloads&displayAssetName=false)](https://github.com/LeemonWorks/HiProx/releases/tag/v5.1.3)
 [![GitHub Stars](https://img.shields.io/github/stars/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/stargazers)
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 

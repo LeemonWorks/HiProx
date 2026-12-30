@@ -15,12 +15,15 @@
 
 核对 SHA-256 后，将 HiProx 从 DMG 拖入「应用程序」。首次打开若被 macOS 拦截，请查看 DMG 内的安装说明。
 
-[模拟一次线路故障](https://leemonworks.github.io/HiProx/#stable) · [试选 99 条模拟线路](https://leemonworks.github.io/HiProx/#features) · [Windows 5.1.3 更新说明](https://github.com/LeemonWorks/HiProx/releases/tag/v5.1.3)
+[模拟一次线路故障](https://leemonworks.github.io/HiProx/#stable) · [试选 99 条模拟线路](https://leemonworks.github.io/HiProx/#features) · [查看 5.1.3 完整发布说明](https://github.com/LeemonWorks/HiProx/releases/tag/v5.1.3)
 
-**Windows 5.1.3** 修复开启 TUN 后的智能 DNS 复核，并在关闭 TUN 后沿用已验证的加密解析。[5.1.3 安装包 SHA-256](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/SHA256SUMS)
+- **macOS 首发 · 5.1.3 Build 10**。支持 Apple Silicon 和 Intel，内置 HiProx Core 1.2.2。[官网下载区](https://leemonworks.github.io/HiProx/#macos)
+- **Windows 5.1.3**。修复开启 TUN 后的智能 DNS 复核，并在关闭 TUN 后沿用已验证的加密解析。[Windows SHA-256 校验文件](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/SHA256SUMS)
 
 [![最新版本](https://img.shields.io/github/v/release/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/releases/latest)
-[![安装包下载量（所有版本，仅 HiProx-Setup.exe）](https://img.shields.io/github/downloads/LeemonWorks/HiProx/HiProx-Setup.exe?label=installer%20downloads)](https://github.com/LeemonWorks/HiProx/releases)
+[![Windows x64 安装包累计下载量](https://img.shields.io/github/downloads/LeemonWorks/HiProx/HiProx-Setup.exe?label=Windows%20x64%20downloads&displayAssetName=false)](https://github.com/LeemonWorks/HiProx/releases)
+[![Apple Silicon Build 10 下载量](https://img.shields.io/github/downloads/LeemonWorks/HiProx/v5.1.3/HiProx-macOS-5.1.3-build10-arm64.dmg?label=Mac%20ARM64%20downloads&displayAssetName=false)](https://github.com/LeemonWorks/HiProx/releases/tag/v5.1.3)
+[![Intel Mac Build 10 下载量](https://img.shields.io/github/downloads/LeemonWorks/HiProx/v5.1.3/HiProx-macOS-5.1.3-build10-x64.dmg?label=Mac%20Intel%20downloads&displayAssetName=false)](https://github.com/LeemonWorks/HiProx/releases/tag/v5.1.3)
 [![GitHub Stars](https://img.shields.io/github/stars/LeemonWorks/HiProx)](https://github.com/LeemonWorks/HiProx/stargazers)
 [![许可证：GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
