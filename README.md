@@ -4,7 +4,9 @@
 
 **[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [官网与使用文档](https://leemonworks.github.io/HiProx/) · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-**macOS 5.1.3 Build 10** · 需要 macOS 15 或更新版本。请在苹果菜单 → 关于本机查看芯片，再选择对应的 DMG。
+**HiProx 正式登陆 macOS。** 导入已有订阅、比较线路、开启系统代理，也可以用加密备份保存配置。Apple Silicon 和 Intel 都有对应的安装包。
+
+**macOS 5.1.3 Build 10** · 需要 macOS 15 或更新版本。在苹果菜单 → 关于本机查看芯片或处理器，再下载对应的 DMG。
 
 | Mac 芯片 | 安装包 | 校验文件 |
 | --- | --- | --- |

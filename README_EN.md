@@ -4,7 +4,9 @@ Bring your own subscription or proxy. No HiProx account required.
 
 **[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Website and documentation](https://leemonworks.github.io/HiProx/) · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
 
-**macOS 5.1.3 Build 10** · Requires macOS 15 or later. Check the chip or processor in Apple menu → About This Mac, then choose the matching DMG.
+**HiProx is now available for Mac.** Import your existing subscriptions, compare routes, turn on the system proxy, and save your settings in an encrypted backup. Choose the installer for your Mac.
+
+**macOS 5.1.3 Build 10** · Requires macOS 15 or later. Check the chip or processor in Apple menu → About This Mac, then download the matching DMG.
 
 | Mac hardware | Installer | Checksum |
 | --- | --- | --- |
