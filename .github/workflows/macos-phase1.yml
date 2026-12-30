@@ -14,6 +14,7 @@ concurrency:
 jobs:
   mac-arm:
     name: Apple Silicon native
+    if: ${{ !contains(github.event.head_commit.message, '[macos-launch-notes]') }}
     uses: ./.github/workflows/macos-phase1-build.yml
     with:
       arch: arm64
@@ -25,7 +26,7 @@ jobs:
 
   mac-intel:
     name: Intel native
-    if: ${{ !contains(github.event.head_commit.message, '[arm64-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[arm64-only]') && !contains(github.event.head_commit.message, '[macos-launch-notes]') }}
     uses: ./.github/workflows/macos-phase1-build.yml
     with:
       arch: x64
@@ -33,3 +34,84 @@ jobs:
       machine: x86_64
       developer-dir: /Applications/Xcode_26.6.app/Contents/Developer
       sdk: 10.0.401
+
+  update-launch-notes:
+    if: ${{ github.repository == 'LeemonWorks/HiProx' && contains(github.event.head_commit.message, '[macos-launch-notes]') }}
+    name: Update the macOS launch copy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Append existing Windows notes to the new macOS launch copy
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          target="repos/$GITHUB_REPOSITORY/releases/tags/v5.1.3"
+          gh api "$target" > before.json
+          cat > mac-launch.md <<'RELEASE_TEXT'
+          ## macOS 首发 · 5.1.3 Build 10
+
+          **HiProx 现在也支持 Mac。** 导入已有订阅后，可以跨订阅比较线路、开启系统代理，或通过加密备份保存配置。HiProx 免费开源，使用时需自备订阅或线路。
+
+          需要 **macOS 15 或更新版本**，内置 HiProx Core 1.2.2。打开苹果菜单 → 关于本机，按芯片或处理器选择安装包。
+
+          | Mac | 安装包 | 校验文件 |
+          | --- | --- | --- |
+          | Apple Silicon | [下载 ARM64 DMG](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-arm64.dmg) | [ARM64 SHA-256](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-arm64.dmg.sha256) |
+          | Intel | [下载 x64 DMG](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-x64.dmg) | [x64 SHA-256](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-x64.dmg.sha256) |
+
+          安装包使用临时签名，未经 Apple 公证。核对 SHA-256 后，把 HiProx 拖入「应用程序」；如果首次打开被 macOS 拦截，请查看 DMG 内的安装说明。
+
+          [Mac 源码](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-source.zip) · [源码 SHA-256](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-source.zip.sha256)
+
+          ## First macOS release · 5.1.3 Build 10
+
+          **HiProx is now available for Mac.** Import your existing subscriptions, compare routes across them, turn on the system proxy, and save your settings in an encrypted backup. HiProx is free and open source. Bring your own subscription or proxy.
+
+          Requires **macOS 15 or later** and includes HiProx Core 1.2.2. Check the chip or processor in Apple menu → About This Mac before downloading.
+
+          | Mac | Installer | Checksum |
+          | --- | --- | --- |
+          | Apple Silicon | [Download ARM64 DMG](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-arm64.dmg) | [ARM64 SHA-256](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-arm64.dmg.sha256) |
+          | Intel | [Download x64 DMG](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-x64.dmg) | [x64 SHA-256](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-x64.dmg.sha256) |
+
+          The disk images use ad hoc signing and are not notarized by Apple. Verify the SHA-256 checksum and drag HiProx to Applications. If macOS blocks the app on first launch, follow the installation guide in the DMG.
+
+          [Mac source](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-source.zip) · [Source SHA-256](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-source.zip.sha256)
+          RELEASE_TEXT
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+
+          release = json.loads(Path('before.json').read_text())
+          assert release['tag_name'] == 'v5.1.3' and not release['draft'] and not release['prerelease']
+          current = release['body']
+          windows, marker, original_mac = current.partition('## macOS 5.1.3 · Build 10')
+          assert marker and '## Windows 5.1.3' in windows and '## English' in windows
+          assert original_mac.rstrip().endswith('If macOS blocks the app on first launch, verify the SHA-256 checksum and see the installation guide in the DMG.')
+          assert original_mac.count('
+          ## ') == 0
+          mac = Path('mac-launch.md').read_text().rstrip()
+          Path('release-notes.md').write_text(mac + '
+
+          ' + windows)
+          PY
+          gh release edit v5.1.3 --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+          gh api "$target" > after.json
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+
+          previous, published = (json.loads(Path(name).read_text()) for name in ('before.json', 'after.json'))
+          for field in ('id', 'tag_name', 'target_commitish', 'name', 'draft', 'prerelease'):
+              assert previous[field] == published[field], field
+          assert sorted((asset['id'], asset['name'], asset['digest']) for asset in previous['assets']) == sorted(
+              (asset['id'], asset['name'], asset['digest']) for asset in published['assets']
+          )
+          assert published['body'] == Path('release-notes.md').read_text()
+          print('Verified the published macOS notes, preserved Windows notes, and unchanged release assets.')
+          PY
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" = v5.1.3
