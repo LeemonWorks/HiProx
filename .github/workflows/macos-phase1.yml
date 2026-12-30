@@ -92,12 +92,9 @@ jobs:
           windows, marker, original_mac = current.partition('## macOS 5.1.3 · Build 10')
           assert marker and '## Windows 5.1.3' in windows and '## English' in windows
           assert original_mac.rstrip().endswith('If macOS blocks the app on first launch, verify the SHA-256 checksum and see the installation guide in the DMG.')
-          assert original_mac.count('
-          ## ') == 0
+          assert original_mac.count('\n## ') == 0
           mac = Path('mac-launch.md').read_text().rstrip()
-          Path('release-notes.md').write_text(mac + '
-
-          ' + windows)
+          Path('release-notes.md').write_text(mac + '\n\n' + windows)
           PY
           gh release edit v5.1.3 --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
           gh api "$target" > after.json
@@ -111,7 +108,7 @@ jobs:
           assert sorted((asset['id'], asset['name'], asset['digest']) for asset in previous['assets']) == sorted(
               (asset['id'], asset['name'], asset['digest']) for asset in published['assets']
           )
-          assert published['body'] == Path('release-notes.md').read_text()
+          assert published['body'].rstrip() == Path('release-notes.md').read_text().rstrip()
           print('Verified the published macOS notes, preserved Windows notes, and unchanged release assets.')
           PY
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" = v5.1.3
