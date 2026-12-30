@@ -22,7 +22,22 @@ internal sealed partial class MacDesktop
                 "document.querySelector('#modal').innerText.includes('撤销网络服务授权') && " +
                 "[...document.querySelectorAll('#modal button')].some(button => button.innerText === '打开诊断')",
                 "macOS uninstall instructions");
-            await ExecuteUiAsync("hide()");
+            var translatedUninstall = await EvaluateUiAsync("""
+                (() => {
+                    const matches = (instruction, action) =>
+                        document.querySelector('#modal').innerText.includes(instruction) &&
+                        [...document.querySelectorAll('#modal button')].some(button => button.innerText === action);
+                    setLocale('en');
+                    const english = matches('revoke its authorization in Diagnostics', 'Open Diagnostics');
+                    setLocale('tw');
+                    const traditionalChinese = matches('撤銷網路服務授權', '開啟診斷');
+                    setLocale('zh');
+                    hide();
+                    return english && traditionalChinese ? 'ok' : 'missing translation';
+                })()
+                """);
+            if (translatedUninstall?.ToString() != "ok")
+                throw new InvalidOperationException("Missing macOS uninstall translation.");
             Console.WriteLine("PASS: native window title and uninstall guidance.");
 
             var yaml = JsonValue.Create(await File.ReadAllTextAsync(fixture))!.ToJsonString();

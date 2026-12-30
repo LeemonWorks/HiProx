@@ -17,6 +17,13 @@ function macView(machine) {
     ['搜索设置','Search settings','搜尋設定'],
     ['迷你窗','Mini window','迷你視窗'],
     ['搜索','Find','搜尋'],
+    ['从备份恢复','Restore from backup','從備份還原'],
+    ['打开诊断','Open Diagnostics','開啟診斷'],
+    ['先关闭 TUN 和系统代理。如果授权过网络服务，请在「诊断」撤销网络服务授权。','Turn off TUN and the system proxy first. If you authorized the network service, revoke its authorization in Diagnostics.','先關閉 TUN 和系統代理。如果曾授權網路服務，請在「診斷」撤銷網路服務授權。'],
+    ['然后退出 HiProx，把「应用程序」中的 HiProx 移入废纸篓。本机配置与快照会保留。','Quit HiProx, then move it from Applications to the Trash. Local settings and snapshots are kept.','然後結束 HiProx，將「應用程式」中的 HiProx 移到垃圾桶。本機設定與快照會保留。'],
+    ['首次使用本版本的网络服务需要管理员授权。开启 TUN 时接管网络，关闭后释放虚拟网卡。可在诊断页撤销网络服务授权。','The first use of the network service in this build requires administrator authorization. TUN takes over networking while enabled and releases its virtual interface when turned off. You can revoke authorization in Diagnostics.','首次使用此組建的網路服務需要管理員授權。啟用 TUN 時接管網路，關閉後釋放虛擬網路介面。可在診斷頁撤銷網路服務授權。'],
+    ['macOS 版暂不支持此操作。','This action is unavailable on macOS.','macOS 版暫不支援此操作。'],
+    ['操作失败，请检查 HiProx Core 文件。','The operation failed. Check the HiProx Core files.','操作失敗，請檢查 HiProx Core 檔案。'],
     ['检查 GitHub 正式版中的 Mac 安装包。','Check stable GitHub releases for a Mac installer.','檢查 GitHub 正式版中的 Mac 安裝套件。'],
     ['自动匹配 Mac 架构。若系统拦截，请核对来源后查看映像中的安装说明。','The download matches your Mac. If blocked, verify the source and read the instructions in the disk image.','自動比對 Mac 架構。若系統攔截，請核對來源並查看映像檔內的安裝說明。'],
     ['正在检查 Mac 更新…','Checking for Mac updates…','正在檢查 Mac 更新…'],
@@ -31,7 +38,7 @@ function macView(machine) {
   ]
   const html = bundle(version)
     .replace('const copy = new Map([', 'const copy = new Map([' + phrases.map(([key,en,tw])=>JSON.stringify([key,[en,tw]])).join(',') + ',')
-    .replace('const textSlots = [', "const textSlots = ['#hdr .title51','#hdr .mast button','#app .app-update-entry > div:first-child > p',")
+    .replace('const textSlots = [', "const textSlots = ['#hdr .title51','#hdr .mast button','#app .app-update-entry > div:first-child > p','#app .prefpane .hint','#modal aside[data-dialog=macUninstall] :is(h2,.dialog-body > p,.dialog-actions > button)',")
     .replace("placeholder: '#app :is(#q,", "placeholder: '#app :is(#prefSearch,#q,")
     .replace(' · 安装版$/', ' · Build (\\d+)$/')
     .replace('v => [`Current version: HiProx ${v} · Installed`, `目前版本：HiProx ${v} · 安裝版`]', '(v,b) => [`Current version: HiProx ${v} · Build ${b}`, `目前版本：HiProx ${v} · Build ${b}`]')

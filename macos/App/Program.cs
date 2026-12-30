@@ -98,8 +98,8 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
           };
           window.uninstallPrompt = () => panel('卸载 HiProx',
             '<p>先关闭 TUN 和系统代理。如果授权过网络服务，请在「诊断」撤销网络服务授权。</p>' +
-            '<p>然后退出 HiProx，把「应用程序」中的 HiProx 移入废纸篓。本机配置与快照会保留。</p>' +
-            btn('打开诊断',"hide();go('diagnostics')",'solid block') + btn('取消','hide()','outline block'));
+            '<p>然后退出 HiProx，把「应用程序」中的 HiProx 移入废纸篓。本机配置与快照会保留。</p>',
+            'macUninstall', btn('打开诊断',"hide();go('diagnostics')",'solid') + btn('取消','hide()','outline'));
           window.legacyPrompt = () => go('vault');
           const wrap = window.previewIntake;
           window.previewIntake = function(verge) {
