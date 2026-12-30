@@ -14,7 +14,6 @@ concurrency:
 jobs:
   mac-arm:
     name: Apple Silicon native
-    if: ${{ !contains(github.event.head_commit.message, '[macos-build10-release]') }}
     uses: ./.github/workflows/macos-phase1-build.yml
     with:
       arch: arm64
@@ -26,7 +25,7 @@ jobs:
 
   mac-intel:
     name: Intel native
-    if: ${{ !contains(github.event.head_commit.message, '[arm64-only]') && !contains(github.event.head_commit.message, '[macos-build10-release]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[arm64-only]') }}
     uses: ./.github/workflows/macos-phase1-build.yml
     with:
       arch: x64
@@ -34,151 +33,3 @@ jobs:
       machine: x86_64
       developer-dir: /Applications/Xcode_26.6.app/Contents/Developer
       sdk: 10.0.401
-
-  publish-build-10:
-    name: Publish verified macOS Build 10 assets
-    if: ${{ github.repository == 'LeemonWorks/HiProx' && contains(github.event.head_commit.message, '[macos-build10-release]') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    permissions:
-      actions: read
-      contents: write
-    env:
-      BUILD_SHA: '3f89288a052b13ca7c0f74f5aa79b0ea195e4a1f'
-      ARM_RUN: '52703268086'
-      INTEL_RUN: '52698430608'
-      ARM_RUNNER: 'macos-26'
-      ARM_SHA: '069123f7163003d44aa955d922bc08ec439dc4c83da600c00d218ec3241d59fa'
-      INTEL_SHA: 'd0a84e408b419cc0e511d67f336664ea5cc3b06ee4a50152535e22cccba87c9b'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ env.BUILD_SHA }}
-          persist-credentials: false
-      - name: Verify and upload macOS assets
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          #!/usr/bin/env bash
-          set -euo pipefail
-
-          repo=LeemonWorks/HiProx
-          windows_tag=v5.1.3
-          mac_tag=macos-v5.1.3-build10
-          base=HiProx-macOS-5.1.3-build10
-          source="$base-source.zip"
-          expected_tree=a6d8aa8fa98b7064022192ce53c4c1c6ff7ce95d
-          manifest_hash=1982388936746aeba2a6c11e4dc66a5f6aa76e5313a4193b4870d89caed8e1cd
-          release_dir=$(mktemp -d "$RUNNER_TEMP/hiprox-publish.XXXXXX")
-
-          test "$(git rev-parse HEAD)" = "$BUILD_SHA"
-          test "$(git rev-parse 'HEAD^{tree}')" = "$expected_tree"
-          verify_run() {
-              local run=$1 arch=$2 runner=$3 job=$4 sha
-              gh api "repos/$repo/actions/runs/$run" --jq 'select(.head_branch == "macos-phase1" and .status == "completed") | .status' |
-                  grep -Fx completed
-              gh api "repos/$repo/actions/runs/$run/jobs" --jq ".jobs[] | select(.name == \"$job\" and .conclusion == \"success\") | .name" |
-                  grep -Fx "$job"
-              gh run download "$run" --repo "$repo" --name "HiProx-macOS-verification-$arch-$runner" --dir "$release_dir/verify-$arch"
-              read -r sha < "$release_dir/verify-$arch/source.txt"
-              [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-              test "$(gh api "repos/$repo/git/commits/$sha" --jq '.tree.sha')" = "$expected_tree"
-              gh run download "$run" --repo "$repo" --name "$base-$arch" --dir "$release_dir"
-          }
-          verify_run "$ARM_RUN" arm64 "$ARM_RUNNER" "Apple Silicon native / Build and verify arm64"
-          verify_run "$INTEL_RUN" x64 macos-26-intel "Intel native / Build and verify x64"
-          git -c core.autocrlf=false archive --format=zip --output="$release_dir/$source" HEAD
-          python3 - "$release_dir/$source" "$manifest_hash" <<'PY'
-          import hashlib
-          import subprocess
-          import sys
-          import zipfile
-
-          tree = subprocess.check_output(["git", "ls-tree", "-rz", "--name-only", "HEAD"])
-          names = tree.rstrip(b"\0").decode("utf-8").split("\0")
-          with zipfile.ZipFile(sys.argv[1]) as archive:
-              files = [file.filename for file in archive.infolist() if not file.is_dir()]
-              if len(files) != len(names) or set(files) != set(names):
-                  raise ValueError("Source archive paths differ from the verified tree")
-              manifest = "".join(f"{hashlib.sha256(archive.read(name)).hexdigest()}  {name}\n" for name in names)
-              if hashlib.sha256(manifest.encode()).hexdigest() != sys.argv[2]:
-                  raise ValueError("Source archive contents differ from the locked manifest")
-          PY
-          cd "$release_dir"
-          for arch in arm64 x64; do
-              name="$base-$arch.dmg"
-              sha256sum --strict --check "$name.sha256"
-          done
-          test "$(sha256sum "$base-arm64.dmg" | cut -d' ' -f1)" = "$ARM_SHA"
-          test "$(sha256sum "$base-x64.dmg" | cut -d' ' -f1)" = "$INTEL_SHA"
-          sha256sum "$source" > "$source.sha256"
-
-          gh api "repos/$repo/releases/tags/$windows_tag" > windows-release.json
-          jq -e '.tag_name == "v5.1.3" and (.draft | not) and (.prerelease | not)
-            and (.immutable | type == "boolean")
-            and (.assets | map(.name) | index("HiProx-Setup.exe") != null)
-            and (.assets | map(.name) | index("releases.win.json") != null)' windows-release.json > /dev/null
-          test "$(gh api "repos/$repo/releases/latest" --jq '.tag_name')" = "$windows_tag"
-          jq -r '.body // ""' windows-release.json > windows-notes.md
-          if grep -q '^## macOS 5.1.3' windows-notes.md; then
-              echo "Mac release notes already exist. Inspect the current release before retrying."
-              exit 1
-          fi
-
-          if [[ "$(jq -r '.immutable' windows-release.json)" == true ]]; then
-              tag="$mac_tag"
-          else
-              tag="$windows_tag"
-          fi
-          url="https://github.com/$repo/releases/download/$tag"
-          cat > mac-notes.md <<EOF
-
-          ## macOS 5.1.3 · Build 10
-
-          - 支持 macOS 15 及以上，内置 HiProx Core 1.2.2。
-          - 修正窗口标题、错误提示和备份恢复入口。卸载说明补充了撤销网络服务授权的步骤。
-          - 安装包使用临时签名，未经 Apple 公证。首次打开若被 macOS 拦截，请先核对 SHA-256，再查阅 DMG 内的安装说明。
-
-          [Apple Silicon DMG]($url/$base-arm64.dmg) · [SHA-256]($url/$base-arm64.dmg.sha256)
-
-          [Intel DMG]($url/$base-x64.dmg) · [SHA-256]($url/$base-x64.dmg.sha256)
-
-          [macOS 源码]($url/$source) · [SHA-256]($url/$source.sha256)
-
-          ### macOS 5.1.3 Build 10 (English)
-
-          - Requires macOS 15 or later and includes HiProx Core 1.2.2.
-          - Updated the window title, error messages, and backup restore entry. Uninstall instructions now explain how to revoke network service authorization.
-          - The disk images use ad hoc signing and are not notarized. If macOS blocks the app on first launch, verify the SHA-256 checksum and see the installation guide in the DMG.
-          EOF
-
-          payload=("$source" "$source.sha256" "$base-arm64.dmg.sha256" "$base-x64.dmg.sha256" "$base-arm64.dmg" "$base-x64.dmg")
-          if [[ "$tag" == "$mac_tag" ]]; then
-              gh release create "$tag" --repo "$repo" --target "$BUILD_SHA" --draft --latest=false \
-                  --title "HiProx macOS 5.1.3" --notes-file mac-notes.md
-              release_id=$(gh api --paginate "repos/$repo/releases" --jq ".[] | select(.tag_name == \"$mac_tag\" and .draft) | .id")
-          else
-              for file in "${payload[@]}"; do
-                  jq -e --arg name "$file" 'all(.assets[]; .name != $name)' windows-release.json > /dev/null
-              done
-              release_id=$(jq -r '.id' windows-release.json)
-          fi
-          [[ "$release_id" =~ ^[0-9]+$ ]]
-          gh release upload "$tag" "${payload[@]}" --repo "$repo"
-          gh api --paginate "repos/$repo/releases/$release_id/assets" | jq -s 'add' > published-assets.json
-          for file in "${payload[@]}"; do
-              expected="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
-              actual=$(jq -r --arg name "$file" '.[] | select(.name == $name) | .digest' published-assets.json)
-              test "$actual" = "$expected"
-          done
-          if [[ "$tag" == "$mac_tag" ]]; then
-              gh release edit "$tag" --repo "$repo" --draft=false --latest=false
-              printf '\n## macOS 5.1.3\n\n[Apple Silicon 与 Intel 安装包 · Mac downloads](https://github.com/%s/releases/tag/%s)\n' \
-                  "$repo" "$tag" >> windows-notes.md
-          else
-              cat mac-notes.md >> windows-notes.md
-          fi
-          gh release edit "$windows_tag" --repo "$repo" --notes-file windows-notes.md
-          test "$(gh api "repos/$repo/releases/latest" --jq '.tag_name')" = "$windows_tag"
-          echo "Published Mac assets under $tag"
