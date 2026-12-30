@@ -18,6 +18,9 @@ on:
       sdk:
         required: true
         type: string
+      source-sha:
+        required: false
+        type: string
       workload:
         required: false
         type: string
@@ -38,6 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.source-sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
@@ -56,10 +60,11 @@ jobs:
         shell: bash
         env:
           EXPECTED_MACHINE: ${{ inputs.machine }}
+          EXPECTED_COMMIT: ${{ inputs.source-sha || github.sha }}
         run: |
           set -euo pipefail
           mkdir -p verification
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
           git rev-parse HEAD HEAD:macos HEAD:core > verification/source.txt
           test "$(uname -m)" = "$EXPECTED_MACHINE"
           {
@@ -114,7 +119,7 @@ jobs:
           dotnet run -c Release --project macos/Integration/HiProx.PhaseOne.Integration.csproj -- "$stage/HiProx.Mac.app/Contents/Helpers/hiprox-core" | tee verification/integration.txt
           {
             printf '### macOS %s %s\n\n' "$(sw_vers -productVersion)" "$BUILD_ARCH"
-            printf 'Commit: %s\n\n' "$GITHUB_SHA"
+            printf 'Commit: %s\n\n' "$(git rev-parse HEAD)"
             cat verification/source.txt verification/package.txt verification/integration.txt
           } >> "$GITHUB_STEP_SUMMARY"
       # Staging artifacts only. Delivery is gated outside CI, after both native
