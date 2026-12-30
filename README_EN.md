@@ -1,8 +1,17 @@
-**HiProx is a free, open-source proxy client for Windows x64.** Compare routes before you connect. Once you’re in a call or working over SSH, the default policy won’t switch routes just because latency spikes.
+**HiProx is a free, open-source proxy client for Windows and macOS.** Compare routes before you connect. Once you’re in a call or working over SSH, the default policy won’t switch routes just because latency spikes.
 
 Bring your own subscription or proxy. No HiProx account required.
 
 **[Download for Windows x64](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [Website and documentation](https://leemonworks.github.io/HiProx/) · [Release notes and checksums](https://github.com/LeemonWorks/HiProx/releases/latest)
+
+**macOS 5.1.3 Build 10** · Requires macOS 15 or later. Check the chip or processor in Apple menu → About This Mac, then choose the matching DMG.
+
+| Mac hardware | Installer | Checksum |
+| --- | --- | --- |
+| Apple Silicon | [Download ARM64 DMG](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-arm64.dmg) | [ARM64 SHA-256](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-arm64.dmg.sha256) |
+| Intel processor | [Download x64 DMG](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-x64.dmg) | [x64 SHA-256](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-x64.dmg.sha256) |
+
+Verify the SHA-256 checksum, then drag HiProx from the DMG to Applications. If macOS blocks the app on first launch, see the installation guide in the DMG.
 
 [Simulate a route failure](https://leemonworks.github.io/HiProx/#stable) · [Try 99 sample routes](https://leemonworks.github.io/HiProx/#features) · [Windows 5.1.3 release notes](https://github.com/LeemonWorks/HiProx/releases/tag/v5.1.3)
 
@@ -110,7 +119,7 @@ I'm focused on Windows for now, but I'd love to bring HiProx to more devices.
 
 - 🪟 **Windows** — Ongoing updates and improvements
 - 🤖 **Android** — First on my list to explore
-- 🍎 **macOS** — Assessing feasibility
+- 🍎 **macOS** — Available for Apple Silicon and Intel
 - 🐧 **Linux** — Assessing feasibility
 - 📱 **iOS** — Something to explore down the road
 

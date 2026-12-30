@@ -1,8 +1,17 @@
-**HiProx 是免费的开源 Windows x64 代理客户端。** 选线路时，可以把几份订阅放在一起测。开会或远程写代码时，默认的「稳定优先」不会因为延迟短暂升高就换线。
+**HiProx 是适用于 Windows 和 macOS 的免费开源代理客户端。** 选线路时，可以把几份订阅放在一起测。开会或远程写代码时，默认的「稳定优先」不会因为延迟短暂升高就换线。
 
 自备订阅或线路即可使用，无需注册 HiProx 账号。
 
 **[下载 Windows x64 安装包](https://github.com/LeemonWorks/HiProx/releases/latest/download/HiProx-Setup.exe)** · [官网与使用文档](https://leemonworks.github.io/HiProx/) · [版本与校验文件](https://github.com/LeemonWorks/HiProx/releases/latest)
+
+**macOS 5.1.3 Build 10** · 需要 macOS 15 或更新版本。请在苹果菜单 → 关于本机查看芯片，再选择对应的 DMG。
+
+| Mac 芯片 | 安装包 | 校验文件 |
+| --- | --- | --- |
+| Apple Silicon（Apple 芯片） | [下载 ARM64 DMG](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-arm64.dmg) | [ARM64 SHA-256](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-arm64.dmg.sha256) |
+| Intel 处理器 | [下载 x64 DMG](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-x64.dmg) | [x64 SHA-256](https://github.com/LeemonWorks/HiProx/releases/download/v5.1.3/HiProx-macOS-5.1.3-build10-x64.dmg.sha256) |
+
+核对 SHA-256 后，将 HiProx 从 DMG 拖入「应用程序」。首次打开若被 macOS 拦截，请查看 DMG 内的安装说明。
 
 [模拟一次线路故障](https://leemonworks.github.io/HiProx/#stable) · [试选 99 条模拟线路](https://leemonworks.github.io/HiProx/#features) · [Windows 5.1.3 更新说明](https://github.com/LeemonWorks/HiProx/releases/tag/v5.1.3)
 
@@ -110,7 +119,7 @@ HiProx 目前专注于 Windows。以后，我也想把它带到更多设备上�
 
 - 🪟 **Windows** — 持续更新和优化
 - 🤖 **Android** — 下一步优先考虑
-- 🍎 **macOS** — 评估可行性
+- 🍎 **macOS** — 已发布 Apple Silicon 与 Intel 版本
 - 🐧 **Linux** — 评估可行性
 - 📱 **iOS** — 留待未来探索
 
