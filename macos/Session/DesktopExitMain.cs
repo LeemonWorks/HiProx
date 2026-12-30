@@ -170,7 +170,7 @@ public sealed partial class DesktopSession
                     break;
                 case "stability": SendLineReport(String(message, "id") ?? "", Int(message, "request"), ""); break;
                 case "lookupExit": await LookupExitAsync(message).ConfigureAwait(false); break;
-                default: Publish("此操作尚未接入第一阶段开发版。"); break;
+                default: Publish("macOS 版暂不支持此操作。"); break;
             }
         }
         catch (InvalidDataException error) { Publish(error.Message); }

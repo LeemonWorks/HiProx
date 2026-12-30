@@ -1,4 +1,4 @@
-# HiProx macOS 第一阶段
+# HiProx macOS
 
 独立开发副本以 Windows 5.1.2 / HiProx Core 1.2.2 为基线。Mac 的 AppKit 宿主、WKWebView 桥接和打包在 `macos/`。原 Windows 工程在此副本中仅排除新增目录的默认编译项。
 
@@ -33,7 +33,7 @@ node --test view-test.cjs rules-test.cjs udp-risk-test.cjs
 
 | 主机 | 命令 | 产物 |
 |---|---|---|
-| Apple Silicon | `bash macos/package.sh arm64` | `macos/dist/HiProx-macOS-5.1.3-build9-arm64.dmg` |
-| Intel | `bash macos/package.sh x64` | `macos/dist/HiProx-macOS-5.1.3-build9-x64.dmg` |
+| Apple Silicon | `bash macos/package.sh arm64` | `macos/dist/HiProx-macOS-5.1.3-build10-arm64.dmg` |
+| Intel | `bash macos/package.sh x64` | `macos/dist/HiProx-macOS-5.1.3-build10-x64.dmg` |
 
 这两条命令是内部构建入口。CI 挂载最终 DMG，检查安装入口和说明，再从镜像复制 App 运行。自动化驱动 WKWebView 完成导入、测速取消与智能下载，检查关窗、菜单栏重开和退出清理，并重启包内 App 验证加密配置恢复。自动化使用临时密钥测试配置加密与恢复，真实钥匙串提示还需对应 Mac 上验收。Apple Silicon 和 Intel 各运行一次。报告以运行器实际系统版本为准，最低部署版本不代表已通过该系统的兼容性测试。

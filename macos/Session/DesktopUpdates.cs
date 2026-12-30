@@ -8,7 +8,7 @@ namespace HiProx.PhaseOne;
 public sealed partial class DesktopSession
 {
     internal const string MacVersion = "5.1.3";
-    internal const int MacBuild = 9;
+    internal const int MacBuild = 10;
     internal sealed record MacPackage(Version Version, int Build, string Name, string Url, long Size, string Hash, string? Notes);
     internal Func<HttpMessageHandler>? UpdateTransport { get; init; }
     internal Func<string, MacPackage, Task>? PrepareUpdate { get; init; }

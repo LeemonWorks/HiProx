@@ -11,6 +11,20 @@ internal sealed partial class MacDesktop
     {
         try
         {
+            await OnMainThreadAsync(() =>
+            {
+                if (window?.Title != "HiProx")
+                    throw new InvalidOperationException("Unexpected macOS window title.");
+                return true;
+            });
+            await ExecuteUiAsync("uninstallPrompt()");
+            await WaitForUiAsync(
+                "document.querySelector('#modal').innerText.includes('撤销网络服务授权') && " +
+                "[...document.querySelectorAll('#modal button')].some(button => button.innerText === '打开诊断')",
+                "macOS uninstall instructions");
+            await ExecuteUiAsync("hide()");
+            Console.WriteLine("PASS: native window title and uninstall guidance.");
+
             var yaml = JsonValue.Create(await File.ReadAllTextAsync(fixture))!.ToJsonString();
             await ExecuteUiAsync($$"""
                 document.querySelector("#app button[onclick*='addSource()']").click();

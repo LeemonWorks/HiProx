@@ -90,6 +90,9 @@ for binary in "$app/Contents/MacOS/$executable" "$app/Contents/Helpers/hiprox-co
     '
 done
 [[ -s $app/Contents/Resources/app.html ]] || { echo "Bundle has no rendered UI resource." >&2; exit 1; }
+cmp "$root/macos/CHANGELOG.md" "$app/Contents/Resources/CHANGELOG.md"
+cmp "$root/macos/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
+echo "PASS: macOS changelog and third-party notices match the packaged resources."
 
 "$app/Contents/MacOS/$executable" --verify-initial-state > "$verification/startup.txt" 2>&1 &
 startup_pid=$!

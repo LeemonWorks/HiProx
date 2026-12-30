@@ -19,15 +19,15 @@
     <ProjectReference Include="../Session/HiProx.PhaseOne.Session.csproj" />
     <BundleResource Include="$(HiProxView)" LogicalName="app.html" />
     <BundleResource Include="../../vendor/QRCoder/LICENSE.txt" LogicalName="licenses/QRCoder.txt" />
-    <BundleResource Include="../../CHANGELOG.md" LogicalName="CHANGELOG.md" />
+    <BundleResource Include="../CHANGELOG.md" LogicalName="CHANGELOG.md" />
     <BundleResource Include="../../PRIVACY.md" LogicalName="PRIVACY.md" />
     <BundleResource Include="../../TRADEMARK.md" LogicalName="TRADEMARK.md" />
     <BundleResource Include="../../LICENSE" LogicalName="LICENSE" />
-    <BundleResource Include="../../THIRD_PARTY_NOTICES.md" LogicalName="THIRD_PARTY_NOTICES.md" />
+    <BundleResource Include="../THIRD_PARTY_NOTICES.md" LogicalName="THIRD_PARTY_NOTICES.md" />
     <BundleResource Include="../../licenses/*.txt" LogicalName="licenses/%(Filename)%(Extension)" />
   </ItemGroup>
   <Target Name="CheckMacInputs" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(RuntimeIdentifier)' != 'osx-arm64' and '$(RuntimeIdentifier)' != 'osx-x64'" Text="Select osx-arm64 or osx-x64." />
-    <Error Condition="!Exists('$(HiProxView)')" Text="Use macos/package.sh to prepare the Windows 5.1.1 view and HiProx Core." />
+    <Error Condition="!Exists('$(HiProxView)')" Text="Use macos/package.sh to prepare the macOS view and HiProx Core." />
   </Target>
 </Project>

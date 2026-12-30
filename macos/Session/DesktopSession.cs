@@ -346,7 +346,7 @@ public sealed partial class DesktopSession : IAsyncDisposable
                 case "error":
                     break;
                 default:
-                    Publish("此操作尚未接入第一阶段开发版。");
+                    Publish("macOS 版暂不支持此操作。");
                     break;
             }
         }

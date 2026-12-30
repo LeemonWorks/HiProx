@@ -96,7 +96,10 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
               .replace('开启流量接管', '打开系统代理')
               .replace('线路就绪后，在首页手动开启系统代理，或按需开启 TUN。', '回到首页点电源按钮，按 macOS 提示确认即可。');
           };
-          window.uninstallPrompt = () => panel('卸载 HiProx', '<p>先退出 HiProx，再把「应用程序」中的 HiProx 移入废纸篓。本机配置与快照会保留。</p>' + btn('退出并恢复网络','exitPanel()', 'solid block') + btn('取消','hide()','outline block'));
+          window.uninstallPrompt = () => panel('卸载 HiProx',
+            '<p>先关闭 TUN 和系统代理。如果授权过网络服务，请在「诊断」撤销网络服务授权。</p>' +
+            '<p>然后退出 HiProx，把「应用程序」中的 HiProx 移入废纸篓。本机配置与快照会保留。</p>' +
+            btn('打开诊断',"hide();go('diagnostics')",'solid block') + btn('取消','hide()','outline block'));
           window.legacyPrompt = () => go('vault');
           const wrap = window.previewIntake;
           window.previewIntake = function(verge) {
@@ -248,7 +251,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
             NSWindowStyle.Titled | NSWindowStyle.Closable | NSWindowStyle.Miniaturizable | NSWindowStyle.Resizable,
             NSBackingStore.Buffered, false)
         {
-            Title = "HiProx Mac 开发版",
+            Title = "HiProx",
             ContentView = web,
             MinSize = new CGSize(700, 510)
         };
@@ -417,7 +420,7 @@ internal sealed partial class MacDesktop(bool verifyInitialState, string? verifi
         }
         catch (Exception error) when (error is System.Text.Json.JsonException or IOException or System.ComponentModel.Win32Exception)
         {
-            web?.EvaluateJavaScript("if (typeof toast === 'function') toast('操作失败，请检查开发版 Core 文件。','warning')", (_, _) => { });
+            web?.EvaluateJavaScript("if (typeof toast === 'function') toast('操作失败，请检查 HiProx Core 文件。','warning')", (_, _) => { });
         }
     }
 
